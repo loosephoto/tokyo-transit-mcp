@@ -126,7 +126,8 @@ export function pickMaxTemp(timeSeries, subAreaCode = null) {
     if (!withTemps.length) continue;
     const tempArea = (tempAreaName && withTemps.find(a => a.area?.name === tempAreaName)) || withTemps[0];
     if (!tempArea?.temps) return 0;
-    return Math.max(...tempArea.temps.map(t => parseInt(t) || 0));
+    const nums = tempArea.temps.map(t => parseInt(t, 10)).filter(Number.isFinite);
+    return nums.length ? Math.max(...nums) : 0;
   }
   return 0;
 }

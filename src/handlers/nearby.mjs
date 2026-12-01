@@ -48,6 +48,7 @@ const NEARBY_DATA_SOURCE = 'odpt:BusstopPole（都営・西武・横浜市営バ
   + ' + GBFS（docomo-cycle-tokyo / HELLOCYCLING, CC BY 4.0）+ フェリーGTFS（東海汽船・東京クルーズ）stop座標';
 
 const clampInt = (v, dflt, min, max) => {
+  if (v === null || v === undefined || v === '') return dflt;
   const n = Math.round(Number(v));
   if (!Number.isFinite(n)) return dflt;
   return Math.min(max, Math.max(min, n));
@@ -232,8 +233,9 @@ function operatorLabel(opId, lang) {
 export async function findNearbyStops(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const userLang = resolveLang(args) || 'ja';
-  const lat = Number(args?.lat);
-  const lon = Number(args?.lon);
+  const parseCoord = (v) => (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) ? NaN : Number(v);
+  const lat = parseCoord(args?.lat);
+  const lon = parseCoord(args?.lon);
   // 座標バリデーション（#121 のシーケンス: 範囲チェック）
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
     const msg = userLang === 'en'
@@ -327,8 +329,8 @@ export async function findNearbyStops(args, ctx = {}) {
       const ladder = radiusLadder(baseRadiusM);
       const hits = rankBikePorts(lat, lon, bikeData, ladder.at(-1), limit);
       if (hits.length) {
-        bikePorts = hits;
         bikeRadiusM = ladder.find((r) => r >= hits[0].distance_m) ?? ladder.at(-1);
+        bikePorts = hits.filter((h) => h.distance_m <= bikeRadiusM);
       }
     }
     let ferryPorts = [];
@@ -337,8 +339,8 @@ export async function findNearbyStops(args, ctx = {}) {
       const ladder = radiusLadder(baseRadiusM);
       const hits = rankFerryPorts(lat, lon, ferryStops, ladder.at(-1), limit);
       if (hits.length) {
-        ferryPorts = hits;
         ferryRadiusM = ladder.find((r) => r >= hits[0].distance_m) ?? ladder.at(-1);
+        ferryPorts = hits.filter((h) => h.distance_m <= ferryRadiusM);
       }
     }
 
@@ -784,7 +786,9 @@ export async function findNearbyStops(args, ctx = {}) {
   } catch (error) {
     // キャンセルは API エラーにしない（v2.58.16 の CANCELLED 統一方針）
     if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError') {
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+      const cancelMsg = userLang === 'en' ? 'Request cancelled.'
+        : userLang === 'zh' ? '请求已取消。' : 'リクエストがキャンセルされました。';
+      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
     }
     // 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針）
     if (!isInternalError(error)) odptBreaker.onFailure(error);

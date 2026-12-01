@@ -16,7 +16,8 @@ import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING,
          LIMITED_EXPRESS_KEYWORDS, LIMITED_EXPRESS_STATION_GUIDE, PRIVATE_EXPRESS_GUIDE, JMA_AREA_LABELS } from '../data/misc.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, getCommunityBusDisplayName,
-         getCommunityBusStopDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
+         getCommunityBusStopDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail,
+         reverseStationName } from '../lib/lang.mjs';
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError } from '../lib/common.mjs';
 import { haversineDistance } from '../lib/geo.mjs';
 import { parseTestMode, detectFailureType } from '../advice/transit-advice.mjs';
@@ -217,7 +218,62 @@ for (const w of WALK_TRANSFERS) {
 // 「入谷 相模」と「JR相模線」のような表記差を吸収して部分一致判定を安定させる。
 
 export function normalizeLineHint(s) {
-  return s.replace(/線$/, '').replace(/jr/i, '').replace(/東京メトロ/g, '').trim().toLowerCase();
+  return String(s || '')
+    .replace(/[線线]$/, '')
+    .replace(/\s*line$/i, '')
+    .replace(/jr/i, '')
+    .replace(/東京メトロ|tokyo\s*metro|东京地铁/gi, '')
+    .trim()
+    .toLowerCase();
+}
+
+const AMBIGUOUS_OPERATOR_TRANSLATIONS = {
+  '東京メトロ': ['Tokyo Metro', '东京地铁'],
+};
+
+function resolveAmbiguousWithLineHint(stationPartRaw, lineHintRaw) {
+  const baseVariants = [
+    stationPartRaw,
+    normalizeStationName(stationPartRaw),
+    reverseStationName(stationPartRaw, 'en'),
+    reverseStationName(stationPartRaw, 'zh'),
+  ].filter(Boolean);
+  const stationVariants = [];
+  for (const v of baseVariants) {
+    for (const alt of [v, v.replace(/ケ/g, 'ヶ'), v.replace(/ヶ/g, 'ケ')]) {
+      if (alt && !stationVariants.includes(alt)) stationVariants.push(alt);
+    }
+  }
+  const ambKey = stationVariants.find((v) => AMBIGUOUS_STATION_NAMES[v]);
+  if (!ambKey) return null;
+  const ambBase = AMBIGUOUS_STATION_NAMES[ambKey];
+  const lineRefs = AMBIGUOUS_STATION_LINES[ambKey] || [];
+  const lineHint = String(lineHintRaw || '').trim().toLowerCase();
+  const normHint = normalizeLineHint(lineHint);
+  const matched = ambBase.filter((cand, i) => {
+    const refJa = lineRefs[i] || '';
+    if (!refJa) return false;
+    const refs = [
+      refJa,
+      getLineDisplayName(refJa, 'en'),
+      getLineDisplayName(refJa, 'zh'),
+      ...(AMBIGUOUS_OPERATOR_TRANSLATIONS[refJa] || []),
+    ];
+    // 括弧付き実キーの表示名（en/zh）の括弧内も候補に含める
+    for (const lg of ['en', 'zh']) {
+      const disp = getDisplayStationName(cand, lg);
+      const pm = disp && disp.match(/[（(]([^（()（）]+)[）)]$/);
+      if (pm && pm[1]) refs.push(pm[1].trim());
+    }
+    return refs.some((r) => {
+      const refLine = String(r || '').trim().toLowerCase();
+      if (!refLine) return false;
+      if (refLine.includes(lineHint) || lineHint.includes(refLine)) return true;
+      const normRef = normalizeLineHint(refLine);
+      return !!(normRef && normHint && (normRef.includes(normHint) || normHint.includes(normRef)));
+    });
+  });
+  return { ambBase, matched };
 }
 
 // 路線指定付き駅名（例:「江ノ電 藤沢」「藤沢 江ノ電」）を扱う。
@@ -270,38 +326,6 @@ export function resolveStation(rawName) {
     }
   }
 
-  // #64: 「駅名＋路線名」のスペース区切り指定（例: 入谷 相模線 / 入谷 日比谷線）で、
-  // 曖昧駅を路線名から一意に解決する。候補が1件に絞れた場合のみ解決し、
-  // 絞り込めない場合は通常の曖昧応答（候補提示）にフォールバックする。
-  const spaceParts = key.split(/\s+/).filter(Boolean);
-  if (spaceParts.length >= 2) {
-    const stationPart = spaceParts[0];
-    const lineHint = spaceParts.slice(1).join(' ').toLowerCase();
-    const ambBase = AMBIGUOUS_STATION_NAMES[stationPart] || AMBIGUOUS_STATION_NAMES[normalizeStationName(stationPart)];
-    if (ambBase) {
-      const lineRefs = AMBIGUOUS_STATION_LINES[stationPart] || AMBIGUOUS_STATION_LINES[normalizeStationName(stationPart)] || [];
-      const matched = ambBase.filter((cand, i) => {
-        const refLine = (lineRefs[i] || '').toLowerCase();
-        // 路線名ヒントが候補の所属路線名に部分一致（含む/含まれる）すれば解決候補。
-        // 🔴 v2.58.32: 「東京メトロ」は normalizeLineHint で空文字列になり、
-        //   X.includes('') が常に真になるため全候補が誤マッチしていた（実測: 霞ヶ関 東京メトロ）。
-        //   正規化後が空の比較は行わない。
-        const normRef = normalizeLineHint(refLine);
-        const normHint = normalizeLineHint(lineHint);
-        return refLine && (refLine.includes(lineHint) || lineHint.includes(refLine) ||
-          (normRef && normHint && (normRef.includes(normHint) || normHint.includes(normRef))));
-      });
-      if (matched.length === 1) {
-        return { station: matched[0], candidates: [matched[0]], ambiguous: false, exact: true, landmark: null };
-      }
-      if (matched.length > 1) {
-        return { station: null, candidates: matched, ambiguous: true, exact: false, landmark: null };
-      }
-      // 路線名で絞り込めなかった場合: 駅名部分のみの曖昧応答にフォールバック
-      return { station: null, candidates: ambBase, ambiguous: true, exact: false, landmark: null };
-    }
-  }
-
   // 同名別駅（小川町・両国・霞ヶ関等）: 完全一致より先に判定し、サイレント推測せず候補を提示する。
   // 例: 「霞ヶ関」は東京メトロ（霞ケ関）と東武東上線（川越市）の2駅がある。
   if (AMBIGUOUS_STATION_NAMES[key]) {
@@ -309,38 +333,33 @@ export function resolveStation(rawName) {
   }
   if (STATION_TO_LINES[key]) return { station: key, candidates: [key], ambiguous: false, exact: true, landmark: null };
 
-  // 🔴 v2.58.32: 曖昧駅の候補表示ラベル「駅名（路線名）」をそのまま再入力可能にする。
-  // 候補メッセージは基本名側の候補を「両国（JR総武線）」のように所属路線名付きで表示するが、
-  // この表記はグラフの実キーではなく、従来は STATION_NOT_FOUND になり、案内された表記での
-  // 再入力が不可能だった（両国 → 候補提示 → 両国（JR総武線） → NOT_FOUND の袋小路。
-  // 実測: 7曖昧駅15候補ラベルのうち7ラベルが再入力不能）。
-  // 実キー（両国（大江戸線）など括弧付き正式キー）は直前の完全一致で解決済みのため、
-  // ここに来るのは「実キーでない括弧付き表記」だけ。括弧内を路線ヒントとして解決する
-  // （#64 のスペース形式「両国 JR総武線」と同じ照合。全角・半角括弧両方を受け付ける）。
+  // 🔴 v2.58.32 / v2.58.35: 曖昧駅の候補表示ラベル「駅名（路線名）」「Station (Line)」を
+  // 日英中すべての言語でそのまま再入力可能にする。
+  // スペース区切り判定より先に評価することで、"Ogawamachi (Toei Shinjuku Line)" のような
+  // 括弧内にスペースを含む英語ラベルがスペース分割に奪われるのを防ぐ。
   const parenParts = key.match(/^(.+?)[（(]([^（()（）]+)[）)]$/);
   if (parenParts) {
-    const stationPartRaw = parenParts[1].trim();
-    const lineHintRaw = parenParts[2].trim();
-    // 曖昧駅の基本名は表記揺れ（霞ケ関/霞ヶ関）を持つため、ケ/ヶ 入れ替えも試す
-    const stationVariants = [stationPartRaw, normalizeStationName(stationPartRaw),
-      stationPartRaw.replace(/ケ/g, 'ヶ'), stationPartRaw.replace(/ヶ/g, 'ケ')]
-      .filter((v, i, a) => v && a.indexOf(v) === i);
-    const ambBase = stationVariants.map((v) => AMBIGUOUS_STATION_NAMES[v]).find(Boolean);
-    if (ambBase) {
-      const lineRefs = stationVariants.map((v) => AMBIGUOUS_STATION_LINES[v]).find(Boolean) || [];
-      const lineHint = lineHintRaw.toLowerCase();
-      const matched = ambBase.filter((cand, i) => {
-        const refLine = (lineRefs[i] || '').toLowerCase();
-        // 路線名ヒントが候補の所属路線名に部分一致（含む/含まれる）すれば解決候補。
-        // 正規化後が空の比較は行わない（空ヒントが全候補に誤マッチするため。上のスペース形式と同じ）。
-        const normRef = normalizeLineHint(refLine);
-        const normHint = normalizeLineHint(lineHint);
-        return refLine && (refLine.includes(lineHint) || lineHint.includes(refLine) ||
-          (normRef && normHint && (normRef.includes(normHint) || normHint.includes(normRef))));
-      });
-      if (matched.length === 1) {
-        return { station: matched[0], candidates: [matched[0]], ambiguous: false, exact: true, landmark: null };
+    const res = resolveAmbiguousWithLineHint(parenParts[1].trim(), parenParts[2].trim());
+    if (res && res.matched.length === 1) {
+      return { station: res.matched[0], candidates: [res.matched[0]], ambiguous: false, exact: true, landmark: null };
+    }
+  }
+
+  // #64: 「駅名＋路線名」のスペース区切り指定（例: 入谷 相模線 / Ryogoku JR Sobu Line）で、
+  // 曖昧駅を路線名から一意に解決する。候補が1件に絞れた場合のみ解決し、
+  // 絞り込めない場合は通常の曖昧応答（候補提示）にフォールバックする。
+  const spaceParts = key.split(/\s+/).filter(Boolean);
+  if (spaceParts.length >= 2) {
+    const res = resolveAmbiguousWithLineHint(spaceParts[0], spaceParts.slice(1).join(' '));
+    if (res) {
+      if (res.matched.length === 1) {
+        return { station: res.matched[0], candidates: [res.matched[0]], ambiguous: false, exact: true, landmark: null };
       }
+      if (res.matched.length > 1) {
+        return { station: null, candidates: res.matched, ambiguous: true, exact: false, landmark: null };
+      }
+      // 路線名で絞り込めなかった場合: 駅名部分のみの曖昧応答にフォールバック
+      return { station: null, candidates: res.ambBase, ambiguous: true, exact: false, landmark: null };
     }
   }
 
@@ -889,18 +908,21 @@ export function buildLimitedExpressGuidance(userLang, fromInput, toInput) {
  */
 export async function searchRoute(args, ctx = {}) {
   const signal = ctx?.signal || null;
+  const cancelLang = resolveLang(args) || detectLanguage(`${args?.from || ''} ${args?.to || ''}`) || 'ja';
+  const cancelMsg = cancelLang === 'en' ? 'Request cancelled.'
+    : cancelLang === 'zh' ? '请求已取消。' : 'リクエストがキャンセルされました。';
   if (signal?.aborted) {
-    return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+    return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
   }
   try {
     const res = await searchRouteInner(args, { ...ctx, signal });
     if (signal?.aborted) {
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
     }
     return res;
   } catch (error) {
     if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError') {
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
     }
     throw error;
   }
@@ -962,7 +984,9 @@ async function searchRouteInner(args, ctx = {}) {
   }
 
   if (!fromInput || !toInput) {
-    return jsonResponse(buildErrorResponse('INVALID_INPUT', '出発駅と到着駅の両方を指定してください。', { userLang, from: fromInput, to: toInput }));
+    const msg = userLang === 'en' ? 'Please specify both from and to stations.' :
+                userLang === 'zh' ? '请同时指定出发站和到达站。' : '出発駅と到着駅の両方を指定してください。';
+    return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, from: fromInput, to: toInput }));
   }
 
   const fromName = normalizeStationName(fromInput);

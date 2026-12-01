@@ -33,7 +33,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.34](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.34)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.35](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.35)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -661,7 +661,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.34](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.34)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.35](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.35)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -1246,7 +1246,7 @@ MIT License
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.34](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.34)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.35](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.35)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 

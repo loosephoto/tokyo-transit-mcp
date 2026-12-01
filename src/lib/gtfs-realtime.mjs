@@ -141,12 +141,13 @@ export function alertsToRunningLines(entities) {
   for (const { alert } of entities) {
     if (!alert) continue;
     const text = alert.header || alert.description;
+    const statusText = [alert.header, alert.description].filter(Boolean).join(' ');
     lines.push({
       routeIds: alert.routes,
       text,
-      status: /見合わせ|運休/.test(text) ? 'suspended'
-        : /遅延|遅れ/.test(text) ? 'delay'
-        : /平常/.test(text) ? 'normal' : 'unknown'
+      status: /見合わせ|運休/.test(statusText) ? 'suspended'
+        : /遅延|遅れ/.test(statusText) ? 'delay'
+        : /平常/.test(statusText) ? 'normal' : 'unknown'
     });
   }
   return lines;

@@ -3,7 +3,7 @@
  * 依存: config / data / lib / advice / handlers/search-route（駅名解決）
  */
 import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit } from '../config.mjs';
-import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
+import { OPERATOR_MAP, NON_RAIL_OPERATORS, RAIL_OPERATOR_LABELS } from '../data/misc.mjs';
 import { RAILWAY_NAME_MAP, ODPT_RAILWAY_NAME_MAP } from '../data/station-names.mjs';
 import { RAILWAY_LINES } from '../data/railway-lines.mjs';
 import { TOKYO_COMMUNITY_BUSES } from '../data/bus-routes.mjs';
@@ -158,7 +158,11 @@ export async function listTransitOperators(args) {
   const typeFilter = args?.type_filter || 'all';
   const tl = { ja: { rail: '鉄道', agt: 'AGT', monorail: 'モノレール', tram: '路面電車', bus: '路線バス', ferry: '水上バス・フェリー' }, en: { rail: 'Railway', agt: 'AGT', monorail: 'Monorail', tram: 'Tram', bus: 'Bus', ferry: 'Water bus / Ferry' }, zh: { rail: '铁路', agt: 'AGT', monorail: '单轨电车', tram: '路面电车', bus: '路线巴士', ferry: '水上巴士、渡轮' } }[userLang] || {};
   const seenIds = new Set();
-  const railOps = Object.entries(OPERATOR_MAP).map(([k, id]) => ({ key: k, id, type: 'rail', typeLabel: tl.rail, label: id })).filter(o => !seenIds.has(o.id) && seenIds.add(o.id));
+  const railOps = Object.entries(OPERATOR_MAP).map(([k, id]) => {
+    const lb = RAIL_OPERATOR_LABELS[id];
+    const label = lb ? (lb[userLang] || lb.ja || id) : id;
+    return { key: k, id, type: 'rail', typeLabel: tl.rail, label };
+  }).filter(o => !seenIds.has(o.id) && seenIds.add(o.id));
   const nonRail = Object.entries(NON_RAIL_OPERATORS).map(([k, op]) => ({ key: k, id: op.id, type: op.type, typeLabel: tl[op.type] || op.type, label: userLang === 'en' ? op.labelEn : userLang === 'zh' ? op.labelZh : op.label, description: userLang === 'en' ? (op.descEn || op.description) : userLang === 'zh' ? (op.descZh || op.description) : op.description, website: op.website }));
   let all = [...railOps, ...nonRail];
   if (typeFilter !== 'all') all = all.filter(op => op.type === typeFilter);
@@ -167,7 +171,19 @@ export async function listTransitOperators(args) {
 
 export async function getOperatorRoutes(args) {
   const userLang = resolveLang(args) || 'ja'; const opKey = args.operator_name;
-  if (!opKey) return jsonResponse(buildErrorResponse('INVALID_INPUT', 'operator_name を指定。', { userLang }));
+  const unknownOpMsg = (k) => userLang === 'en'
+    ? `Unknown operator: ${k}. Check available keys with list_transit_operators.`
+    : userLang === 'zh'
+      ? `未知运营商：${k}。请使用 list_transit_operators 查看可用键名。`
+      : `不明: ${k}。list_transit_operators で確認。`;
+  if (!opKey) {
+    const emptyMsg = userLang === 'en'
+      ? 'Please specify operator_name.'
+      : userLang === 'zh'
+        ? '请指定 operator_name。'
+        : 'operator_name を指定。';
+    return jsonResponse(buildErrorResponse('INVALID_INPUT', emptyMsg, { userLang }));
+  }
   let opId, opMeta;
   const normKey = RAILWAY_NAME_MAP[opKey] || opKey;
   if (NON_RAIL_OPERATORS[opKey]) { opMeta = NON_RAIL_OPERATORS[opKey]; opId = opMeta.id; }
@@ -183,7 +199,7 @@ export async function getOperatorRoutes(args) {
     else {
       const matched = Object.entries(LOCAL_LINE_PREFIX).find(([opIdCand, prefix]) => nk.startsWith(prefix) && Object.values(OPERATOR_MAP).includes(opIdCand));
       if (matched) { opId = matched[0]; opMeta = { type: 'rail' }; }
-      else return jsonResponse(buildErrorResponse('INVALID_INPUT', `不明: ${opKey}。list_transit_operators で確認。`, { userLang }));
+      else return jsonResponse(buildErrorResponse('INVALID_INPUT', unknownOpMsg(opKey), { userLang }));
     }
   }
   // list_transit_operators が表示する id（例: MIR, TWR, TokyoMonorail, TsukubaExpress）でも解決可能に
@@ -195,7 +211,7 @@ export async function getOperatorRoutes(args) {
     opId = Object.values(OPERATOR_MAP).find(id => (id || '').toLowerCase() === opKey.toLowerCase());
     opMeta = { type: 'rail' };
   }
-  else return jsonResponse(buildErrorResponse('INVALID_INPUT', `不明: ${opKey}。list_transit_operators で確認。`, { userLang }));
+  else return jsonResponse(buildErrorResponse('INVALID_INPUT', unknownOpMsg(opKey), { userLang }));
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
   try {
     // 🔴 v2.58.10: 素の axios.get だったため 429 を 1 回食らうと即 ERROR になっていた

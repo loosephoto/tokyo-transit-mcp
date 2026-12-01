@@ -19,12 +19,15 @@ export function getJstDateStr(now = new Date()) {
 
 // JST日付の YYYYMMDD 形式（GTFS date パラメータ・フェリーGTFS取得日）
 export function getJstDateCompact(now = new Date()) {
-  return getJstDateStr(now).replace(/-/g, '');
+  const s = getJstDateStr(now);
+  return s ? s.replace(/-/g, '') : null;
 }
 
 // JST の曜日（0=日 6=土）。時刻表の平日/土休日判定は日本基準である必要がある。
 export function getJstDay(now = new Date()) {
-  return new Date(now.getTime() + 9 * 3600 * 1000).getUTCDay();
+  const d = now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getTime() + 9 * 3600 * 1000).getUTCDay();
 }
 
 // GTFS 取得試行の日付リスト。
@@ -52,7 +55,7 @@ export function normalizeOvernightTime(timeStr) {
   if (!m) return String(timeStr);
   let h = parseInt(m[1], 10);
   const min = m[2];
-  if (h >= 24) h -= 24; // 24時超は翌日扱い（0時台に戻す）
+  if (h >= 24) h = h % 24; // 24時超は翌日扱い（0時台に戻す）
   return `${String(h).padStart(2, '0')}:${min}`;
 }
 

@@ -164,11 +164,12 @@ export async function withOdptSlot(fn) {
   }
   _odptActive++;
   try {
-    // 最小間隔を保証する（直前のリクエストから ODPT_MIN_INTERVAL_MS 以上あける）
+    // 最小間隔を保証する（スロット予約時刻を同期的に先取りし、並列呼び出し間のレースを防ぐ）
     const now = Date.now();
-    const waitMs = _odptLastRequestAt + ODPT_MIN_INTERVAL_MS - now;
+    const scheduledAt = Math.max(now, _odptLastRequestAt + ODPT_MIN_INTERVAL_MS);
+    _odptLastRequestAt = scheduledAt;
+    const waitMs = scheduledAt - now;
     if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
-    _odptLastRequestAt = Date.now();
     return await fn();
   } finally {
     _odptActive--;

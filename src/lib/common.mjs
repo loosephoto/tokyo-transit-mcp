@@ -195,7 +195,12 @@ export const getParams = (operator, additionalParams = {}) => {
   return params;
 };
 
-export function isRateLimitError(error) { return error?.response?.status === 429 || (error?.message || '').includes('429'); }
+export function isRateLimitError(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (error?.response?.status === 429 || error?.code === 'RATE_LIMIT_BUDGET_EXCEEDED') return true;
+  const msg = String(error?.message || '');
+  return /\b(?:http\s*)?429\b|too many requests|rate.?limit/i.test(msg);
+}
 
 // プログラム内部エラー（実装バグ）とネットワーク/API起因の一時障害を区別する。
 // 内部エラーは再試行しても治らないため、サーキットブレイカーの失敗カウントに加算すべきではない
@@ -207,14 +212,21 @@ export function isInternalError(error) {
 }
 
 export function handleApiError(error, details = {}) {
-  if (isRateLimitError(error)) {
-    return jsonResponse(buildErrorResponse('API_TIMEOUT', 'APIレート制限に達しました。しばらく待ってから再試行してください。', { ...details, retryable: true }));
+  const err = (error && typeof error === 'object') ? error : { message: error != null ? String(error) : '' };
+  const userLang = details?.userLang || 'ja';
+  if (isRateLimitError(err)) {
+    const rateMsg = userLang === 'en'
+      ? 'API rate limit exceeded. Please wait a moment and try again.'
+      : userLang === 'zh'
+        ? '已达到 API 速率限制。请稍候再试。'
+        : 'APIレート制限に達しました。しばらく待ってから再試行してください。';
+    return jsonResponse(buildErrorResponse('API_TIMEOUT', rateMsg, { ...details, userLang, retryable: true }));
   }
   // プログラム内部エラー（ReferenceError/TypeError/RangeError/SyntaxError 等）は、ネットワーク起因の
   // 一時障害ではなく実装バグの可能性が高いため、NETWORK_ERROR に化けさせず UNKNOWN_ERROR
   // （retryable:false）として分類する。再試行を促す誤診断（#91）を防ぐ。
-  const isInternal = isInternalError(error);
-  const status = error?.response?.status;
+  const isInternal = isInternalError(err);
+  const status = err?.response?.status;
   // 🔴 v2.58.3: 4xx の誤分類を修正。
   //   従来は 401/403 と 5xx 以外はすべて NETWORK_ERROR（HTTP 502 / retryable:false）へ落ちていた。
   //   400系（不正リクエスト）・404（リソース不在）・422（処理不能）を
@@ -223,7 +235,7 @@ export function handleApiError(error, details = {}) {
   let errType;
   if (isInternal) {
     errType = 'UNKNOWN_ERROR';
-  } else if (error.code === 'ECONNABORTED') {
+  } else if (err.code === 'ECONNABORTED') {
     errType = 'API_TIMEOUT';
   } else if (status === 401 || status === 403) {
     errType = 'API_AUTH_ERROR';
@@ -243,7 +255,8 @@ export function handleApiError(error, details = {}) {
   } else {
     errType = 'NETWORK_ERROR';
   }
-  return jsonResponse(buildErrorResponse(errType, error.message || 'APIエラー', { ...details, internal: isInternal, http_status: status }));
+  const fallbackMsg = userLang === 'en' ? 'API error' : userLang === 'zh' ? 'API 错误' : 'APIエラー';
+  return jsonResponse(buildErrorResponse(errType, err.message || fallbackMsg, { ...details, userLang, internal: isInternal, http_status: status }));
 }
 
 

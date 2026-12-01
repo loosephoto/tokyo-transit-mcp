@@ -78,17 +78,22 @@ function tableShape(arr) {
   return { keys, nested };
 }
 
-function renderTable(arr, keys, total) {
+function renderTable(arr, keys, total, lang = 'ja') {
   const head = `| ${keys.map(k => KEY_LABELS[k] || k).join(' | ')} |`;
   const sep = `| ${keys.map(() => '---').join(' | ')} |`;
   const rows = arr.slice(0, MAX_TABLE_ROWS).map(item =>
     `| ${keys.map(k => (Array.isArray(item[k])
-      ? item[k].map(fmtScalar).join(' / ')
-      : isHttpUrl(item[k]) ? `<${item[k]}>` : escapeCell(item[k]))).join(' | ')} |`
+      ? item[k].map(escapeCell).join(' / ')
+      : isHttpUrl(item[k]) ? `<${String(item[k]).replace(/\|/g, '%7C').replace(/\r?\n/g, '')}>` : escapeCell(item[k]))).join(' | ')} |`
   );
   const out = [head, sep, ...rows];
   if (total > MAX_TABLE_ROWS) {
-    out.push(`\n_全 ${total} 件中 ${MAX_TABLE_ROWS} 件を表示（残りは structuredContent を参照）。_`);
+    const truncMsg = lang === 'en'
+      ? `\n_Showing ${MAX_TABLE_ROWS} of ${total} items (see structuredContent for the rest)._`
+      : lang === 'zh'
+        ? `\n_共 ${total} 条，显示前 ${MAX_TABLE_ROWS} 条（其余请参阅 structuredContent）。_`
+        : `\n_全 ${total} 件中 ${MAX_TABLE_ROWS} 件を表示（残りは structuredContent を参照）。_`;
+    out.push(truncMsg);
   }
   return out.join('\n');
 }
@@ -98,9 +103,10 @@ function renderTable(arr, keys, total) {
  * @param {string} key
  * @param {any} value
  * @param {number} level 見出しレベル（2 = "##"）
+ * @param {string} [lang='ja']
  * @returns {string[]} Markdown ブロック（空行区切りで連結する前提）
  */
-function renderSection(key, value, level) {
+function renderSection(key, value, level, lang = 'ja') {
   const h = headingFor(level);
   const out = [];
 
@@ -111,9 +117,19 @@ function renderSection(key, value, level) {
       return out;
     }
     const shape = tableShape(value);
-    out.push(`${h} ${key}（全 ${value.length} 件）`);
+    const countLabel = lang === 'en'
+      ? `${h} ${key} (${value.length} total)`
+      : lang === 'zh'
+        ? `${h} ${key}（共 ${value.length} 条）`
+        : `${h} ${key}（全 ${value.length} 件）`;
+    const moreLabel = (n) => lang === 'en'
+      ? `_(${n} more items — see structuredContent)_`
+      : lang === 'zh'
+        ? `_（其余 ${n} 条请参阅 structuredContent）_`
+        : `_（他 ${n} 件は structuredContent を参照）_`;
+    out.push(countLabel);
     if (shape) {
-      out.push(renderTable(value, shape.keys, value.length));
+      out.push(renderTable(value, shape.keys, value.length, lang));
       if (shape.nested) {
         // 表に載せられなかった入れ子だけを補う
         const keySet = new Set(shape.keys);
@@ -121,9 +137,9 @@ function renderSection(key, value, level) {
           const extra = Object.entries(item).filter(([k, v]) => !keySet.has(k) && v !== undefined && (isPlainObject(v) || Array.isArray(v)));
           if (!extra.length) return;
           out.push(`${headingFor(level + 1)} ${itemLabel(item, i)}`);
-          for (const [k, v] of extra) out.push(...renderSection(k, v, level + 2));
+          for (const [k, v] of extra) out.push(...renderSection(k, v, level + 2, lang));
         });
-        if (value.length > MAX_LIST_ITEMS) out.push(`_（他 ${value.length - MAX_LIST_ITEMS} 件は structuredContent を参照）_`);
+        if (value.length > MAX_LIST_ITEMS) out.push(moreLabel(value.length - MAX_LIST_ITEMS));
       }
       return out;
     }
@@ -133,10 +149,10 @@ function renderSection(key, value, level) {
       out.push(`${headingFor(level + 1)} ${itemLabel(item, i)}`);
       for (const [k, v] of Object.entries(item)) {
         if (NAME_KEYS.includes(k) && isScalar(v)) continue; // 見出しに使った値は繰り返さない
-        out.push(...renderSection(k, v, level + 2));
+        out.push(...renderSection(k, v, level + 2, lang));
       }
     });
-    if (value.length > MAX_LIST_ITEMS) out.push(`_（他 ${value.length - MAX_LIST_ITEMS} 件は structuredContent を参照）_`);
+    if (value.length > MAX_LIST_ITEMS) out.push(moreLabel(value.length - MAX_LIST_ITEMS));
     return out;
   }
 
@@ -149,7 +165,7 @@ function renderSection(key, value, level) {
       return out;
     }
     out.push(`${h} ${key}`);
-    for (const [k, v] of Object.entries(value)) out.push(...renderSection(k, v, level + 1));
+    for (const [k, v] of Object.entries(value)) out.push(...renderSection(k, v, level + 1, lang));
     return out;
   }
 
@@ -181,6 +197,7 @@ function deriveHeading(data, fallback) {
  */
 export function toMarkdown(data, opts = {}) {
   if (!isPlainObject(data)) return String(data ?? '');
+  const lang = opts.lang || data.detected_language || data.language || 'ja';
   const out = [];
   const heading = deriveHeading(data, opts.heading);
   if (heading) out.push(`# ${heading}`);
@@ -190,7 +207,8 @@ export function toMarkdown(data, opts = {}) {
   const meta = Object.entries(data)
     .filter(([k, v]) => META_KEYS.has(k) && isScalar(v) && v !== undefined && v !== '')
     .map(([k, v]) => `${KEY_LABELS[k] || k}: ${fmtScalar(v)}`);
-  if (data.status === 'NO_DATA' && typeof data.message === 'string' && data.message.trim()) meta.push(data.message.trim());
+  const hasNoDataMsg = data.status === 'NO_DATA' && typeof data.message === 'string' && data.message.trim();
+  if (hasNoDataMsg) meta.push(data.message.trim());
   if (meta.length) out.push(`> ${meta.join(' · ')}`);
 
   // 🔴 留意メモ（ja/zh は【留意】、en は [Note] で始まる）は独立ブロックで先に出す（#94 / #122 の安全要件）
@@ -202,13 +220,14 @@ export function toMarkdown(data, opts = {}) {
   }
 
   const skipped = new Set([...META_KEYS, 'title', 'note', 'ai_transit_advice', 'status', 'error_message', 'error_type']);
+  if (hasNoDataMsg) skipped.add('message');
   const scalars = [];
   const sections = [];
   for (const [k, v] of Object.entries(data)) {
     if (skipped.has(k) || v === undefined) continue;
     if (Array.isArray(v)) {
       if (!v.length) { scalars.push([k, '—']); continue; }
-      sections.push(...renderSection(k, v, 2));
+      sections.push(...renderSection(k, v, 2, lang));
     } else if (isPlainObject(v)) {
       const keys = Object.keys(v);
       if (!keys.length) { scalars.push([k, '—']); continue; }
@@ -217,7 +236,7 @@ export function toMarkdown(data, opts = {}) {
       if (keys.every(k2 => isScalar(v[k2])) && keys.length <= 3 && folded.length <= 120) {
         scalars.push([k, folded]);
       } else {
-        sections.push(...renderSection(k, v, 2));
+        sections.push(...renderSection(k, v, 2, lang));
       }
     } else if (v !== '') {
       scalars.push([k, v]);

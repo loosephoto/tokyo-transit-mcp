@@ -213,6 +213,14 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.35（2026-12-01）— 層別実測監査に基づく 13 件の不具合修正・多言語整合改善
+
+- **曖昧駅ラベル再入力の en/zh 破綻修正**: 括弧形式をスペース分割より先に評価し、日英中の駅名逆引き・路線名ヒント照合に統一（ja 15/15・en 15/15・zh 15/15 全件再入力可能）。
+- **`find_nearby_stops` 半径フィルタ＆入力ガード**: シェアサイクル・水上バス/フェリーを確定した実効半径（`bike_radius_m` / `ferry_radius_m`）で絞り込むよう修正。`lat`/`lon` の `null`/空文字を `INVALID_INPUT` とし、`radius_m`/`limit` の `null` は既定値にフォールバック。
+- **レート制限・エラー処理・GTFS-RT・気象の不具合修正**: `withOdptSlot` の 120ms 最小間隔を予約先取り方式にして並列レースを解消。`handleApiError` の 429 文言 3 言語化・`null` ガード・`isRateLimitError` の単語境界判定。`alertsToRunningLines` で汎用見出し時も `description` から運行ステータスを判定。`pickMaxTemp` で負気温＋空文字が 0℃ になるバグを修正。
+- **Markdown・多言語・事業者ラベルの整合**: `toMarkdown` の見出し/打ち切り注記を ja/en/zh 化、テーブル URL 内の `|` を `%7C` エスケープ、`NO_DATA` メッセージ重複を抑止。`list_transit_operators` の鉄道 22 社 `label` を 3 言語表示名（`RAIL_OPERATOR_LABELS`）に統一。`detectLanguage` の日本語常用熟語（到着・過去・附近・如何等）誤判定、`kana.mjs` の typo、`time.mjs` の境界値、`tests/language-detection.test.mjs` のループ入れ子バグを修正。
+- **検証**: `tests/v25835-regression.test.mjs`（オフライン決定的）を追加し、`npm test` と CI（`.github/workflows/ci.yml`）に登録。
+
 ### v2.58.34（2026-12-01）— アドバイス出力を「LLM 向けの留意メモ」に統一
 
 - 応答本文が要約式 Markdown になり、LLM が content を読んで回答を組む前提に変わったため、

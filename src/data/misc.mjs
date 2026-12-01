@@ -259,6 +259,31 @@ export const OPERATOR_MAP = {
   tsukuba: 'MIR' // つくばエクスプレスの ODPT 事業者ID（首都圏新都市鉄道）
 };
 
+export const RAIL_OPERATOR_LABELS = {
+  TokyoMetro: { ja: '東京メトロ', en: 'Tokyo Metro', zh: '东京地铁' },
+  Toei: { ja: '都営地下鉄', en: 'Toei Subway', zh: '都营地铁' },
+  'JR-East': { ja: 'JR東日本', en: 'JR East', zh: 'JR东日本' },
+  Odakyu: { ja: '小田急電鉄', en: 'Odakyu Electric Railway', zh: '小田急电铁' },
+  Keio: { ja: '京王電鉄', en: 'Keio Corporation', zh: '京王电铁' },
+  Seibu: { ja: '西武鉄道', en: 'Seibu Railway', zh: '西武铁道' },
+  Tobu: { ja: '東武鉄道', en: 'Tobu Railway', zh: '东武铁道' },
+  Keikyu: { ja: '京浜急行電鉄', en: 'Keikyu Corporation', zh: '京滨急行电铁' },
+  Keisei: { ja: '京成電鉄', en: 'Keisei Electric Railway', zh: '京成电铁' },
+  Sotetsu: { ja: '相模鉄道', en: 'Sagami Railway (Sotetsu)', zh: '相模铁道' },
+  Tokyu: { ja: '東急電鉄', en: 'Tokyu Railways', zh: '东急电铁' },
+  YokohamaMunicipal: { ja: '横浜市営地下鉄', en: 'Yokohama Municipal Subway', zh: '横滨市营地铁' },
+  MIR: { ja: 'つくばエクスプレス（首都圏新都市鉄道）', en: 'Tsukuba Express (MIR)', zh: '筑波快线（首都圈新都市铁道）' },
+  TWR: { ja: 'りんかい線（東京臨海高速鉄道）', en: 'Rinkai Line (TWR)', zh: '临海线（东京临海高速铁道）' },
+  Minatomirai: { ja: 'みなとみらい線（横浜高速鉄道）', en: 'Minatomirai Line', zh: '港未来线（横滨高速铁道）' },
+  OdakyuHakone: { ja: '小田急箱根（箱根登山電車）', en: 'Odakyu Hakone', zh: '小田急箱根（箱根登山电车）' },
+  Hokuso: { ja: '北総鉄道', en: 'Hokuso Railway', zh: '北总铁道' },
+  SaitamaRailway: { ja: '埼玉高速鉄道', en: 'Saitama Railway', zh: '埼玉高速铁道' },
+  ToyoRapid: { ja: '東葉高速鉄道', en: 'Toyo Rapid Railway', zh: '东叶高速铁道' },
+  Shibayama: { ja: '芝山鉄道', en: 'Shibayama Railway', zh: '芝山铁道' },
+  'JR-Central': { ja: 'JR東海', en: 'JR Central', zh: 'JR东海' },
+  KantoRailway: { ja: '関東鉄道', en: 'Kanto Railway', zh: '关东铁道' },
+};
+
 export const NON_RAIL_OPERATORS = {
   yurikamome: { id: 'Yurikamome', type: 'agt', label: 'ゆりかもめ', labelEn: 'Yurikamome', labelZh: '百合海鸥线', description: '新交通システム（AGT）- 東京臨海部', descEn: 'New transit system (AGT) - Tokyo waterfront', descZh: '新交通系统（AGT）- 东京临海地区', website: 'https://www.yurikamome.co.jp/' },
   tokyomonorail: { id: 'TokyoMonorail', type: 'monorail', label: '東京モノレール', labelEn: 'Tokyo Monorail', labelZh: '东京单轨电车', description: 'モノレール - 浜松町～羽田空港', descEn: 'Monorail - Hamamatsucho to Haneda Airport', descZh: '单轨电车 - 滨松町至羽田机场', website: 'https://www.tokyo-monorail.co.jp/' },

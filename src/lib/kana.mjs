@@ -80,7 +80,7 @@ const LOAN_WORDS = {
   'スカイツリー': 'skytree', 'すかいつりー': 'skytree',
   'ツインビル': 'twinbuilding', 'ついんびる': 'twinbuilding',
   'アパート': 'apartment', 'あぱーと': 'apartment',
-  'クリニック': 'clinic', 'くりにくっく': 'clinic',
+  'クリニック': 'clinic', 'くりにっく': 'clinic',
   'ギャザリア': 'galleria', 'ぎゃざりあ': 'galleria',
   'トリトン': 'triton', 'とりとん': 'triton',
   'マリナーズ': 'mariners', 'まりなーず': 'mariners',
