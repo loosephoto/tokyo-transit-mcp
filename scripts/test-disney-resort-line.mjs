@@ -59,7 +59,7 @@ for (const [from, to] of testPairs) {
   try { jaData = JSON.parse(jaJson); } catch (_) {}
   console.log('JA status:', jaData?.status || jaData?.error || '?');
   console.log('JA has routes:', !!(jaData?.routes && jaData.routes.length));
-  console.log('JA ai_advice present:', !!(fullJa?.content?.[0]?.text?.includes('AIからのインテリジェントアドバイス')));
+  console.log('JA advice note present:', !!(fullJa?.content?.[0]?.text?.includes('【留意】')));
   assert(jaData?.status !== 'error', `JA searchRoute がエラー: ${jaData?.error}`);
   assert(jaData?.routes && jaData.routes.length > 0, `JA に経路が見つからない: ${from} → ${to}`);
 }

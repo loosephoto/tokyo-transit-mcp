@@ -248,7 +248,7 @@ export async function searchFlight(args, ctx = {}) {
         label('flight_date は YYYY-MM-DD 形式で指定してください。', 'flight_date must use YYYY-MM-DD format.', 'flight_date 必须使用 YYYY-MM-DD 格式。'),
         { userLang }));
     }
-    // 到着時の AI インテリジェントアドバイス（天候連動・3か国語）
+    // 到着時の留意メモ（天候連動・3か国語）
     // -test 障害シミュレーション指定時は障害アドバイスを優先
     let aiAdvice = testAdv.aiAdvice || null;
     const weatherArea = iata ? (AIRPORT_WEATHER_AREA[iata] || '130000') : '130000';

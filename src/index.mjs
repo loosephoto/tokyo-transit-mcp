@@ -1,5 +1,5 @@
 /**
- * Tokyo Transit MCP Server v2.58.33 (Production Ready)
+ * Tokyo Transit MCP Server v2.58.34 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -7,7 +7,7 @@
  *   config.mjs          共有状態（envConfig / cache / CircuitBreaker / API定数）
  *   data/               路線・駅・バス・フェリー・ランドマーク・多言語辞書データ
  *   lib/                純関数ユーティリティ（lang / csv / geo / time / common）
- *   advice/             AIアドバイス・天気・地震安全・GSI避難場所
+ *   advice/             留意メモ・天気・地震安全・GSI避難場所
  *   handlers/           各ツール実装（search-route / bus / ferry / fare / timetable / flight / station-info）
  */
 
@@ -39,7 +39,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.33' },
+  { name: 'tokyo-transit-mcp', version: '2.58.34' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -172,7 +172,7 @@ function cancelledMessage(lang) {
 // search_route
 server.registerTool('search_route', {
   title: 'Search Route',
-  description: '乗り換えルート検索 - 出発駅から到着駅までのルートを検索。日本語・英語・中国語自動識別、天候/高温/運休を検出しAIアドバイスを返答。language（ja/en/zh）を指定すると応答言語を強制（ユーザーのクエリ言語に合わせて指定推奨）。荒天・降雪・凍結時を除き、到着地点周辺のレンタサイクル案内を表示。user_location（緯度経度）指定時は運転見合わせ時の代替シェアサイクル案内を現在地基準で表示。\n\n【出力指示/OUTPUT RULE】ツールの content には「表示済みの完成テキスト」が既に日本語・英語・中国語のどれかで含まれている。この content をそのままユーザーへ提示すること。要約・再構成・言い換え・省略・見出しの書き換えを一切しないこと。特に運転見合わせ・特別警報・緊急避難・振替輸送・シェアサイクル代替（emergency_alert / cycling_alternative / bus_transfer_alternative / suspended_lines / ai_transit_advice）など運行障害時の安全情報は、原文のまま必ずすべて表示すること。追加の説明は content の後に補足として付け加えてもよい。',
+  description: '乗り換えルート検索 - 出発駅から到着駅までのルートを検索。日本語・英語・中国語自動識別、天候/高温/運休を検出し、LLM向けの留意（ai_transit_advice）を返す。language（ja/en/zh）を指定すると応答言語を強制（ユーザーのクエリ言語に合わせて指定推奨）。荒天・降雪・凍結時を除き、到着地点周辺のレンタサイクル案内を表示。user_location（緯度経度）指定時は運転見合わせ時の代替シェアサイクル案内を現在地基準で表示。\n\n【出力指示/OUTPUT RULE】ツールの content には「表示済みの完成テキスト」が既に日本語・英語・中国語のどれかで含まれている。この content をそのままユーザーへ提示すること。要約・再構成・言い換え・省略・見出しの書き換えを一切しないこと。特に運転見合わせ・特別警報・緊急避難・振替輸送・シェアサイクル代替（emergency_alert / cycling_alternative / bus_transfer_alternative / suspended_lines）など運行障害時の安全情報は、原文のまま必ずすべて表示すること。\n\n【留意の扱い/NOTE HANDLING】`【留意】`（英語は [Note]）で始まる行と ai_transit_advice フィールドは、利用者向けの完成文ではなく、回答を組むための留意メモである。そのまま貼り付けず、内容を踏まえて自分の言葉で回答に織り込むこと。安全・危険・避難・振替輸送・代替手段に関する指示は省略しない。追加の説明は content の後に補足として付け加えてもよい。',
   inputSchema: {
     from: z.string().describe('出発駅名'),
     to: z.string().describe('到着駅名'),
@@ -205,7 +205,7 @@ server.registerTool('get_station_info', {
 // get_weather
 server.registerTool('get_weather', {
   title: 'Get Weather',
-  description: '天気情報取得＆多言語AIアドバイス - 気象庁APIから天気・気温を取得。高温時は熱中症注意を表示。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '天気情報取得 - 気象庁APIから天気・気温を取得。高温時は熱中症の留意を返す。ai_transit_advice はLLM向けの留意メモ（ja/zh は `【留意】`、en は `[Note]` で始まる）で、そのまま貼らず回答に織り込む。language（ja/en/zh）指定で応答言語を強制可能。',
   inputSchema: {
     area_name: z.string().describe('地域名（例: 東京, 横浜）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は地域名から自動判定）')

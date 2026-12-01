@@ -7,13 +7,13 @@
 
 **ODPT API + 気象庁 API を統合した東京圏総合交通情報MCPサーバー**
 
-鉄道・モノレール・AGT・路面電車・水上バス・フェリー・バス・シェアサイクルまで、**東京圏の移動手段を1つのMCPサーバーで横断検索**できます。天候や運行情報を加味した AI インテリジェントアドバイスを、日本語・英語・中国語で自動生成します。
+鉄道・モノレール・AGT・路面電車・水上バス・フェリー・バス・シェアサイクルまで、**東京圏の移動手段を1つのMCPサーバーで横断検索**できます。天候や運行情報を加味した**留意メモ（LLM 向け）**を、日本語・英語・中国語で生成します。
 
 ---
 
 ## ✨ 特徴
 
-路線検索に加えて、気象データや交通オープンデータ（ODPT / GBFS / GTFS）を統合し、リアルタイムの移動アドバイスを提供する高度なMCPサーバーです。主な特徴は次のとおりです。
+路線検索に加えて、気象データや交通オープンデータ（ODPT / GBFS / GTFS）を統合し、リアルタイムの運行情報と LLM 向けの留意メモを提供する高度なMCPサーバーです。主な特徴は次のとおりです。
 
 ### 🚉 全交通機関を統合
 
@@ -33,17 +33,17 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.33](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.33)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.34](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.34)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
 
-### 🤖 AI インテリジェントアドバイス
+### 📌 留意メモ（LLM 向け）
 
-天候や運行情報から、移動に役立つ具体的なアドバイスを自動生成します。
+天候や運行情報から、回答に織り込むための**留意メモ**を `ai_transit_advice` に生成します（ja/zh は `【留意】`、en は `[Note]` で始まる簡潔な1行）。利用者向けの完成文ではなく、LLM が自分の言葉で回答へ織り込むための入力です。同じ内容は本文（Markdown）にも独立ブロックとして出ます。
 
-- **☀ 晴天時** — 快適な移動をサポート
-- **☔ 雨天時** — 濡れた駅構内・階段の滑りやすさを注意喚起し、バス振替を推奨
-- **🌡 高温時** — 熱中症警戒アラートと水分補給を推奨
-- **❄ 降雪時** — 足元の凍結・遅延・運休の可能性を案内し、時間に余裕を持つ移動を推奨
-- **🚨 緊急時** — 運転見合わせ・災害検知時は避難所リンクを自動表示
+- **☀ 晴天時** — 移動への影響なし
+- **☔ 雨天時** — 駅構内・階段・ホームの滑りやすさと、乗換時間の余裕を伝える
+- **🌡 高温時** — 熱中症警戒と水分補給を促す
+- **❄ 降雪時** — 凍結・遅延・運休の可能性と、余裕を持った移動を促す
+- **🚨 緊急時** — 運転見合わせ・災害検知時は避難所リンクを案内
 
 ### 🛡 セーフティ＆フォールトトレランス
 
@@ -111,11 +111,11 @@
 
 駅・バス停・港・ランドマークの候補が複数ある場合は、誤った地点を推測せず候補を提示して選択を求めます。ランドマーク入力時は最寄り駅を案内し、到着地点周辺では通常時にレンタサイクル情報も表示します。荒天・降雪・凍結時は安全のため自転車案内を表示しません。
 
-> ⚠️ **ご注意**: 本サーバーは MCP クライアント（Claude Desktop / Hermes 等）上の LLM モデルを介して応答を表示します。モデルにより、AIインテリジェントアドバイスや検索結果の**表示揺れ（表現の違い・省略の有無等）が若干発生する場合があります**。検索エンジン自体のJSON出力はモデルに依存せず一定ですが、最終的な文章化はモデルに左右されます。
+> ⚠️ **ご注意**: 本サーバーは MCP クライアント（Claude Desktop / Hermes 等）上の LLM モデルを介して応答を表示します。モデルにより、検索結果や留意メモの**表示揺れ（表現の違い・省略の有無等）が若干発生する場合があります**。検索エンジン自体のJSON出力はモデルに依存せず一定ですが、最終的な文章化はモデルに左右されます。
 
 ### 🌐 マルチランゲージ
 
-利用者の質問言語に合わせて、**応答全体を日本語・英語・中国語でローカライズ**します。AIアドバイスだけでなく、経路の駅名・路線名、天気テキスト、エラーメッセージも同じ言語で返します。
+利用者の質問言語に合わせて、**応答全体を日本語・英語・中国語でローカライズ**します。留意メモだけでなく、経路の駅名・路線名、天気テキスト、エラーメッセージも同じ言語で返します。
 
 | 質問の言語 | 推奨する `language` 指定 | 応答言語 |
 |:---|:---|:---|
@@ -181,7 +181,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 
 | # | ツール | 機能 | 主な引数 |
 |:--|:--|:--|:--|
-| 1 | `search_route` | 乗換ルート検索（天気・AIアドバイス付き） | `from`, `to` |
+| 1 | `search_route` | 乗換ルート検索（天気・LLM 向け留意メモ付き） | `from`, `to` |
 | 2 | `get_station_info` | 駅の基本情報（乗り入れ路線・事業者） | `station_name` |
 | 3 | `get_weather` | 天気・気温（高温時は熱中症注意） | `area_name` |
 | 4 | `search_fare` | 2駅間の運賃検索 | `from`, `to` |
@@ -198,7 +198,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 
 ### 1. `search_route` — 乗換ルート検索（メイン機能）
 
-**機能**: 出発駅→到着駅のルートを検索し、天気・運行情報を自動取得して AI アドバイスを付加します。入力言語（日/英/中）に応じて応答全体（駅名・路線名・天気・エラー）を自動ローカライズします。
+**機能**: 出発駅→到着駅のルートを検索し、天気・運行情報を自動取得して LLM 向けの留意メモを付加します。入力言語（日/英/中）に応じて応答全体（駅名・路線名・天気・エラー）を自動ローカライズします。
 
 ```
 search_route(from: "渋谷", to: "新宿")
@@ -242,7 +242,7 @@ search_route(from: "涩谷", to: "代代木公园", language: "zh")
   "to": "新宿",
   "weather_text": "東京地方: 晴れ",
   "direct_search_url": "https://transit.yahoo.co.jp/...",
-  "ai_transit_advice": "🤖 【AIからのインテリジェントアドバイス】\n晴れの良好なお天気です！...",
+  "ai_transit_advice": "【留意】晴天で移動への影響なし。特段の注意は不要。",
   "community_bus_access": [{ "station": "渋谷", "buses": [{ "bus": "ハチ公バス", "stop": "渋谷駅東口" }] }],
   "gov_facility_search_support": { "...": "..." },
   "station_bus_stops": { "...": "..." },
@@ -581,7 +581,7 @@ tokyo-transit-mcp/
 │   │   ├── bus-routes.mjs
 │   │   └── misc.mjs
 │   ├── lib/                 # 純関数ユーティリティ（lang / csv / geo / time / common）
-│   ├── advice/              # AIアドバイス・天気・地震安全（transit-advice / weather / earthquake）
+│   ├── advice/              # 留意メモ・天気・地震安全（transit-advice / weather / earthquake）
 │   └── handlers/            # 各ツール実装（search-route / bus / ferry / fare / timetable / flight / station-info）
 ├── .claude/                 # Claude Code 並行作業支援
 │   ├── agents/              # ドメイン別サブエージェント（station-data / bus-data / landmark-data / ferry-flight-data / test-runner / code-reviewer）
@@ -635,7 +635,7 @@ MIT License
 
 **Integrated Tokyo Metropolitan Area Public Transit Information MCP Server powered by ODPT API + Japan Meteorological Agency API**
 
-Search across every mode of transport in the Tokyo area — trains, monorails, AGT, trams, water buses, ferries, buses, and bike-sharing — through a single MCP server. AI Intelligent Advice based on weather and operational status is generated automatically in Japanese, English, and Chinese.
+Search across every mode of transport in the Tokyo area — trains, monorails, AGT, trams, water buses, ferries, buses, and bike-sharing — through a single MCP server. A concise note for the LLM (not user-facing prose) is generated from weather and operational status in Japanese, English, and Chinese.
 
 ---
 
@@ -661,17 +661,17 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.33](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.33)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.34](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.34)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
 
-### 🤖 AI Intelligent Advice
+### 📌 Notes for the LLM (`ai_transit_advice`)
 
-Generates concrete, useful advice for your trip based on weather and operational status.
+Generates a concise **note** in `ai_transit_advice` for the model to weave into its answer (`[Note]` in English, `【留意】` in Japanese/Chinese). It is not user-facing prose to paste verbatim. The same note also appears as its own block in the Markdown body.
 
-- **☀ Sunny** — supports comfortable travel
-- **☔ Rainy** — warns about slippery station floors and stairs, recommends bus alternatives
+- **☀ Sunny** — no impact on travel
+- **☔ Rainy** — slippery floors/stairs and extra transfer time
 - **🌡 High Temperature** — heatstroke alert and hydration reminder
-- **❄ Snow** — warns of icy surfaces, delays, and possible suspensions; recommends allowing extra time
-- **🚨 Emergency** — automatically shows shelter/evacuation links during service suspensions or disasters
+- **❄ Snow** — icy surfaces, delays, possible suspensions; allow extra time
+- **🚨 Emergency** — shelter/evacuation links on suspensions or disasters
 
 ### 🛡 Safety & Fault Tolerance
 
@@ -703,7 +703,7 @@ bus stop near Tokyo Big Sight
 ferry to Oshima from Tokyo
 ```
 
-> ⚠️ **Note**: This server displays responses through an LLM model on the MCP client (Claude Desktop / Hermes, etc.). Depending on the model, **minor display variance (differences in wording, whether advice is omitted, etc.) may occur** for the AI Intelligent Advice and search results. The search engine's own JSON output is model-independent and consistent, but the final phrasing depends on the model in use.
+> ⚠️ **Note**: This server displays responses through an LLM model on the MCP client (Claude Desktop / Hermes, etc.). Depending on the model, **minor display variance (differences in wording, whether the note is omitted, etc.) may occur** for the search results and the note. The search engine's own JSON output is model-independent and consistent, but the final phrasing depends on the model in use.
 
 ### 🌐 Multi-Language Support
 
@@ -834,7 +834,7 @@ search_route(from: "涩谷", to: "代代木公园", language: "zh")
   "to": "Shinjuku",
   "weather_text": "Tokyo Area: Sunny",
   "direct_search_url": "https://transit.yahoo.co.jp/...",
-  "ai_transit_advice": "🤖 【AI Intelligent Advice】\nIt's nice and sunny!...",
+  "ai_transit_advice": "[Note] Clear weather; no impact on travel.",
   "community_bus_access": [{ "station": "Shibuya", "buses": [{ "bus": "Hachiko Bus", "stop": "Shibuya Stn East Exit" }] }],
   "gov_facility_search_support": { "...": "..." },
   "station_bus_stops": { "...": "..." },
@@ -1220,13 +1220,13 @@ MIT License
 
 **整合 ODPT API + 日本气象厅 API 的东京圈综合交通信息 MCP 服务器**
 
-铁路、单轨铁路、AGT、有轨电车、水上巴士、轮渡、公交与共享单车——**东京圈的全部出行方式可通过一个 MCP 服务器跨方式查询**。结合天气与运行状况，自动生成日语、英语、中文的 AI 智能出行建议。
+铁路、单轨铁路、AGT、有轨电车、水上巴士、轮渡、公交与共享单车——**东京圈的全部出行方式可通过一个 MCP 服务器跨方式查询**。结合天气与运行状况，生成日语、英语、中文的**留意提示**（供 LLM 使用，非直接输出的成文）。
 
 ---
 
 ## ✨ 特性
 
-本服务器不仅提供简单的路线搜索，更整合了气象数据与各类公共交通开放数据（ODPT / GBFS / GTFS），提供实时的出行建议。主要特性如下：
+本服务器不仅提供简单的路线搜索，更整合了气象数据与各类公共交通开放数据（ODPT / GBFS / GTFS），提供实时运行信息与供 LLM 使用的留意提示。主要特性如下：
 
 ### 🚉 整合所有公共交通工具
 
@@ -1246,17 +1246,17 @@ MIT License
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.33](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.33)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.34](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.34)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
 
-### 🤖 AI 智能建议
+### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
-根据天气与运行状况，自动生成具体实用的出行建议。
+根据天气与运行状况，在 `ai_transit_advice` 中生成**留意提示**（中文/日文以 `【留意】` 开头，英文以 `[Note]` 开头），供模型在回答中融合表达，而不是直接照搬的成文。该提示也会作为独立区块出现在 Markdown 正文中。
 
-- **☀ 晴天** — 提供舒适的出行建议
-- **☔ 雨天** — 提醒站内及楼梯湿滑，推荐公交替代出行
-- **🌡 高温** — 提供中暑警报和补水提醒
-- **❄ 降雪** — 提醒路面结冰、延误和可能停运，并建议预留充足时间
-- **🚨 紧急情况** — 线路停运或检测到灾害时自动显示避难所/疏散链接
+- **☀ 晴天** — 对出行无影响
+- **☔ 雨天** — 站内及楼梯湿滑，提醒预留换乘时间
+- **🌡 高温** — 中暑警戒与补水提醒
+- **❄ 降雪** — 结冰、延误和可能停运，建议预留充足时间
+- **🚨 紧急情况** — 停运或检测到灾害时提供避难所链接
 
 ### 🛡 安全性与容错
 
@@ -1288,11 +1288,11 @@ Shibuya to Odaiba route
 从东京前往大岛的渡轮
 ```
 
-> ⚠️ **注意**: 本服务器通过 MCP 客户端（Claude Desktop / Hermes 等）上的 LLM 模型显示回答。因模型不同，AI 智能建议与搜索结果的**显示可能存在细微差异（措辞不同、是否省略建议等）**。搜索引擎自身的 JSON 输出与模型无关且保持一致，但最终表述取决于所使用的模型。
+> ⚠️ **注意**: 本服务器通过 MCP 客户端（Claude Desktop / Hermes 等）上的 LLM 模型显示回答。因模型不同，搜索结果与留意提示的**显示可能存在细微差异（措辞不同、是否省略提示等）**。搜索引擎自身的 JSON 输出与模型无关且保持一致，但最终表述取决于所使用的模型。
 
 ### 🌐 多语言支持
 
-自动识别输入语言，并**将整个响应本地化为该语言**——不仅是 AI 建议，路线中的站名、线路名、天气文本和错误消息也会以用户的语言返回。
+自动识别输入语言，并**将整个响应本地化为该语言**——不仅是留意提示，路线中的站名、线路名、天气文本和错误消息也会以用户的语言返回。
 
 | 输入 | 响应语言 |
 |:---|:---|
@@ -1358,7 +1358,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 
 | # | 工具 | 功能 | 主要参数 |
 |:--|:--|:--|:--|
-| 1 | `search_route` | 换乘路线搜索（含天气与 AI 建议） | `from`, `to` |
+| 1 | `search_route` | 换乘路线搜索（含天气与供 LLM 的留意提示） | `from`, `to` |
 | 2 | `get_station_info` | 车站信息（线路与运营商） | `station_name` |
 | 3 | `get_weather` | 天气与气温（高温时提示中暑注意） | `area_name` |
 | 4 | `search_fare` | 两站之间的票价查询 | `from`, `to` |
@@ -1375,7 +1375,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 
 ### 1. `search_route` — 换乘路线搜索（核心功能）
 
-**功能**: 查询出发站至到达站的路线，自动获取天气与运行状态并附带 AI 出行建议。整个响应（站名、线路名、天气、错误消息）将按输入语言（日/英/中）自动本地化。
+**功能**: 查询出发站至到达站的路线，自动获取天气与运行状态并附带供 LLM 使用的留意提示。整个响应（站名、线路名、天气、错误消息）将按输入语言（日/英/中）自动本地化。
 
 ```
 search_route(from: "渋谷", to: "新宿")
@@ -1418,7 +1418,7 @@ search_route(from: "Shibuya", to: "Yoyogi Park", language: "en")
   "to": "新宿",
   "weather_text": "东京地区: 晴",
   "direct_search_url": "https://transit.yahoo.co.jp/...",
-  "ai_transit_advice": "🤖 【AI智能出行建议】\n天气晴朗！...",
+  "ai_transit_advice": "【留意】天气晴朗，对出行无影响。",
   "community_bus_access": [{ "station": "涩谷", "buses": [{ "bus": "哈奇公巴士", "stop": "涩谷站东口" }] }],
   "gov_facility_search_support": { "...": "..." },
   "station_bus_stops": { "...": "..." },
@@ -1750,7 +1750,7 @@ tokyo-transit-mcp/
 │   │   ├── bus-routes.mjs
 │   │   └── misc.mjs
 │   ├── lib/                 # 纯函数工具（lang / csv / geo / time / common）
-│   ├── advice/              # AI建议・天气・地震安全（transit-advice / weather / earthquake）
+│   ├── advice/              # 留意提示・天气・地震安全（transit-advice / weather / earthquake）
 │   └── handlers/            # 各工具实现（search-route / bus / ferry / fare / timetable / flight / station-info）
 ├── .claude/                 # Claude Code 并行作业支持
 │   ├── agents/              # 分域子代理（station-data / bus-data / landmark-data / ferry-flight-data / test-runner / code-reviewer）

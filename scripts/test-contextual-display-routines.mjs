@@ -20,14 +20,14 @@ function payload(response) {
 }
 
 const normal = payload(await mod.searchRoute({ from: '押上', to: '上野', '-test': '猛暑', language: 'ja' }));
-assert(normal.data.ai_transit_advice, '通常検索: JSONにAIインテリジェントアドバイスを含む');
-assert(normal.texts.join('\n').includes('AIからのインテリジェントアドバイス'), '通常検索: 表示テキストにAIアドバイスを含む');
-// #122 以降: content は表示済みマークダウン（実ルート→AIアドバイス→…の順）。
+assert(normal.data.ai_transit_advice, '通常検索: JSONにLLM向けの留意メモを含む');
+assert(normal.texts.join('\n').includes('【留意】'), '通常検索: 表示テキストに留意メモを含む');
+// #122 以降: content は表示済みマークダウン（実ルート→留意メモ→…の順）。
 // 表示順の検証は LIVE モードで行う（-test モードは障害シミュレーションのため routes が省略される仕様）。
 const live = payload(await mod.searchRoute({ from: '押上', to: '上野', language: 'ja' }));
 const liveText = live.texts.join('\n');
 const routeIdx = liveText.indexOf('押上 から 上野');
-const adviceIdx = liveText.indexOf('AIからのインテリジェントアドバイス');
+const adviceIdx = liveText.indexOf('【留意】');
 assert(routeIdx >= 0 && adviceIdx > routeIdx, '通常検索: 表示順は実ルート→AIアドバイスの順（LIVEモード）');
 assert(normal.data.gov_facility_search_support?.based_on === 'place_name', '通常検索: 現在地未指定では到着駅名ベースで公的機関検索を表示する（v2.36.3）');
 assert(normal.data.gov_facility_search_support?.place_name === '上野', '通常検索: 公的機関検索は到着駅を基準にする');

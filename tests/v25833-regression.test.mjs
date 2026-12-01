@@ -46,11 +46,11 @@ console.log('=== v2.58.33: content Markdown 化（回帰） ===');
   eq(md.split('\n').every(l => !/^\s{2,}\|/.test(l)), '入れ子の表も行頭から始まる');
 }
 
-// --- 3. AI アドバイスは原文のまま先頭側に残る（#94 / #122） ---
+// --- 3. 留意メモは加工せず先頭側に残る（#94 / #122） ---
 {
-  const advice = '⚠️ AIからのインテリジェントアドバイス: 山手線は平常運転です。';
+  const advice = '【留意】山手線は平常運転。';
   const md = toMarkdown({ status: 'SUCCESS', ai_transit_advice: advice, routes: [{ line: 'JR山手線', stops: 3 }] });
-  eq(md.includes(advice), 'AI アドバイスを原文のまま含む');
+  eq(md.includes(advice), '留意メモをそのまま含む');
   const r = jsonResponse({ status: 'SUCCESS', ai_transit_advice: advice, from: 'a', to: 'b' });
   eq(r.content.length === 2, 'content は Markdown と JSON の 2 ブロック');
   eq(r.content[0].text.includes(advice), 'content[0] はアドバイスを含む Markdown');

@@ -468,110 +468,128 @@ export const GOV_FACILITY_SEARCH_URL = "https://www.google.com/maps/search/?api=
 export const EMERGENCY_EVACUATION_SEARCH_URL = "https://www.google.com/maps/search/?api=1&query=%E6%8C%87%E5%AE%9A%E7%B7%8A%E6%80%A5%E9%81%BF%E9%9B%A3%E5%A0%B4%E6%89%80+%E9%81%BF%E9%9B%A3%E6%89%80";
 
 export const MULTILINGUAL_ADVICE = {
-  // 基本天候
+  // v2.58.34: 以前の形式は利用者向けの会話文（機械ヘッダー + 呼びかけ調）だった。
+  //    現在は content も要約式で LLM が読んで回答を組む前提なので、ヘッダーと語調を「LLMへ渡す留意」に揃える。
+  //    ja/zh: 【留意】 / en: [Note]。体言止め・指示形で簡潔に書き、感情語・呼びかけ・絵文字は使わない。
+  //    安全上の要素（避難・運転見合わせ・振替輸送・代替ルート）は必ず残す。
   fair: {
-    ja: "🤖 【AIからのインテリジェントアドバイス】\n☀ 晴れの良好なお天気です！快適な移動をお楽しみください。",
-    en: "🤖 [AI Intelligent Transit Advice]\n☀ Fair and clear weather! Enjoy your comfortable journey.",
-    zh: "🤖 【AI智能出行建议】\n☀ 天气晴朗良好！祝您旅途愉快顺畅。"
+    ja: "【留意】晴天で移動への影響なし。特段の注意は不要。",
+    en: "[Note] Clear weather; no impact on travel.",
+    zh: "【留意】天气晴朗，对出行无影响。"
   },
-  // 🔴 v2.58.3: 天気情報 API 障害時用。
-  //   気象庁 API へ到達できないときは「晴れなのか・取得失敗なのか」を区別できないため、
-  //   晴れ（fair）を返さず「情報を取得できない」ことを明示する。
+
   unavailable: {
-    ja: "🤖 【AIからのインテリジェントアドバイス】\n⚠ 気象情報を現在取得できないため、天候 조건を確認できません。最新の運行情報をご確認ください。",
-    en: "🤖 [AI Intelligent Transit Advice]\n⚠ Weather information is currently unavailable, so conditions cannot be confirmed. Please check the latest service information.",
-    zh: "🤖 【AI智能出行建议】\n⚠ 当前无法获取气象信息，无法确认天气状况。请确认最新运行信息。"
+    ja: "【留意】気象情報を取得できない。天候を断定せず、最新の運行情報の確認を促す。",
+    en: "[Note] Weather data unavailable. Do not assert the weather; tell the user to check the latest service information.",
+    zh: "【留意】无法获取气象信息。不要断定天气，提示用户确认最新运行信息。"
   },
+
   rainy: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (雨天時)】\n☔ 駅構内・階段・ホームが滑りやすくなります。足元に注意し、乗換時間には余裕を持ってください。バスへの乗換は、この経路に接続情報がある場合のみ駅係員・事業者の案内で確認してください。",
-    en: "🤖 [AI Intelligent Transit Advice (Rainy)]\n☔ Station floors, stairs, and platforms may be slippery. Watch your step and allow extra transfer time. Only use bus connections when they are shown for this journey and confirmed by staff or the operator.",
-    zh: "🤖 【AI智能出行建议 (雨天)】\n☔ 车站大厅、楼梯和站台可能湿滑，请注意脚下并预留换乘时间。仅在本行程显示巴士接驳信息时，才向车站工作人员或运营商确认乘车安排。"
+    ja: "【留意】雨天。駅構内・階段・ホームが滑りやすい。乗換時間に余裕を持つ。バス乗換は経路に接続情報がある場合のみ駅係員・事業者の案内で確認する。",
+    en: "[Note] Rainy. Station floors, stairs and platforms are slippery; allow extra transfer time. Confirm bus connections only when the route shows connection data, with station staff or the operator.",
+    zh: "【留意】雨天。车站内、楼梯和站台湿滑，请预留换乘时间。仅在路线显示接驳信息时，才向车站工作人员或运营商确认巴士换乘。"
   },
+
   hot: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (熱中症警戒)】\n☀ 本日は気温が著しく上昇しています。駅構内や車内でもこまめな水分補給を心がけ、熱中症に十分ご注意ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Heat Alert)]\n☀ Extreme heat expected today. Stay hydrated even inside stations and trains.",
-    zh: "🤖 【AI智能出行建议 (高温预警)】\n☀ 今天气温显著上升，请在站内也注意补充水分，小心中暑。"
+    ja: "【留意】高温（熱中症警戒）。駅構内・車内でもこまめな水分補給を促す。",
+    en: "[Note] Extreme heat (heatstroke alert). Encourage frequent hydration, even inside stations and trains.",
+    zh: "【留意】高温（中暑警戒）。即使在站内和车内也要提示用户及时补水。"
   },
-  // 障害種別連動アドバイス
+
   typhoon: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (台風接近)】\n🌀 大雨・強風により列車の運転見合わせや遅延が発生する可能性が高いです。外出は可能であれば控え、やむを得ない場合は最新の運行情報をご確認ください。駅周辺の看板や木の倒壊にも注意。",
-    en: "🤖 [AI Intelligent Transit Advice (Typhoon Alert)]\n🌀 Heavy rain and strong winds may cause train suspensions. Check latest info before going out.",
-    zh: "🤖 【AI智能出行建议 (台风接近)】\n🌀 强风暴雨可能导致列车停运，请确认最新运行信息后再出行。"
+    ja: "【留意】荒天（大雨・強風）。運転見合わせ・遅延の可能性が高い。不要不急の外出を控えさせ、最新の運行情報を確認させる。駅周辺の看板・倒木にも注意。",
+    en: "[Note] Severe weather (heavy rain, strong wind). Suspensions and delays are likely; advise against non-essential trips and have the user check the latest service information. Watch for falling signs and trees.",
+    zh: "【留意】恶劣天气（暴雨、强风）。停运和延误可能性高。建议避免非必要出行，并提示确认最新运行信息。注意站周广告牌和树木倒伏。"
   },
+
   fallen_tree: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (倒木・強風)】\n🌀 強風により倒木や折れた枝が線路・道路に落下しています。運転見合わせや遅延が発生中です。線路沿い・街路樹の下・高架下では頭上に十分注意し、駅係員の指示に従ってください。",
-    en: "🤖 [AI Intelligent Transit Advice (Fallen Trees / Wind)]\n🌀 Fallen trees and broken branches are on tracks/roads due to strong winds. Services are suspended or delayed. Watch overhead near tracks, trees, and viaducts, and follow station staff instructions.",
-    zh: "🤖 【AI智能出行建议 (倒木・强风)】\n🌀 强风导致倒木和断枝掉落在轨道和道路上，列车暂停运行或延误。在轨道旁、行道树下和高架下方请注意头顶安全，听从车站工作人员指示。"
+    ja: "【留意】強風で倒木・折れ枝が線路・道路に落下。運転見合わせ・遅延が発生中。線路沿い・街路樹の下・高架下では頭上に注意し、駅係員の指示に従う。",
+    en: "[Note] Strong winds have dropped trees and branches on tracks and roads; services are suspended or delayed. Watch overhead near tracks, street trees and viaducts, and follow station staff instructions.",
+    zh: "【留意】强风导致树木和断枝掉落在轨道和道路上，正在停运或延误。在轨道旁、行道树下和高架下方注意头顶，听从车站工作人员指示。"
   },
+
   flood: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (浸水注意)】\n⚠ 周辺道路や駅構内が冠水している可能性があります。長靴や雨具をご準備ください。地下街やアンダーパスへの立ち入りは危険です。やむを得ない外出以外はお控えください。",
-    en: "🤖 [AI Intelligent Transit Advice (Flood Alert)]\n⚠ Surrounding roads and station areas may be flooded. Avoid underpasses and underground areas.",
-    zh: "🤖 【AI智能出行建议 (浸水注意)】\n⚠ 周边道路和车站内可能积水。请远离地下通道和地下商场。"
+    ja: "【留意】浸水の可能性。冠水した道路・地下街・アンダーパスへの立ち入りは危険。長靴・雨具を準備させ、不要不急の外出は控えさせる。",
+    en: "[Note] Possible flooding. Do not enter flooded roads, underground malls or underpasses. Prepare boots and rain gear; advise against non-essential trips.",
+    zh: "【留意】可能积水。不要进入积水的道路、地下街和地下通道。建议准备雨靴雨具，避免非必要出行。"
   },
+
   earthquake: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (地震発生)】\n🔴 鉄道は安全確認のため一時運転見合わせ中です。揺れが収まるまで駅構内では落下物に注意し、係員の指示に従ってください。急な動きは控え、落ち着いて行動。",
-    en: "🤖 [AI Intelligent Transit Advice (Earthquake Alert)]\n🔴 Train operations suspended for safety checks. Follow station staff instructions and watch for falling objects.",
-    zh: "🤖 【AI智能出行建议 (地震)】\n🔴 为确保安全列车暂停运行。请遵照车站工作人员指示，注意高空坠物。"
+    ja: "【留意】地震発生。安全確認のため一時運転見合わせ中。揺れが収まるまで落下物に注意し、駅係員の指示に従う。慌てず落ち着いて行動。",
+    en: "[Note] Earthquake. Services are temporarily suspended for safety checks. Watch for falling objects until the shaking stops, follow station staff instructions, and stay calm.",
+    zh: "【留意】发生地震。为确保安全临时停运。晃动停止前注意高空坠物，听从车站工作人员指示，保持冷静。"
   },
+
   snow: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (降雪注意)】\n❄ 積雪により列車に遅延が発生しています。駅構内やホームは大変滑りやすくなっています。滑りにくい靴でのご出行をおすすめし、階段・ホーム端では特に足元にご注意ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Snow Advisory)]\n❄ Train delays due to snowfall. Platforms and stairs are extremely slippery. Wear non-slip shoes.",
-    zh: "🤖 【AI智能出行建议 (降雪)】\n❄ 积雪导致列车延误。站台和楼梯非常湿滑，请穿防滑鞋并注意脚下。"
+    ja: "【留意】降雪で列車に遅延。駅構内・ホームは非常に滑りやすい。滑りにくい靴を勧め、階段・ホーム端では足元に注意させる。",
+    en: "[Note] Snowfall is delaying trains. Station areas and platforms are very slippery; recommend non-slip shoes and warn about stairs and platform edges.",
+    zh: "【留意】积雪导致列车延误。站内和站台非常湿滑。建议穿防滑鞋，提醒注意楼梯和站台边缘。"
   },
+
   accident: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (人身事故・運転見合わせ)】\n⚠ 人身事故の影響で一部列車が運転を見合わせています。振替輸送が実施されている場合は駅係員の案内に従ってください。お急ぎの方は代替ルート（他社線・バス）をご検討ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Accident Alert)]\n⚠ Train suspended due to a human accident. Follow staff for substitute transport or consider alternative routes.",
-    zh: "🤖 【AI智能出行建议 (人身事故)】\n⚠ 因人身事故部分列车停运。请听从工作人员安排换乘，或考虑其他路线。"
+    ja: "【留意】人身事故で一部列車が運転見合わせ中。振替輸送がある場合は駅係員の案内に従う。急ぐ場合は代替ルート（他社線・バス）を提案する。",
+    en: "[Note] A human accident has suspended some trains. Follow station staff for substitute transport; offer alternative routes (other lines or buses) if the user is in a hurry.",
+    zh: "【留意】因人身事故部分列车停运。有接驳运输时听从车站工作人员安排；如赶时间，建议替代路线（其他线路或巴士）。"
   },
+
   fire: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (火災発生)】\n🔥 列車火災または駅周辺での火災が報告されています。駅員の指示に従い落ち着いて避難してください。煙を吸い込まないようハンカチ等で口元を覆って低い姿勢で移動。",
-    en: "🤖 [AI Intelligent Transit Advice (Fire Alert)]\n🔥 Fire reported near the station. Follow evacuation instructions from station staff.",
-    zh: "🤖 【AI智能出行建议 (火灾)】\n🔥 车站附近发生火灾，请遵照工作人员指示有序疏散。"
+    ja: "【留意】列車火災または駅周辺の火災。駅係員の指示に従って避難。煙を吸わないよう口元を覆い、低い姿勢で移動。",
+    en: "[Note] Train fire or fire near the station. Evacuate following station staff instructions; cover your mouth and stay low to avoid smoke.",
+    zh: "【留意】列车火灾或车站周边火灾。听从车站工作人员指示疏散，捂住口鼻、低姿移动以免吸入烟雾。"
   },
+
   infrastructure: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (設備障害)】\n⚡ 信号故障・停電など設備に障害が発生しています。復旧まで時間を要する場合があります。駅係員の案内に従い、可能であれば別ルートをご利用ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Infrastructure Failure)]\n⚡ Signal/power failure affecting train operations. Consider alternative routes.",
-    zh: "🤖 【AI智能出行建议 (设备故障)】\n⚡ 信号或供电故障影响列车运行，请考虑其他路线。"
+    ja: "【留意】信号故障・停電など設備障害。復旧に時間がかかる場合あり。駅係員の案内に従い、可能なら別ルートを提案する。",
+    en: "[Note] Equipment failure (signal/power). Recovery may take time; follow station staff and offer an alternative route if possible.",
+    zh: "【留意】信号或供电等设备故障。恢复可能需要时间。听从车站工作人员指引，如有可能建议替代路线。"
   },
+
   emergency: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (緊急アラート)】\n🚨 重大な災害または交通機関の運行不能を検知しました。身の安全を最優先とし、以下のリンクから最寄りの指定緊急避難場所を確認してください。",
-    en: "🤖 [AI Intelligent Transit Advice (Emergency Alert)]\n🚨 Major disaster or transit suspension detected. Check the link for nearest evacuation shelters.",
-    zh: "🤖 【AI智能出行建议 (紧急避难)】\n🚨 检测到重大灾害或交通中断，请点击下方链接查看最近的指定紧急避难场所。"
+    ja: "【留意】重大な災害または運行不能を検知。身の安全を最優先とし、避難場所リンクの確認を促す。",
+    en: "[Note] Major disaster or transit shutdown detected. Safety first; point the user to the evacuation-shelter link.",
+    zh: "【留意】检测到重大灾害或交通中断。以人身安全为最优先，提示用户查看避难场所链接。"
   },
+
   service_suspension: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (運転見合わせ)】\n🚨 一部路線が運転を見合わせています。最新の運行情報と振替輸送の有無を確認してください。お急ぎの場合は代替ルート（他社線・バス）をご検討ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Service Suspension)]\n🚨 Some lines have suspended service. Check the latest service status and substitute transport. If you are in a hurry, consider an alternative route (other lines or buses).",
-    zh: "🤖 【AI智能出行建议 (暂停运行)】\n🚨 部分线路暂停运行。请确认最新运行信息和接驳换乘安排。如急于出行，请考虑替代路线（其他线路或巴士）。"
+    ja: "【留意】一部路線が運転見合わせ中。最新の運行情報と振替輸送の有無を確認させる。急ぐ場合は代替ルート（他社線・バス）を提案する。",
+    en: "[Note] Some lines are suspended. Have the user check the latest service status and whether substitute transport is running; offer alternative routes (other lines or buses) if in a hurry.",
+    zh: "【留意】部分线路停运。提示确认最新运行信息和是否有接驳运输；如赶时间，建议替代路线（其他线路或巴士）。"
   },
+
   service_resumed: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (運転再開・復旧)】\n🚆 運転を再開しました。復旧直後はダイヤの乱れや遅延が残る場合があります。時間に余裕を持ち、最新の運行情報をご確認ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Services Resumed)]\n🚆 Service has resumed. Residual delays or disruption may remain right after recovery. Allow extra time and check the latest service status.",
-    zh: "🤖 【AI智能出行建议 (恢复运行)】\n🚆 列车已恢复运行。恢复初期可能仍有时刻表混乱或残余晚点，请预留时间并确认最新运行信息。"
+    ja: "【留意】運転再開。復旧直後はダイヤ乱れ・遅延が残る場合あり。時間に余裕を持たせ、最新の運行情報を確認させる。",
+    en: "[Note] Service has resumed. Expect residual delays or timetable disruption right after recovery; allow extra time and check the latest service information.",
+    zh: "【留意】已恢复运行。恢复初期可能仍有时刻表混乱或残余晚点，请预留时间并提示确认最新运行信息。"
   },
+
   vehicle_failure: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (機材故障)】\n🚃 機材故障の影響で一部の運行が見合わせています（鉄道・バス・航空機を問いません）。復旧まで時間を要する場合があり、振替輸送や他社線・バス・他モードへの乗り継ぎが案内されることもあります。係員の案内に従い、お急ぎの方は代替ルートをご検討ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Equipment Failure)]\n🚃 Some services are suspended due to an equipment/vehicle failure (rail, bus, or aircraft). Allow extra time; follow staff for substitute transport or consider alternative routes.",
-    zh: "🤖 【AI智能出行建议 (机材故障)】\n🚃 因机材故障部分运行暂停（铁路、巴士、飞机均有可能）。恢复可能需要时间。请听从工作人员安排换乘，或考虑其他路线。"
+    ja: "【留意】機材故障で一部の運行が見合わせ中（鉄道・バス・航空機を問わない）。復旧に時間がかかる場合あり、振替輸送・他モードへの乗継が案内されることもある。駅係員の案内に従い、急ぐ場合は代替ルートを提案する。",
+    en: "[Note] Equipment failure has suspended some services (rail, bus or aircraft). Recovery may take time; substitute transport or cross-mode connections may be offered. Follow staff; offer alternative routes if in a hurry.",
+    zh: "【留意】因设备故障部分运行暂停（铁路、巴士、飞机均有可能）。恢复可能需要时间，也可能安排接驳运输或跨方式换乘。听从车站工作人员安排，如赶时间建议替代路线。"
   },
+
   vehicle_delay: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (車両遅延)】\n🚃 車両遅延・ダイヤ乱れのため列車に遅れが生じています（運転は継続中）。乗り換え時間に余裕がない場合は係員へお問い合わせいただくか、並行する他路線の利用をご検討ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Train Delay)]\n🚃 Trains are running behind schedule due to a vehicle delay / disrupted timetable (service continues). If your connection is tight, ask station staff or consider parallel lines.",
-    zh: "🤖 【AI智能出行建议 (列车晚点)】\n🚃 因车辆延误/时刻表混乱，列车正在晚点运行（运营仍在继续）。若换乘时间紧张，请咨询车站工作人员或考虑平行线路。"
+    ja: "【留意】車両遅延・ダイヤ乱れで列車に遅れ（運転は継続中）。乗換時間が厳しい場合は駅係員への確認か並行他路線の利用を提案する。",
+    en: "[Note] Trains are delayed by a vehicle fault or disrupted timetable (service continues). If the connection is tight, suggest asking station staff or using a parallel line.",
+    zh: "【留意】因车辆故障或时刻表混乱，列车晚点（仍在运行）。换乘时间紧张时，建议咨询车站工作人员或使用平行线路。"
   },
+
   gate_baggage_delay: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (ゲート・手荷物遅延)】\n✈ ゲート変更または手荷物受取の遅延が発生しています。搭乗ゲート・到着口の案内板をご確認ください。お急ぎの方は空港スタッフへお問い合わせください。",
-    en: "🤖 [AI Intelligent Transit Advice (Gate/Baggage Delay)]\n✈ A gate change or baggage claim delay has occurred. Check the gate/arrival display boards and ask airport staff if you are in a hurry.",
-    zh: "🤖 【AI智能出行建议 (登机口/行李延误)】\n✈ 发生登机口变更或行李领取延误。请查看登机口/到达口显示屏，如有急事请咨询机场工作人员。"
+    ja: "【留意】ゲート変更または手荷物受取の遅延。搭乗ゲート・到着口の案内板を確認させる。急ぐ場合は空港スタッフへの確認を促す。",
+    en: "[Note] Gate change or baggage-claim delay. Have the user check the gate/arrival board and ask airport staff if in a hurry.",
+    zh: "【留意】登机口变更或行李提取延误。提示查看登机口/到达口显示屏，赶时间时咨询机场工作人员。"
   },
+
   bus_traffic_jam: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (バス渋滞遅延)】\n🚌 道路渋滞の影響でバスが大幅に遅延しています。時間に余裕を持ってご移動ください。急ぐ場合は、並行する鉄道路線や徒歩・シェアサイクルの利用をご検討ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Bus Traffic Delay)]\n🚌 Buses are significantly delayed due to road congestion. Allow extra time; consider parallel train lines, walking, or bike-share if you are in a hurry.",
-    zh: "🤖 【AI智能出行建议 (公交拥堵延误)】\n🚌 因道路拥堵公交大幅延误。请预留充足时间；若着急可考虑平行铁路线、步行或共享单车。"
+    ja: "【留意】道路渋滞でバスが大幅遅延。時間に余裕を持たせる。急ぐ場合は並行鉄道・徒歩・シェアサイクルを提案する。",
+    en: "[Note] Buses are heavily delayed by road congestion. Allow extra time; suggest a parallel train line, walking or bike-share if in a hurry.",
+    zh: "【留意】道路拥堵导致巴士大幅延误。请预留时间；如赶时间，建议平行铁路、步行或共享单车。"
   },
+
   ferry_rough_seas: {
-    ja: "🤖 【AIからのインテリジェントアドバイス (フェリー・水上バス欠航)】\n⛴ 荒天・高波のためフェリーおよび水上バスが欠航しています。離島方面へは翌日の運航状況をご確認ください。陸路（鉄道・高速バス）への切り替えをご検討ください。",
-    en: "🤖 [AI Intelligent Transit Advice (Ferry/Water Bus Suspension)]\n⛴ Ferries and water buses are suspended due to rough seas. Check next-day operations for island routes and consider land alternatives (train/express bus).",
-    zh: "🤖 【AI智能出行建议 (渡轮/水上巴士停航)】\n⛴ 因风浪渡轮及水上巴士停航。离岛方向请确认次日运航情况，并考虑改走陆路（铁路/高速巴士）。"
+    ja: "【留意】荒天・高波でフェリー・水上バスが欠航。離島方面は翌日の運航状況を確認させる。陸路（鉄道・高速バス）への切替を提案する。",
+    en: "[Note] Ferries and water buses are cancelled due to rough seas. Have the user check next-day sailings for island routes and suggest land alternatives (train or express bus).",
+    zh: "【留意】因风浪渡轮和水上巴士停航。离岛方向提示确认次日航班，建议改走陆路（铁路或高速巴士）。"
   }
 };
 

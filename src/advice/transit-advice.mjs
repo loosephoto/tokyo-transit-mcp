@@ -1,6 +1,6 @@
 /**
- * AIインテリジェントアドバイス（モノリス分割 Phase 4a）
- * -testモード解析・障害種別検知・AIアドバイス構築。
+ * LLM向けの留意メモ生成（モノリス分割 Phase 4a）
+ * -testモード解析・障害種別検知・留意文構築。
  * 依存: lib/lang / data/misc / advice/weather（getWeatherAdvice）
  */
 import { detectLanguage } from '../lib/lang.mjs';

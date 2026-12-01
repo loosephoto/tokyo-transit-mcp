@@ -193,7 +193,7 @@ export function toMarkdown(data, opts = {}) {
   if (data.status === 'NO_DATA' && typeof data.message === 'string' && data.message.trim()) meta.push(data.message.trim());
   if (meta.length) out.push(`> ${meta.join(' · ')}`);
 
-  // 🔴 AI アドバイスは原文のまま独立ブロックで先に出す（#94 / #122 の安全要件）
+  // 🔴 留意メモ（ja/zh は【留意】、en は [Note] で始まる）は独立ブロックで先に出す（#94 / #122 の安全要件）
   const advice = typeof data.ai_transit_advice === 'string' && data.ai_transit_advice.trim() ? data.ai_transit_advice.trim() : '';
   if (advice) out.push(advice);
 

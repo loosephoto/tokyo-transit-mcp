@@ -294,7 +294,7 @@ export async function getWeather(args) {
     }
     return jsonResponse({
       status: "SUCCESS",
-      // AIインテリジェントアドバイスを先頭に配置（LLMが後半を省略しないよう）
+      // 留意メモを先頭に配置（LLMが後半を省略しないよう）
       ai_transit_advice: advice,
       detected_language: userLang,
       area: displayArea,

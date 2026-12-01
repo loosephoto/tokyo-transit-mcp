@@ -1279,7 +1279,7 @@ async function searchRouteInner(args, ctx = {}) {
     degraded_mode: apiDegraded ? true : undefined,
     // 実ルート（自己完結型経路エンジンで算出）
     routes: routesPayload,
-    // AIインテリジェントアドバイス（実ルートの直後に配置）
+    // LLM向けの留意（実ルートの直後に配置）
     ai_transit_advice: aiAdvice,
     route_operational: routeOperational && (!isTrainSuspended || suspendedLineNames.size > 0),
     suspended_lines: suspendedLineNames.size ? [...suspendedLineNames].map(line => getDisplayLineName(line, userLang)) : undefined,
@@ -1460,7 +1460,7 @@ export function buildCommunityBusAccessBlock(stationInput, userLang) {
 // ✅ #122: ホストLLMがJSONを要約・省略して安全情報を失うのを防ぐため、
 // 「表示済みマークダウンの単一テキスト」を組み立てる。安全優先の順序で各ブロックを
 // 既存の note/label/hint をそのまま用いて並べる。見出しはサーバー定義のものを流用し、
-// LLMに再構成させない。①実ルート→②AIアドバイス→③緊急アラート→④代替手段→…の順。
+// LLMに再構成させない。①実ルート→②留意メモ→③緊急アラート→④代替手段→…の順。
 export function buildDisplayText(payload, lang) {
   const L = lang || 'ja';
   const lines = [];
@@ -1496,7 +1496,7 @@ export function buildDisplayText(payload, lang) {
     }
     lines.push('');
   }
-  // ② AIインテリジェントアドバイス（原文そのまま）
+  // ② 留意メモ（LLM向け。ja/zh は【留意】、en は [Note] で始まる。回答に織り込ませる）
   if (typeof payload.ai_transit_advice === 'string' && payload.ai_transit_advice) {
     add(payload.ai_transit_advice);
     lines.push('');
@@ -1507,7 +1507,8 @@ export function buildDisplayText(payload, lang) {
     const e = payload.emergency_alert;
     add(`🚨 ${e.reason}`);
     if (e.detail) add(e.detail);
-    if (e.note) add(e.note);
+    // v2.58.34: note は留意メモと同一文面になり得る（同じ adviceKey を使う）。重複表示しない。
+    if (e.note && e.note !== payload.ai_transit_advice) add(e.note);
     if (e.evacuation_search) {
       add(`[${e.evacuation_search.label}](${e.evacuation_search.link})`);
       if (e.evacuation_search.disclaimer) add(e.evacuation_search.disclaimer);
