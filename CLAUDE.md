@@ -91,7 +91,7 @@ node scripts/check-railway-integrity.mjs
 
 ## リリース手順
 
-1. `package.json` の `version` を上げ、README の総数表記（計N路線・M駅）と `SKILL.md` の記述を実装と一致させる
+1. 版を上げる — **4 か所を同一値**にする: `package.json` の `version` / `src/index.mjs` の冒頭コメントと `new McpServer({…, version})` / `README.md` の日英中 3 か所の「最新: vX.Y.Z」リンク / `package-lock.json`（`npm install --package-lock-only` でルート `version` と `packages[""].version` を同期）。`tests/tools-list.test.mjs` がこの 4 値の一致を検証する（lock だけ取り残すと CI で落ちる）。README の総数表記（計N路線・M駅）と `SKILL.md` の記述も実装と一致させる
 2. 検証（`.claude/rules/testing.md`）を通す
 3. コミット（`fix: vX.Y.Z — 日本語の要約`）→ `git push origin main` → `vX.Y.Z` タグを打つ
 4. **同じ本文で GitHub Release を作成**する — **変更点の一次置き場は Releases**（README には書かない。本文＝要約・変更点の箇条書き・検証行・`**Full Changelog**` リンク）

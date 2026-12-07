@@ -213,6 +213,12 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.36（2026-12-07）— package-lock.json の版ずれを修正し、版表記の同期をテストで固定
+
+- `package-lock.json` のルート `version` / `packages[""].version` が **v2.57.1 のまま**残っていた（`package.json` は 2.58.35）。`npm install` は lock を書き換えるため、clone 直後に作業ツリーが汚れて見える原因でもあった。今回の版で 2.58.36 に同期。
+- `tests/tools-list.test.mjs` に版表記の一致検証を追加: `package.json` / `package-lock.json` の 2 か所 / `client.getServerVersion().version` の **4 値が同一**であることを assert する（lock だけ取り残す事故を CI で止める）。
+- 検証: `npm run build` / オフライン回帰テスト 26 本すべて exit 0 / 整合検査 5 本 exit 0 / `node scripts/probe-all-lang.mjs` 35 ケース PASS 35・FAIL 0。
+
 ### v2.58.35（2026-12-01）— 層別実測監査に基づく 13 件の不具合修正・多言語整合改善
 
 - **曖昧駅ラベル再入力の en/zh 破綻修正**: 括弧形式をスペース分割より先に評価し、日英中の駅名逆引き・路線名ヒント照合に統一（ja 15/15・en 15/15・zh 15/15 全件再入力可能）。

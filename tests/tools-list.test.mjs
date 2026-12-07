@@ -1,6 +1,7 @@
 // MCP tools/list 応答の決定的な自動テスト（#109 受け入れ条件5）
 // 全ツールの列挙・annotations の存在・4項目すべての boolean を検証する。
 // 実行: node tests/tools-list.test.mjs
+import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { server } from '../src/index.mjs';
@@ -172,6 +173,21 @@ async function main() {
     && JSON.stringify(fns.properties.type.enum) === JSON.stringify(['station', 'busstop', 'bike', 'ferry', 'all']);
   if (fnsTypeEnum) ok('find_nearby_stops.type が enum（station/busstop/bike/ferry/all）');
   else fail(`find_nearby_stops.type の enum が不正: ${JSON.stringify(fns.properties && fns.properties.type)}`);
+
+  // 5) 版表記の同期: package.json / package-lock.json / src/index.mjs の serverInfo
+  //    版上げのたびに lock だけ取り残される事故を止める。
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const serverInfo = typeof client.getServerVersion === 'function' ? client.getServerVersion() : null;
+  const serverVersion = serverInfo && serverInfo.version;
+  const lockEntry = lock.packages && lock.packages[''] ? lock.packages[''].version : undefined;
+  const versions = { package_json: pkg.version, package_lock_root: lock.version, package_lock_entry: lockEntry, server_info: serverVersion };
+  const uniq = new Set([pkg.version, lock.version, lockEntry, serverVersion]);
+  if (uniq.size === 1 && /^\d+\.\d+\.\d+$/.test(pkg.version)) {
+    ok(`版表記が同期している（${pkg.version}）`);
+  } else {
+    fail(`版表記が不一致: ${JSON.stringify(versions)}`);
+  }
 
   await client.close();
   await server.close();
