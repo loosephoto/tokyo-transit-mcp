@@ -3,14 +3,14 @@
  * ODPT バス + GTFS-JP ハードコード + コミュニティバスの統合グラフ探索。
  * 依存: config / data / lib / advice / handlers/search-route（駅名解決・コミュニティバス接続）
  */
-import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit } from '../config.mjs';
+import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { BUS_OPERATORS, TOKYO_COMMUNITY_BUSES, COMMUNITY_BUS_ROUTES, COMMUNITY_BUS_STATION_ACCESS,
          BUS_GTFS_SOURCES, BUSSTOP_ROMAN_TO_JA, BUS_OPERATOR_LABEL,
          COMMUNITY_BUS_NAME_MAP, BUS_STOP_SUFFIX_MAP } from '../data/bus-routes.mjs';
 import { MULTILINGUAL_ADVICE, NON_RAIL_OPERATORS, OPERATOR_MAP } from '../data/misc.mjs';
 import { STATION_COORDS, RAILWAY_LINES } from '../data/railway-lines.mjs';
 import { STATION_NAME_MAP, STATION_DISPLAY_NAMES, RAILWAY_NAME_MAP } from '../data/station-names.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { getDisplayStationName, getCommunityBusDisplayName, getCommunityBusStopDisplayName,
          resolveLang, detectLanguage, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { haversineDistance, haversineM } from '../lib/geo.mjs';
@@ -100,15 +100,19 @@ export async function fetchAllBuses(userLang) {
   // 全バス事業者を並列取得してマージ（1社でも失敗しても他社は維持）
   const results = await Promise.allSettled(
     BUS_OPERATORS.map(op =>
-      axios.get(`${API_BASE_URL}/odpt:Bus`, { params: getParams(op.id), timeout: 15000 })
+      retryOnRateLimit(
+        () => axios.get(`${API_BASE_URL}/odpt:Bus`, { params: getParams(op.id), timeout: 15000, headers: DEFAULT_HTTP_HEADERS }),
+        { label: `bus/odpt:Bus:${op.id}` }
+      )
     )
   );
   const merged = [];
   let okCount = 0, failCount = 0;
   results.forEach((res, i) => {
-    if (res.status === 'fulfilled' && Array.isArray(res.value.data)) {
+    const parsedRows = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
+    if (res.status === 'fulfilled' && Array.isArray(parsedRows)) {
       okCount++;
-      for (const b of res.value.data) {
+      for (const b of parsedRows) {
         const opMeta = BUS_OPERATORS[i];
         // 検索用キーを構築（note が無い事業者も BusstopPole ID から駅名相当を拾う）
         const note = b['odpt:note'] || '';
@@ -464,12 +468,16 @@ export async function fetchBusStopGeo(signal) {
   const patternsByStop = new Map();
   const results = await Promise.allSettled(
     BUS_OPERATORS.map(op =>
-      axios.get(`${API_BASE_URL}/odpt:BusstopPole`, { params: getParams(op.id), timeout: 8000, signal })
+      retryOnRateLimit(
+        () => axios.get(`${API_BASE_URL}/odpt:BusstopPole`, { params: getParams(op.id), timeout: 8000, headers: DEFAULT_HTTP_HEADERS, signal }),
+        { label: `bus/BusstopPole:${op.id}`, signal }
+      )
     )
   );
   results.forEach((res) => {
-    if (res.status === 'fulfilled' && Array.isArray(res.value.data)) {
-      for (const p of res.value.data) {
+    const parsedPoles = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
+    if (res.status === 'fulfilled' && Array.isArray(parsedPoles)) {
+      for (const p of parsedPoles) {
         const name = normalizeBusStop(getDisplayBusstopName(p));
         const lat = p['geo:lat'], lon = p['geo:long'];
         if (name && typeof lat === 'number' && typeof lon === 'number') {
@@ -519,12 +527,16 @@ export async function fetchStationGeo(signal) {
   const ops = ['TokyoMetro', 'Toei', 'JR-East', 'YokohamaMunicipal', 'Keio', 'Keikyu', 'Odakyu', 'Seibu', 'Tobu', 'TWR', 'MIR', 'Minatomirai'];
   const results = await Promise.allSettled(
     ops.map(op =>
-      axios.get(`${API_BASE_URL}/odpt:Station`, { params: getParams(op), timeout: 8000, signal })
+      retryOnRateLimit(
+        () => axios.get(`${API_BASE_URL}/odpt:Station`, { params: getParams(op), timeout: 8000, headers: DEFAULT_HTTP_HEADERS, signal }),
+        { label: `bus/StationGeo:${op}`, signal }
+      )
     )
   );
   results.forEach((res) => {
-    if (res.status === 'fulfilled' && Array.isArray(res.value.data)) {
-      for (const s of res.value.data) {
+    const parsedStations = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
+    if (res.status === 'fulfilled' && Array.isArray(parsedStations)) {
+      for (const s of parsedStations) {
         const name = normalizeStationName(s['dc:title'] || s['odpt:stationTitle'] || '');
         const lat = s['geo:lat'], lon = s['geo:long'];
         if (name && typeof lat === 'number' && typeof lon === 'number') {

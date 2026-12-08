@@ -6,9 +6,9 @@
  * 依存: config / lib / lang
  */
 import axios from 'axios';
-import { jsonResponse, buildErrorResponse } from '../lib/common.mjs';
+import { jsonResponse, buildErrorResponse, parseJsonResponse } from '../lib/common.mjs';
 import { getDisplayLineName, translateTrainInfoDetail, resolveLang, detectLanguage } from '../lib/lang.mjs';
-import { API_KEY, API_BASE_URL, cache } from '../config.mjs';
+import { API_KEY, API_BASE_URL, cache, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { parseGtfsRtFeed } from '../lib/gtfs-realtime.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
@@ -120,10 +120,14 @@ async function getRailwayNameMap(signal = null) {
   if (cached) return cached;
   const map = {};
   try {
-    const res = await axios.get(`${API_BASE_URL}/odpt:Railway`, {
-      params: { 'acl:consumerKey': API_KEY }, timeout: 15000, signal
-    });
-    for (const r of Array.isArray(res.data) ? res.data : []) {
+    const res = await retryOnRateLimit(
+      () => axios.get(`${API_BASE_URL}/odpt:Railway`, {
+        params: { 'acl:consumerKey': API_KEY }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal
+      }),
+      { label: 'running-status/odpt:Railway', signal }
+    );
+    const parsed = parseJsonResponse(res.data);
+    for (const r of Array.isArray(parsed) ? parsed : []) {
       const id = String(r['owl:sameAs'] || '').split('.').pop();
       const title = r['odpt:railwayTitle'];
       const ja = typeof title === 'object' ? (title.ja || title.en) : (title ? String(title) : '');
@@ -141,10 +145,13 @@ async function getRailwayNameMap(signal = null) {
 // 指定事業者の ODPT TrainStatus を取得し路線別ステータスへ正規化。
 // ライセンス未付与（"There is no rdf:type"）やデータ無しは throw → 呼び出し元で unavailable に縮退。
 async function fetchODPTStatus(odptOperator, signal = null) {
-  const res = await axios.get(`${API_BASE_URL}/odpt:TrainStatus`, {
-    params: { 'acl:consumerKey': API_KEY, 'odpt:operator': `odpt.Operator:${odptOperator}` }, timeout: 15000, signal
-  });
-  const data = res.data;
+  const res = await retryOnRateLimit(
+    () => axios.get(`${API_BASE_URL}/odpt:TrainStatus`, {
+      params: { 'acl:consumerKey': API_KEY, 'odpt:operator': `odpt.Operator:${odptOperator}` }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal
+    }),
+    { label: `running-status/odpt:TrainStatus:${odptOperator}`, signal }
+  );
+  const data = parseJsonResponse(res.data);
   if (!Array.isArray(data)) throw new Error('NO_TRAIN_STATUS'); // ライセンス未付与等
   if (data.length === 0) {
     // 平常時はエントリなし（全線平常運転）とみなす
@@ -171,9 +178,12 @@ async function fetchODPTStatus(odptOperator, signal = null) {
 // odpt:TrainStatus がキー未付与でも、GTFS-RT alert は取得可能（メトロ・TX・りんかい・多摩モノレール）。
 // 依存なしの protobuf デコーダ（src/lib/gtfs-realtime.mjs）でパースする。
 async function fetchGtfsRtAlerts(feedName, signal = null) {
-  const res = await axios.get(`${API_BASE_URL}/gtfs/realtime/${feedName}`, {
-    params: { 'acl:consumerKey': API_KEY }, responseType: 'arraybuffer', timeout: 15000, signal
-  });
+  const res = await retryOnRateLimit(
+    () => axios.get(`${API_BASE_URL}/gtfs/realtime/${feedName}`, {
+      params: { 'acl:consumerKey': API_KEY }, responseType: 'arraybuffer', timeout: 15000, headers: { 'User-Agent': DEFAULT_HTTP_HEADERS['User-Agent'] }, signal
+    }),
+    { label: `running-status/gtfs-rt:${feedName}`, signal }
+  );
   const feed = parseGtfsRtFeed(new Uint8Array(res.data));
   const alerts = (feed.entities || []).filter((e) => e.alert).map((e) => e.alert);
   if (!alerts.length) {

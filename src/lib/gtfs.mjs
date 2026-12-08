@@ -4,7 +4,7 @@
  * 交通モード非依存のため ferry / bus 双方から利用する（依存方向: handlers → lib）。
  * 依存: config.mjs（API_KEY）/ lib/time.mjs（gtfsFetchDates）のみ。
  */
-import { API_KEY, retryOnRateLimit } from '../config.mjs';
+import { API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { gtfsFetchDates } from './time.mjs';
 import fs from 'fs';
 import path from 'path';
@@ -108,7 +108,7 @@ export async function fetchGtfsZipBuffer(src, timeoutMs = 20000) {
       //   GTFS zip は数MB〜10MBと大きいため、ODPT 側の制限に引っかかりやすい。
       //   429 のまま失敗すると odptBreaker が OPEN になり検索系が全滅する（実測）。
       const res = await retryOnRateLimit(
-        () => axios.get(src.url, { params, responseType: 'arraybuffer', timeout: timeoutMs }),
+        () => axios.get(src.url, { params, responseType: 'arraybuffer', timeout: timeoutMs, headers: { 'User-Agent': DEFAULT_HTTP_HEADERS['User-Agent'] } }),
         { label: 'GTFS-zip' }
       );
       const buf = Buffer.from(res.data);

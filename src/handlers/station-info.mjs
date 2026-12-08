@@ -2,13 +2,13 @@
  * 駅情報・事業者一覧ハンドラ（モノリス分割 Phase 4b-5）
  * 依存: config / data / lib / advice / handlers/search-route（駅名解決）
  */
-import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit } from '../config.mjs';
+import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { OPERATOR_MAP, NON_RAIL_OPERATORS, RAIL_OPERATOR_LABELS } from '../data/misc.mjs';
 import { RAILWAY_NAME_MAP, ODPT_RAILWAY_NAME_MAP } from '../data/station-names.mjs';
 import { RAILWAY_LINES } from '../data/railway-lines.mjs';
 import { TOKYO_COMMUNITY_BUSES } from '../data/bus-routes.mjs';
 import { getMunicipalityDisplayName } from '../data/municipality-names.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getLineDisplayName, getDisplayLineName, getCommunityBusDisplayName } from '../lib/lang.mjs';
 import { normalizeStationName, resolveStation, getStationRomanToJa, getDestinationCulturalFacilities, STATION_TO_LINES } from './search-route.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
@@ -50,7 +50,8 @@ function buildInternalStationFallback(stationName, userLang) {
   });
 }
 
-export async function getStationInfo(args) {
+export async function getStationInfo(args, ctx = {}) {
+  const signal = ctx?.signal || null;
   const rawStation = args.station_name || '';
   const stationName = normalizeStationName(rawStation);
   const operator = args.operator ? OPERATOR_MAP[args.operator] : null;
@@ -61,8 +62,12 @@ export async function getStationInfo(args) {
   }
   if (!odptBreaker.canExecute()) return buildInternalStationFallback(stationName, userLang) || jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT APIが利用できません。', { userLang, station: stationName, breakerName: odptBreaker.name, breakerState: odptBreaker.state }));
   try {
-    const response = await axios.get(`${API_BASE_URL}/odpt:Station`, { params: getParams(operator, { 'dc:title': stationName }), timeout: 15000 });
-    const stations = Array.isArray(response.data) ? response.data : [];
+    const response = await retryOnRateLimit(
+      () => axios.get(`${API_BASE_URL}/odpt:Station`, { params: getParams(operator, { 'dc:title': stationName }), timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+      { label: 'station-info/odpt:Station', signal }
+    );
+    const parsed = parseJsonResponse(response.data);
+    const stations = Array.isArray(parsed) ? parsed : [];
     odptBreaker.onSuccess();
     const displayStation = getDisplayStationName(stationName, userLang);
     if (!stations || stations.length === 0) {

@@ -4,7 +4,7 @@
  * ダイクストラ探索・特急窓口案内・文化施設・シェアサイクル・searchRoute 本体。
  * 依存: handlers/advice → data/lib → config（一方通行）
  */
-import { cache, jmaBreaker, odptBreaker, API_BASE_URL } from '../config.mjs';
+import { cache, jmaBreaker, odptBreaker, API_BASE_URL, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { RAILWAY_LINES, WALK_TRANSFERS, LIGHT_TRANSFER_EDGES, CIRCULAR_LINES,
          AMBIGUOUS_STATION_NAMES, AMBIGUOUS_STATION_LINES, STATION_COORDS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
@@ -18,7 +18,7 @@ import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_B
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, getCommunityBusDisplayName,
          getCommunityBusStopDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail,
          reverseStationName } from '../lib/lang.mjs';
-import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError } from '../lib/common.mjs';
+import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { haversineDistance } from '../lib/geo.mjs';
 import { parseTestMode, detectFailureType } from '../advice/transit-advice.mjs';
 import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
@@ -44,11 +44,15 @@ export async function getStationRomanToJa(signal = null) {
   try {
     const ops = ['TokyoMetro', 'Toei'];
     const responses = await Promise.allSettled(ops.map(op =>
-      axios.get(`${API_BASE_URL}/odpt:Station`, { params: getParams(op), timeout: 15000, signal })
+      retryOnRateLimit(
+        () => axios.get(`${API_BASE_URL}/odpt:Station`, { params: getParams(op), timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+        { label: `stationRoman/${op}`, signal }
+      )
     ));
     for (const r of responses) {
       if (r.status !== 'fulfilled') continue;
-      for (const s of (r.value.data || [])) {
+      const rows = parseJsonResponse(r.value.data);
+      for (const s of (Array.isArray(rows) ? rows : [])) {
         const id = (s['owl:sameAs'] || '').split('.').pop();
         const title = s['dc:title'];
         if (id && title) map[id.toLowerCase()] = title;
@@ -83,8 +87,8 @@ export async function fetchBikeShareData(signal = null) {
     { base: GBFS_BASE_HELLOCYCLING, network: 'hellocycling' }
   ];
   const fetched = await Promise.allSettled(networks.map(({ base }) => Promise.all([
-    axios.get(`${base}/station_information.json`, { timeout: 15000, signal }),
-    axios.get(`${base}/station_status.json`, { timeout: 15000, signal })
+    axios.get(`${base}/station_information.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+    axios.get(`${base}/station_status.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal })
   ])));
   const stations = [];
   const statuses = {};
@@ -92,8 +96,10 @@ export async function fetchBikeShareData(signal = null) {
   fetched.forEach((res, i) => {
     if (res.status !== 'fulfilled') return;
     const [infoRes, statusRes] = res.value;
-    const infoStations = infoRes.data.data?.stations || [];
-    const statusStations = statusRes.data.data?.stations || [];
+    const infoJson = parseJsonResponse(infoRes.data);
+    const statusJson = parseJsonResponse(statusRes.data);
+    const infoStations = infoJson?.data?.stations || [];
+    const statusStations = statusJson?.data?.stations || [];
     if (!infoStations.length) return;
     availableNetworks.push(networks[i].network);
     const net = networks[i].network;
@@ -1056,7 +1062,12 @@ async function searchRouteInner(args, ctx = {}) {
         if (!odptBreaker.canExecute()) return { error: 'CIRCUIT_OPEN' };
         try {
           const operators = ['TokyoMetro', 'Toei', 'TamaMonorail', 'MIR', 'TWR'];
-          const results = await Promise.allSettled(operators.map(op => axios.get(`${API_BASE_URL}/odpt:TrainInformation`, { params: getParams(op), timeout: 15000, signal })));
+          const results = await Promise.allSettled(operators.map(op =>
+            retryOnRateLimit(
+              () => axios.get(`${API_BASE_URL}/odpt:TrainInformation`, { params: getParams(op), timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+              { label: `trainInfo/${op}`, signal }
+            )
+          ));
           const allDelays = []; let fb = false, fd = '';
           const transferCandidates = [];
           const fulfilledCount = results.filter(res => res.status === 'fulfilled').length;
@@ -1065,7 +1076,8 @@ async function searchRouteInner(args, ctx = {}) {
           }
           for (const res of results) {
             if (res.status === 'rejected') continue;
-            for (const info of res.value.data) {
+            const rows = parseJsonResponse(res.value.data);
+            for (const info of (Array.isArray(rows) ? rows : [])) {
               if (!info['odpt:trainInformationStatus']) continue;
               const t = info['odpt:trainInformationText']?.ja || '';
               const rw = info['odpt:railway'];

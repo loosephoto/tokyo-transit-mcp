@@ -213,6 +213,11 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.37（2026-12-08）— JSON 処理の堅牢化と API 呼び出し障壁の解消
+
+- `src/lib/json-safe.mjs` を新設し、`jsonResponse()` で `NaN` / `Infinity`・孤立サロゲート・`BigInt`・循環参照を安全に正規化（非オブジェクト応答も `outputSchema` 適合化）。`parseJsonResponse()` で BOM 付き / `text/plain` JSON 応答のサイレント空化を全ハンドラで解消。
+- `fare` / `station-info` / `timetable` / `running-status` / `search-route` / `bus` の素の ODPT `axios.get` を `retryOnRateLimit`（`withOdptSlot` 経由）へ統一し、429 バーストによる失敗を抑止。`withOdptSlot` の `AbortSignal` 対応、`Retry-After` 大文字・`0` 秒対応、`DEFAULT_HTTP_HEADERS` 付与、API キーマスク（`redactApiSecrets`）、`ETIMEDOUT` / `AbortError` の `API_TIMEOUT` 分類を追加。
+
 ### v2.58.36（2026-12-07）— package-lock.json の版ずれを修正し、版表記の同期をテストで固定
 
 - `package-lock.json` のルート `version` / `packages[""].version` が **v2.57.1 のまま**残っていた（`package.json` は 2.58.35）。`npm install` は lock を書き換えるため、clone 直後に作業ツリーが汚れて見える原因でもあった。今回の版で 2.58.36 に同期。

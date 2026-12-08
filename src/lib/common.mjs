@@ -7,6 +7,9 @@
 import { API_KEY } from '../config.mjs';
 // v2.58.33: content の Markdown 化（JSON は 2 ブロック目と structuredContent に残す）
 import { toMarkdown } from './markdown.mjs';
+import { sanitizeForJson, safeJsonStringify, parseJsonResponse, redactApiSecrets } from './json-safe.mjs';
+
+export { sanitizeForJson, safeJsonStringify, parseJsonResponse, redactApiSecrets };
 
 export function buildErrorResponse(errorType, errorMessage, details = {}) {
   // 🔴 v2.58.14: CIRCUIT_BREAKER_OPEN は provider と言語から文言を確定する
@@ -149,6 +152,10 @@ export function jsonResponse(data, options = {}) {
   const isError = options.isError === undefined
     ? (data && typeof data === 'object' && data.status === 'ERROR')
     : options.isError;
+  const safeData = sanitizeForJson(data);
+  const structured = (safeData && typeof safeData === 'object' && !Array.isArray(safeData))
+    ? safeData
+    : { status: isError ? 'ERROR' : 'SUCCESS', value: safeData ?? null };
   // ✅ #122: options.displayText 指定時、content は「表示済みマークダウンの単一テキスト」にする。
   // ホストLLMがJSONを再構成して要約・省略するのを防ぎ、運行障害時の安全情報
   // （運転見合わせ・緊急避難・振替輸送など）を原文のまま確実にユーザーへ届ける。
@@ -156,7 +163,7 @@ export function jsonResponse(data, options = {}) {
   if (options.displayText && typeof options.displayText === 'string' && options.displayText) {
     return {
       content: [{ type: 'text', text: options.displayText }],
-      structuredContent: data,
+      structuredContent: structured,
       ...(isError ? { isError: true } : {})
     };
   }
@@ -168,23 +175,23 @@ export function jsonResponse(data, options = {}) {
   //   - structuredContent: 完全な payload（ai_transit_advice を含む）。
   //   TOKYO_TRANSIT_TEXT_FORMAT=markdown|json|both（既定 both）でブロックを絞れる。
   const textFormat = options.textFormat || process.env.TOKYO_TRANSIT_TEXT_FORMAT || 'both';
-  const hasAdvice = data && typeof data === 'object' && typeof data.ai_transit_advice === 'string' && data.ai_transit_advice;
-  let machineData = data;
+  const hasAdvice = structured && typeof structured.ai_transit_advice === 'string' && structured.ai_transit_advice;
+  let machineData = structured;
   if (hasAdvice) {
-    const { ai_transit_advice, ...rest } = data;
+    const { ai_transit_advice, ...rest } = structured;
     machineData = rest;
   }
   const content = [];
   if (textFormat !== 'json') {
-    const md = toMarkdown(data);
+    const md = toMarkdown(structured);
     if (md && md.trim()) content.push({ type: 'text', text: md });
   }
   if (textFormat !== 'markdown' || content.length === 0) {
-    content.push({ type: 'text', text: JSON.stringify(machineData, null, 2) });
+    content.push({ type: 'text', text: safeJsonStringify(machineData, 2) });
   }
   return {
     content,
-    structuredContent: data,
+    structuredContent: structured,
     ...(isError ? { isError: true } : {})
   };
 }
@@ -235,7 +242,7 @@ export function handleApiError(error, details = {}) {
   let errType;
   if (isInternal) {
     errType = 'UNKNOWN_ERROR';
-  } else if (err.code === 'ECONNABORTED') {
+  } else if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT' || err.code === 'ERR_CANCELED' || err.name === 'AbortError') {
     errType = 'API_TIMEOUT';
   } else if (status === 401 || status === 403) {
     errType = 'API_AUTH_ERROR';
@@ -256,7 +263,8 @@ export function handleApiError(error, details = {}) {
     errType = 'NETWORK_ERROR';
   }
   const fallbackMsg = userLang === 'en' ? 'API error' : userLang === 'zh' ? 'API 错误' : 'APIエラー';
-  return jsonResponse(buildErrorResponse(errType, err.message || fallbackMsg, { ...details, userLang, internal: isInternal, http_status: status }));
+  const safeMsg = redactApiSecrets(err.message || fallbackMsg);
+  return jsonResponse(buildErrorResponse(errType, safeMsg, { ...details, userLang, internal: isInternal, http_status: status }));
 }
 
 

@@ -2,10 +2,10 @@
  * フェリー・水上バス・津波安全ハンドラ（モノリス分割 Phase 4b-2）
  * 依存: config / data/ferry-ports / data/misc / lib / advice（一方通行）
  */
-import { cache, odptBreaker, jmaBreaker, API_BASE_URL, API_KEY } from '../config.mjs';
+import { cache, odptBreaker, jmaBreaker, API_BASE_URL, API_KEY, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { FERRY_PORT_MAP, FERRY_PORT_NAMES, FERRY_GTFS_SOURCES, FERRY_PORT_TSUNAMI_AREAS } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE } from '../data/misc.mjs';
-import { getParams, jsonResponse, buildErrorResponse, isInternalError } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { parseCsvRecords } from '../lib/csv.mjs';
 import { gtfsFetchDates, normalizeOvernightTime } from '../lib/time.mjs';
 import { fetchGtfsZipBuffer } from '../lib/gtfs.mjs';
@@ -218,8 +218,9 @@ export async function fetchJmaTsunamiSafety() {
   const cached = cache.get(cache.jmaTsunami.key);
   if (cached) return cached;
   try {
-    const listRes = await axios.get(JMA_TSUNAMI_LIST_URL, { timeout: 15000 });
-    const list = Array.isArray(listRes.data) ? listRes.data : [];
+    const listRes = await axios.get(JMA_TSUNAMI_LIST_URL, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
+    const parsedList = parseJsonResponse(listRes.data);
+    const list = Array.isArray(parsedList) ? parsedList : [];
     // 最新の津波警報・注意報・予報電文を1件取得。最新電文が解除なら active=false となる。
     const latest = list.find(item => /津波警報・注意報・予報|Tsunami (Advisory|Warning|Forecast)/.test(item.ttl || item.en_ttl || ''));
     if (!latest?.json) {
@@ -227,8 +228,9 @@ export async function fetchJmaTsunamiSafety() {
       cache.set(cache.jmaTsunami.key, none, cache.jmaTsunami.ttl);
       return none;
     }
-    const detailRes = await axios.get(`${JMA_TSUNAMI_DETAIL_BASE_URL}${latest.json}`, { timeout: 15000 });
-    const body = detailRes.data?.Body || {};
+    const detailRes = await axios.get(`${JMA_TSUNAMI_DETAIL_BASE_URL}${latest.json}`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
+    const detailData = parseJsonResponse(detailRes.data) || {};
+    const body = detailData?.Body || {};
     const forecastItems = body?.Tsunami?.Forecast?.Item || [];
     const items = Array.isArray(forecastItems) ? forecastItems : [forecastItems];
     const areas = items.map(item => {
@@ -248,8 +250,8 @@ export async function fetchJmaTsunamiSafety() {
       active: areas.length > 0,
       areas,
       source: 'JMA Tsunami Information',
-      updated_at: detailRes.data?.Head?.ReportDateTime || latest.rdt || null,
-      headline: detailRes.data?.Head?.Headline?.Text || '',
+      updated_at: detailData?.Head?.ReportDateTime || latest.rdt || null,
+      headline: detailData?.Head?.Headline?.Text || '',
       detail_url: `${JMA_TSUNAMI_DETAIL_BASE_URL}${latest.json}`
     };
     cache.set(cache.jmaTsunami.key, result, cache.jmaTsunami.ttl);

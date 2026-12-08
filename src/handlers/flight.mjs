@@ -2,10 +2,10 @@
  * フライト検索ハンドラ（モノリス分割 Phase 4b-6）
  * 依存: config / data/misc（AIRPORT_*）/ lib / advice
  */
-import { cache, odptBreaker, API_KEY, API_BASE_URL, FLIGHT_API_KEY, FLIGHT_API_BASE, retryOnRateLimit } from '../config.mjs';
+import { cache, odptBreaker, API_KEY, API_BASE_URL, FLIGHT_API_KEY, FLIGHT_API_BASE, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { AIRPORT_IATA, AIRPORT_WEATHER_AREA, IATA_TO_TERMINAL_STATION, DEFAULT_ACCESS_DESTINATIONS,
          ODPT_FLIGHT_STATUS_MAP, ODPT_AIRLINE_NAMES, MULTILINGUAL_ADVICE } from '../data/misc.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, parseJsonResponse, redactApiSecrets } from '../lib/common.mjs';
 import { validateFlightDate } from '../lib/time.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getLineDisplayName, getDisplayLineName, translateWeather } from '../lib/lang.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
@@ -104,14 +104,15 @@ export async function fetchFlightsOdp(params, signal = null) {
     //   ODPT への累計リクエスト数が増える probe 実行中は flight まで 429 を受けることがあり、
     //   そのまま失敗すると search_flight が FAIL になっていた（実測）。
     const res = await retryOnRateLimit(
-      () => axios.get(`${API_BASE_URL}/${type}`, { params: q, timeout: 15000, signal }),
+      () => axios.get(`${API_BASE_URL}/${type}`, { params: q, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
       { label: `flight/${type}`, signal }
     );
-    const data = Array.isArray(res.data) ? res.data : [];
+    const parsed = parseJsonResponse(res.data);
+    const data = Array.isArray(parsed) ? parsed : [];
     cache.set(cacheKey, data, cache.flightData.ttl);
     return data;
   } catch (err) {
-    console.warn('ODPT flight error:', err.message);
+    console.warn('ODPT flight error:', redactApiSecrets(err.message));
     throw err;
   }
 }
@@ -135,19 +136,21 @@ export async function fetchFlights(params, signal = null) {
   const hasRestrictedParams = !!(params.flight_status || params.flight_date || params.airline_iata);
   const call = async (u) => {
     // 🔴 v2.58.16: キャンセルで HTTP を中断する
-    const res = await axios.get(u, { timeout: 12000, signal });
+    const opts = { timeout: 12000, signal };
+    const res = await axios.get(u, { ...opts, headers: DEFAULT_HTTP_HEADERS });
+    const parsed = parseJsonResponse(res.data);
     // AviationStack はエラー時 { error: { ... } } を返す（無効キー・パラメータ制限等）
-    if (res.data && res.data.error) {
-      throw new Error(res.data.error.message || res.data.error.type);
+    if (parsed && parsed.error) {
+      throw new Error(redactApiSecrets(parsed.error.message || parsed.error.type));
     }
-    return res.data && res.data.data ? res.data.data : [];
+    return parsed && Array.isArray(parsed.data) ? parsed.data : [];
   };
   try {
     const data = await call(url);
     cache.set(cacheKey, data, cache.flightData.ttl);
     return data;
   } catch (err) {
-    console.warn('AviationStack error:', err.message);
+    console.warn('AviationStack error:', redactApiSecrets(err.message));
     // 制限パラメータ（flight_status / flight_date / airline_iata）またはプラン制限（HTTP 403等）で
     // 失敗した場合は、必須パラメータ（空港/便名/limit）のみで再試行する。
     if ((params.flight_iata || params.arr_iata || params.dep_iata) && (hasRestrictedParams || err.response)) {
@@ -157,7 +160,7 @@ export async function fetchFlights(params, signal = null) {
         cache.set(cacheKey, data, cache.flightData.ttl);
         return data;
       } catch (e2) {
-        console.warn('AviationStack retry error:', e2.message);
+        console.warn('AviationStack retry error:', redactApiSecrets(e2.message));
         throw e2;
       }
     }

@@ -2,11 +2,11 @@
  * 時刻表ハンドラ（モノリス分割 Phase 4b-4）
  * 依存: config / data/misc / data/railway-lines / lib / advice
  */
-import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit } from '../config.mjs';
+import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { OPERATOR_MAP } from '../data/misc.mjs';
 import { RAILWAY_NAME_MAP, ODPT_RAILWAY_NAME_MAP } from '../data/station-names.mjs';
 import { RAILWAY_LINES } from '../data/railway-lines.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { normalizeOvernightTime, timeToSortMinutes, getJstDateStr, getJstDay } from '../lib/time.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getDisplayLineName, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { normalizeStationName, getStationRomanToJa } from './search-route.mjs';
@@ -76,8 +76,12 @@ export async function getTimetableRailways(signal = null) {
   if (cached) return cached;
   try {
     // 🔴 v2.58.16: キャンセル（AbortSignal）で HTTP 自体を中断する
-    const res = await axios.get(`${API_BASE_URL}/odpt:Railway`, { params: getParams(), timeout: 20000, signal });
-    const lines = (res.data || [])
+    const res = await retryOnRateLimit(
+      () => axios.get(`${API_BASE_URL}/odpt:Railway`, { params: getParams(), timeout: 20000, headers: DEFAULT_HTTP_HEADERS, signal }),
+      { label: 'timetable/odpt:Railway', signal }
+    );
+    const parsed = parseJsonResponse(res.data);
+    const lines = (Array.isArray(parsed) ? parsed : [])
       .filter(r => {
         const op = r['odpt:operator'] || '';
         return TIMETABLE_OPERATORS.some(o => op.endsWith(`.${o}`) || op.endsWith(`:${o}`));

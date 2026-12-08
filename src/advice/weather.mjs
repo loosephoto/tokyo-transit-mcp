@@ -2,14 +2,14 @@
  * 天気・AI天気アドバイス（モノリス分割 Phase 4a）
  * 依存: config / data/misc / lib/lang / lib/common
  */
-import { jmaBreaker, cache } from '../config.mjs';
+import { jmaBreaker, cache, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { MULTILINGUAL_ADVICE, JMA_AREA_MAP, JMA_AREA_LABELS, PLACE_MUNICIPALITY, PLACE_SUBAREA, TEMP_AREA_BY_SUBAREA } from '../data/misc.mjs';
 import { STATION_COORDS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { PREFECTURE_BOUNDS } from '../data/prefecture-bounds.mjs';
 import { resolveLang, detectLanguage, translateWeather, toJapaneseStationName } from '../lib/lang.mjs';
-import { jsonResponse, buildErrorResponse } from '../lib/common.mjs';
+import { jsonResponse, buildErrorResponse, parseJsonResponse } from '../lib/common.mjs';
 import axios from 'axios';
 
 // #96: 座標→府県 自動解決。駅名は手動辞書（JMA_AREA_MAP）より先に検索するのではなく、
@@ -68,9 +68,13 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
     // 同一の try 内で処理し、200 OK だが不正な構造（マラフォームドな JSON や配列外アクセス）の
     // 例外も jmaBreaker.onFailure に通知して API 障害として数える。
     try {
-      const response = await axios.get(`https://www.jma.go.jp/bosai/forecast/data/forecast/${areaCode}.json`, { timeout: 15000 });
+      const response = await axios.get(`https://www.jma.go.jp/bosai/forecast/data/forecast/${areaCode}.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
+      const parsed = parseJsonResponse(response.data);
+      if (!Array.isArray(parsed) || !parsed[0]) {
+        throw new Error(`JMA forecast response is not a valid JSON array for ${areaCode}`);
+      }
       // 🔴 #93: 府県 JSON 内の一次細分区域（伊豆諸島北部等）を subAreaCode で選択。無ければ先頭区域（東京地方等）を使用。
-      const allAreas = response.data[0]?.timeSeries?.[0]?.areas || [];
+      const allAreas = parsed[0]?.timeSeries?.[0]?.areas || [];
       const area = (subAreaCode && allAreas.find(a => a.area?.code === subAreaCode)) || allAreas[0];
       areaRegionName = area?.area?.name || '';
       weather = area?.weathers?.[0];
@@ -91,13 +95,13 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
       isRainy = weather.includes("雨") || weather.includes("雪");
       // #89: 強風・高波・特別警報を予報文（winds/waves）から検出。
       // #93: 警報・注意報の概況文（response.data[0].text）も突合して特別警報検出を強化。
-      const sev = parseSevereWeather(weather, windText, waveText, response.data[0]?.text || '');
+      const sev = parseSevereWeather(weather, windText, waveText, parsed[0]?.text || '');
       isSevere = sev.isSevere;      // 荒天全体（アドバイス昇格用）
       isSpecial = sev.isSpecial;    // 特別警報・津波（経路抑止用）
       isSevereWind = sev.isSevereWind;
       isHighWave = sev.isHighWave;
       // 🔴 v2.50.1: 最高気温は pickMaxTemp 純関数で抽出（subAreaCode 対応・詳細は関数コメント参照）
-      maxTemp = pickMaxTemp(response.data[0]?.timeSeries, subAreaCode);
+      maxTemp = pickMaxTemp(parsed[0]?.timeSeries, subAreaCode);
       if (maxTemp >= 33) isHot = true;
       // 🔴 #94/#95: maxTemp もキャッシュに保存・復元する。
       // 従来は maxTemp をキャッシュ保存せず、キャッシュヒット時に max_temp が応答から消えていた。

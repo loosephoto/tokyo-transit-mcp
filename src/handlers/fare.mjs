@@ -2,16 +2,16 @@
  * 運賃検索ハンドラ（モノリス分割 Phase 4b-3）
  * 依存: config / data/misc / lib / advice / handlers/search-route（getStationRomanToJa）
  */
-import { cache, odptBreaker, API_BASE_URL, API_KEY } from '../config.mjs';
+import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName } from '../lib/lang.mjs';
 import { getStationRomanToJa, normalizeStationName } from './search-route.mjs';
 import axios from 'axios';
 
 export const FARE_STATION_NEGATIVE_TTL = 5 * 60 * 1000; // 取得成功・0件のみ 5分
 
-export async function resolveFareStations(rawName) {
+export async function resolveFareStations(rawName, signal = null) {
   const name = (normalizeStationName(rawName) || rawName || '').trim();
   if (!name) return [];
   const cacheKey = `${cache.railwayFare.key}:station:${name}`;
@@ -36,11 +36,15 @@ export async function resolveFareStations(rawName) {
   let lastError = null;
   for (const q of uniqueQueries) {
     try {
-      const res = await axios.get(`${API_BASE_URL}/odpt:Station`, { params: { 'acl:consumerKey': API_KEY, 'dc:title': q }, timeout: 15000 });
+      const res = await retryOnRateLimit(
+        () => axios.get(`${API_BASE_URL}/odpt:Station`, { params: { 'acl:consumerKey': API_KEY, 'dc:title': q }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+        { label: 'fare/odpt:Station', signal }
+      );
+      const rows = parseJsonResponse(res.data);
       odptBreaker.onSuccess();
       anySuccess = true;
-      if (Array.isArray(res.data)) {
-        for (const st of res.data) {
+      if (Array.isArray(rows)) {
+        for (const st of rows) {
           const id = st['owl:sameAs'];
           if (id && !candidates.some(c => c.id === id)) {
             candidates.push({ id, operator: (st['odpt:operator'] || '').replace('odpt.Operator:', ''), title: st['dc:title'] || q });
@@ -66,14 +70,18 @@ const NON_FARE_OPERATORS = Object.values(OPERATOR_MAP)
   .filter((id, i, a) => a.indexOf(id) === i)
   .filter(id => !FARE_OPERATORS.includes(id));
 
-export async function fetchFaresByFromStation(stationId) {
+export async function fetchFaresByFromStation(stationId, signal = null) {
   const cacheKey = `${cache.railwayFare.key}:byfrom:${stationId}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   if (!odptBreaker.canExecute()) return [];
   try {
-    const res = await axios.get(`${API_BASE_URL}/odpt:RailwayFare`, { params: { 'acl:consumerKey': API_KEY, 'odpt:fromStation': stationId }, timeout: 15000 });
-    const fares = Array.isArray(res.data) ? res.data : [];
+    const res = await retryOnRateLimit(
+      () => axios.get(`${API_BASE_URL}/odpt:RailwayFare`, { params: { 'acl:consumerKey': API_KEY, 'odpt:fromStation': stationId }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+      { label: 'fare/odpt:RailwayFare', signal }
+    );
+    const parsed = parseJsonResponse(res.data);
+    const fares = Array.isArray(parsed) ? parsed : [];
     odptBreaker.onSuccess();
     cache.set(cacheKey, fares, cache.railwayFare.ttl);
     return fares;
@@ -84,7 +92,8 @@ export async function fetchFaresByFromStation(stationId) {
   }
 }
 
-export async function searchFare(args) {
+export async function searchFare(args, ctx = {}) {
+  const signal = ctx?.signal || null;
   const rawFrom = args.from || '';
   const rawTo = args.to || '';
   const from = normalizeStationName(rawFrom);
@@ -108,9 +117,9 @@ export async function searchFare(args) {
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang, from, to }));
   try {
     // 両駅を odpt:Station 候補へ解決し、出発駅ごとに運賃を分割取得
-    const [fromStations, toStations] = await Promise.all([resolveFareStations(from), resolveFareStations(to)]);
+    const [fromStations, toStations] = await Promise.all([resolveFareStations(from, signal), resolveFareStations(to, signal)]);
     const toIds = new Set(toStations.map(st => st.id));
-    const fareGroups = await Promise.all(fromStations.map(fs => fetchFaresByFromStation(fs.id)));
+    const fareGroups = await Promise.all(fromStations.map(fs => fetchFaresByFromStation(fs.id, signal)));
     const results = [];
     for (let i = 0; i < fromStations.length; i++) {
       for (const f of fareGroups[i]) {

@@ -24,6 +24,10 @@ const API_BASE_URL = 'https://api.odpt.org/api/v4';
 const API_KEY = envConfig?.ODPT_API_KEY;
 const FLIGHT_API_KEY = envConfig?.FLIGHT_API_KEY; // AviationStack (optional)
 const FLIGHT_API_BASE = 'https://api.aviationstack.com/v1';
+const DEFAULT_HTTP_HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'tokyo-transit-mcp/2.58 (+https://github.com/loosephoto/tokyo-transit-mcp)',
+};
 
 if (!API_KEY) {
   console.warn('Warning: ODPT_API_KEY is not set in .env file, proceeding without key');
@@ -158,9 +162,28 @@ const ODPT_MIN_INTERVAL_MS = 120;
 let _odptLastRequestAt = 0;
 
 /** ODPT API 呼び出しを同時 ODPT_MAX_CONCURRENCY 件・最小間隔 ODPT_MIN_INTERVAL_MS に制限する */
-export async function withOdptSlot(fn) {
+export async function withOdptSlot(fn, { signal = null } = {}) {
+  if (signal?.aborted) {
+    const e = new Error('aborted');
+    e.name = 'AbortError';
+    throw e;
+  }
   if (_odptActive >= ODPT_MAX_CONCURRENCY) {
-    await new Promise(resolve => _odptQueue.push(resolve));
+    await new Promise((resolve, reject) => {
+      const entry = { resolve };
+      const onAbort = () => {
+        const idx = _odptQueue.indexOf(entry);
+        if (idx !== -1) _odptQueue.splice(idx, 1);
+        const e = new Error('aborted');
+        e.name = 'AbortError';
+        reject(e);
+      };
+      entry.cleanup = () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      _odptQueue.push(entry);
+    });
   }
   _odptActive++;
   try {
@@ -169,12 +192,18 @@ export async function withOdptSlot(fn) {
     const scheduledAt = Math.max(now, _odptLastRequestAt + ODPT_MIN_INTERVAL_MS);
     _odptLastRequestAt = scheduledAt;
     const waitMs = scheduledAt - now;
-    if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
+    if (waitMs > 0) await abortableSleep(waitMs, signal);
     return await fn();
   } finally {
     _odptActive--;
     const next = _odptQueue.shift();
-    if (next) next();
+    if (next) {
+      if (typeof next === 'function') next();
+      else {
+        next.cleanup?.();
+        next.resolve();
+      }
+    }
   }
 }
 
@@ -210,8 +239,13 @@ export async function retryOnRateLimit(fn, { maxRetries = 5, label = 'ODPT', tot
   const startedAt = Date.now();
   let delay = 1000;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      throw e;
+    }
     try {
-      return await withOdptSlot(fn);
+      return await withOdptSlot(fn, { signal });
     } catch (e) {
       const status = e?.response?.status;
       if (status !== 429 || attempt === maxRetries) throw e;
@@ -222,7 +256,8 @@ export async function retryOnRateLimit(fn, { maxRetries = 5, label = 'ODPT', tot
       //     総予算 totalBudgetMs を超える待機はせず即座に呼び出し側へ返して縮退させる。
       //   予算 20 秒は「1+2+4+6+6 秒」まで粘れる幅。ODPT のレート制限ウィンドウは
       //   数十秒続くことがあり、短すぎると回復可能な 429 を即エラーにしてしまう。
-      const raw = e?.response?.headers?.['retry-after'];
+      const hdrs = e?.response?.headers || {};
+      const raw = hdrs['retry-after'] ?? hdrs['Retry-After'];
       let retryAfterMs = NaN;
       if (raw != null) {
         const num = Number(raw);
@@ -233,7 +268,7 @@ export async function retryOnRateLimit(fn, { maxRetries = 5, label = 'ODPT', tot
           if (Number.isFinite(at)) retryAfterMs = Math.max(0, at - Date.now());
         }
       }
-      const base = Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : delay;
+      const base = Number.isFinite(retryAfterMs) && retryAfterMs >= 0 ? Math.max(50, retryAfterMs) : delay;
       const clamped = Math.min(base, maxWaitMs);
       const jittered = Math.round(clamped * (0.8 + Math.random() * 0.4));
       const elapsed = Date.now() - startedAt;
@@ -314,6 +349,7 @@ export {
   API_KEY,
   FLIGHT_API_KEY,
   FLIGHT_API_BASE,
+  DEFAULT_HTTP_HEADERS,
   CircuitBreaker,
   odptBreaker,
   jmaBreaker,

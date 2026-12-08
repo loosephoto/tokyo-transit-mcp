@@ -2,12 +2,12 @@
  * 地震時安全レスポンス・国土地理院指定緊急避難場所（モノリス分割 Phase 4a）
  * 依存: config / data/misc / data/railway-lines / lib/geo / lib/common
  */
-import { cache } from '../config.mjs';
+import { cache, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { GSI_MUNICIPALITY_CODES, GSI_MUNICIPALITY_LABELS, GSI_SHELTER_HAZARD_FIELDS,
          MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL } from '../data/misc.mjs';
 import { STATION_COORDS } from '../data/railway-lines.mjs';
 import { haversineDistance } from '../lib/geo.mjs';
-import { jsonResponse } from '../lib/common.mjs';
+import { jsonResponse, parseJsonResponse } from '../lib/common.mjs';
 import axios from 'axios';
 
 export function buildEarthquakeTransportSafety(transport, userLang = 'ja') {
@@ -88,8 +88,12 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
   if (cached) return cached;
   const url = `https://hinanmap.gsi.go.jp/hinanjocp/defaultFtpData/geoJSON/${municipalityCode}_2.geojson`;
   try {
-    const res = await axios.get(url, { timeout: 15000 });
-    const features = Array.isArray(res.data?.features) ? res.data.features : [];
+    const res = await axios.get(url, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
+    const parsed = parseJsonResponse(res.data);
+    if (!parsed || typeof parsed !== 'object') {
+      return { available: false, source_url: url, features: [], error: 'Invalid GeoJSON response' };
+    }
+    const features = Array.isArray(parsed.features) ? parsed.features : [];
     const data = { available: true, source_url: url, features };
     cache.set(key, data, cache.gsiEmergencyShelters.ttl);
     return data;
