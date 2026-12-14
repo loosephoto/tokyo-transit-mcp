@@ -4,9 +4,9 @@
  */
 import { cache, odptBreaker, API_KEY, API_BASE_URL, FLIGHT_API_KEY, FLIGHT_API_BASE, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { AIRPORT_IATA, AIRPORT_WEATHER_AREA, IATA_TO_TERMINAL_STATION, DEFAULT_ACCESS_DESTINATIONS,
-         ODPT_FLIGHT_STATUS_MAP, ODPT_AIRLINE_NAMES, MULTILINGUAL_ADVICE } from '../data/misc.mjs';
+         ODPT_FLIGHT_STATUS_MAP, ODPT_AIRLINE_NAMES, ODPT_AIRLINE_IATA_MAP, MULTILINGUAL_ADVICE } from '../data/misc.mjs';
 import { getParams, jsonResponse, buildErrorResponse, handleApiError, parseJsonResponse, redactApiSecrets } from '../lib/common.mjs';
-import { validateFlightDate } from '../lib/time.mjs';
+import { validateFlightDate, getJstDateStr } from '../lib/time.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getLineDisplayName, getDisplayLineName, translateWeather } from '../lib/lang.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
 import { isEarthquakeSimulation, buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
@@ -14,18 +14,50 @@ import { getWeatherAdvice } from '../advice/weather.mjs';
 import { computeRoutes } from './search-route.mjs';
 import axios from 'axios';
 
+const TIME_ONLY_RE = /^(\d{1,2}):(\d{2})/;
+const DATE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/;
+
+function minutesOfDay(value) {
+  const match = String(value).match(TIME_ONLY_RE);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+/** 日付付き ISO を「壁時計の分」に直す（タイムゾーン表記に依存せず差だけを見る） */
+function wallClockMinutes(value) {
+  const match = String(value).match(DATE_TIME_RE);
+  if (!match) return null;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5])) / 60000;
+}
+
+/**
+ * 予定・実績時刻の差（分）を求める（🔴 v2.58.38 / #125）。
+ *
+ * ODPT のフライト情報は時刻（HH:MM）だけで運航日を持たない。そのため「00:05 予定・23:55 実績」は
+ * 「前日の 10 分早着」と「同日の 1,430 分遅延」のどちらとも読める。時刻だけのデータで片方に決めつけず、
+ * 通常解釈（±12 時間に丸める）を minutes に置き、ambiguous と両方の候補を添えて返す。
+ * 日付付き ISO が両方そろっていれば（AviationStack）厳密に計算する。
+ */
+export function flightDelayDetail(scheduled, actual) {
+  if (!scheduled || !actual) return { minutes: null, ambiguous: false, candidates: [], basis: 'missing' };
+  const scheduledAbs = wallClockMinutes(scheduled);
+  const actualAbs = wallClockMinutes(actual);
+  if (scheduledAbs !== null && actualAbs !== null) {
+    // +00:00 表記で現地時刻が入る API でも、壁時計の差は実態と一致する
+    const minutes = actualAbs - scheduledAbs;
+    return { minutes, ambiguous: false, candidates: [minutes], basis: 'datetime' };
+  }
+  const scheduledMinutes = minutesOfDay(scheduled);
+  const actualMinutes = minutesOfDay(actual);
+  if (scheduledMinutes === null || actualMinutes === null) return { minutes: null, ambiguous: false, candidates: [], basis: 'unparsed' };
+  const raw = actualMinutes - scheduledMinutes;
+  if (Math.abs(raw) <= 720) return { minutes: raw, ambiguous: false, candidates: [raw], basis: 'same-day' };
+  // 日付跨ぎの解釈（例: 23:55 予定 → 00:05 実績 = 翌日 10 分遅れ）。同日の長時間遅延と区別できない。
+  const rollover = raw > 0 ? raw - 1440 : raw + 1440;
+  return { minutes: rollover, ambiguous: true, candidates: [rollover, raw].sort((a, b) => a - b), basis: 'rollover-or-long-delay' };
+}
+
 export function calculateFlightDelayMinutes(scheduled, actual) {
-  if (!scheduled || !actual) return null;
-  const toMinutes = (value) => {
-    const match = String(value).match(/^(\d{1,2}):(\d{2})/);
-    return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-  };
-  const scheduledMinutes = toMinutes(scheduled);
-  const actualMinutes = toMinutes(actual);
-  if (scheduledMinutes === null || actualMinutes === null) return null;
-  let delta = actualMinutes - scheduledMinutes;
-  if (delta < -720) delta += 1440;
-  return delta;
+  return flightDelayDetail(scheduled, actual).minutes;
 }
 
 export function normalizeAirportIata(value) {
@@ -65,8 +97,8 @@ export function normalizeOdpFlight(f, direction, userLang) {
   const scheduled = isDep ? f['odpt:scheduledDepartureTime'] : f['odpt:scheduledArrivalTime'];
   const actual = isDep ? f['odpt:actualDepartureTime'] : f['odpt:actualArrivalTime'];
   const estimated = isDep ? f['odpt:estimatedDepartureTime'] : f['odpt:estimatedArrivalTime'];
-  // 遅延 = 実績 − 予定（分）。日跨ぎ（例: 22:55 → 00:01）を補正する。
-  const delayMin = calculateFlightDelayMinutes(scheduled, actual);
+  // 遅延 = 実績 − 予定（分）。運航日を持たないため日跨ぎと長時間遅延は区別できない（#125）
+  const delay = flightDelayDetail(scheduled, actual);
   return {
     flight_iata: flightIata,
     airline: airlineDef ? airlineDef[userLang === 'en' ? 'en' : userLang === 'zh' ? 'zh' : 'ja'] : opId,
@@ -78,7 +110,9 @@ export function normalizeOdpFlight(f, direction, userLang) {
     scheduled_time: scheduled,
     actual_time: actual,
     estimated_time: estimated,
-    delay_minutes: delayMin,
+    delay_minutes: delay.minutes,
+    delay_minutes_ambiguous: delay.ambiguous || undefined,
+    delay_candidates_minutes: delay.ambiguous ? delay.candidates : undefined,
     airport_name: endAirportId,
     airport_iata: endAirportId,
     other_airport_name: otherAirportId,
@@ -86,15 +120,35 @@ export function normalizeOdpFlight(f, direction, userLang) {
   };
 }
 
+/**
+ * 航空会社コードを ODPT の事業者 ID へ変換する（🔴 v2.58.38 / #124）。
+ *
+ * 利用者が渡すのは IATA コード（NH / JL）だが、ODPT は `odpt.Operator:ANA` 形式を受ける。
+ * 変換せずに連結すると 0 件になり、絞り込みが効いていないように見えていた。
+ * ODPT のリアルタイム発着が持つのは ANA・JAL の 2 社のみ（実測）。未対応コードは null を返し、
+ * 呼び出し側が「絞り込みを黙って解除しない」判断をする。
+ */
+export function resolveOdpAirlineOperator(code) {
+  if (!code) return null;
+  return ODPT_AIRLINE_IATA_MAP[String(code).trim().toUpperCase()] || null;
+}
+
+/** ODPT へのクエリを組み立てる（日付は ODPT が受け付けないため送らない。#123） */
+export function buildOdpFlightQuery(params, apiKey) {
+  const q = { 'acl:consumerKey': apiKey };
+  if (params.flight_iata) q['odpt:flightNumber'] = String(params.flight_iata).toUpperCase();
+  else if (params.arr_iata) q['odpt:arrivalAirport'] = `odpt.Airport:${params.arr_iata}`;
+  else if (params.dep_iata) q['odpt:departureAirport'] = `odpt.Airport:${params.dep_iata}`;
+  const operator = resolveOdpAirlineOperator(params.airline_iata);
+  if (operator) q['odpt:operator'] = `odpt.Operator:${operator}`;
+  return { q, operator };
+}
+
 export async function fetchFlightsOdp(params, signal = null) {
   if (!API_KEY) return null;
   const isDep = params.direction === 'departure';
   const type = isDep ? 'odpt:FlightInformationDeparture' : 'odpt:FlightInformationArrival';
-  const q = { 'acl:consumerKey': API_KEY };
-  if (params.flight_iata) q['odpt:flightNumber'] = params.flight_iata;
-  else if (params.arr_iata) q['odpt:arrivalAirport'] = `odpt.Airport:${params.arr_iata}`;
-  else if (params.dep_iata) q['odpt:departureAirport'] = `odpt.Airport:${params.dep_iata}`;
-  if (params.airline_iata) q['odpt:operator'] = `odpt.Operator:${params.airline_iata}`;
+  const { q } = buildOdpFlightQuery(params, API_KEY);
   const url = `${API_BASE_URL}/${type}?${new URLSearchParams(q).toString()}`;
   const cacheKey = cache.flightData.key + ':odp:' + url;
   const cached = cache.get(cacheKey);
@@ -134,6 +188,9 @@ export async function fetchFlights(params, signal = null) {
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const hasRestrictedParams = !!(params.flight_status || params.flight_date || params.airline_iata);
+  // 🔴 v2.58.38 / #123: 日付を指定したら、返ってきた便がその日付のものだけであることを確認する。
+  //   free プランでは flight_date が無視される（当日分が返る）ため、素通しすると別日を指定日として返してしまう。
+  const withinDate = (rows) => filterFlightsByDate(rows, params.flight_date);
   const call = async (u) => {
     // 🔴 v2.58.16: キャンセルで HTTP を中断する
     const opts = { timeout: 12000, signal };
@@ -146,7 +203,7 @@ export async function fetchFlights(params, signal = null) {
     return parsed && Array.isArray(parsed.data) ? parsed.data : [];
   };
   try {
-    const data = await call(url);
+    const data = withinDate(await call(url));
     cache.set(cacheKey, data, cache.flightData.ttl);
     return data;
   } catch (err) {
@@ -156,7 +213,7 @@ export async function fetchFlights(params, signal = null) {
     if ((params.flight_iata || params.arr_iata || params.dep_iata) && (hasRestrictedParams || err.response)) {
       try {
         const retryParams = { flight_iata: params.flight_iata, arr_iata: params.arr_iata, dep_iata: params.dep_iata, limit: params.limit || 20 };
-        const data = await call(`${FLIGHT_API_BASE}/flights?${buildQuery(retryParams)}`);
+        const data = withinDate(await call(`${FLIGHT_API_BASE}/flights?${buildQuery(retryParams)}`));
         cache.set(cacheKey, data, cache.flightData.ttl);
         return data;
       } catch (e2) {
@@ -168,6 +225,16 @@ export async function fetchFlights(params, signal = null) {
   }
 }
 
+/**
+ * 指定日以外の便を落とす（🔴 v2.58.38 / #123）。
+ * 日付を持たない応答は「その日の便である」と確認できないため採用しない。
+ */
+export function filterFlightsByDate(rows, flightDate) {
+  if (!Array.isArray(rows)) return [];
+  if (!flightDate) return rows;
+  return rows.filter((f) => f && String(f.flight_date || '') === String(flightDate));
+}
+
 export function normalizeFlight(f, direction, userLang) {
   // ODPT形式（odpt:FlightInformationDeparture / Arrival）: プライマリデータソース
   if (f && f['@type'] && String(f['@type']).startsWith('odpt:FlightInformation')) {
@@ -176,7 +243,10 @@ export function normalizeFlight(f, direction, userLang) {
   const dep = f.departure || {};
   const arr = f.arrival || {};
   const end = direction === 'departure' ? dep : arr; // 着目側（到着なら到着側、出発なら出発側）
-  const delayMin = typeof end.delay === 'number' ? end.delay : null;
+  // AviationStack は end.delay（分）を持つ。無い場合は日付付き時刻から厳密に求める（#125）
+  const delay = typeof end.delay === 'number'
+    ? { minutes: end.delay, ambiguous: false, candidates: [end.delay] }
+    : flightDelayDetail(end.scheduled, end.actual);
   // AviationStack は空港の現地時刻（例: 07:35 JST）を「+00:00」表記で返すため、
   // Date→Asia/Tokyo 変換（+9h）すると時刻がずれる。ISO文字列の時刻部分（HH:MM）をそのまま表示する。
   const fmt = (iso) => (iso && iso.length >= 16) ? iso.slice(11, 16) : (iso || null);
@@ -199,7 +269,9 @@ export function normalizeFlight(f, direction, userLang) {
     scheduled_time: fmt(end.scheduled),
     actual_time: fmt(end.actual),
     estimated_time: fmt(end.estimated),
-    delay_minutes: delayMin,
+    delay_minutes: delay.minutes,
+    delay_minutes_ambiguous: delay.ambiguous || undefined,
+    delay_candidates_minutes: delay.ambiguous ? delay.candidates : undefined,
     airport_name: end.airport || null,
     airport_iata: end.iata || null,
     other_airport_name: other.airport || null,
@@ -262,10 +334,21 @@ export async function searchFlight(args, ctx = {}) {
       } catch (_) { aiAdvice = null; }
     }
     // フライト取得（プライマリ: ODPT / フォールバック: AviationStack）
-    // ODPT（JAL/ANA リアルタイム発着・基本ライセンス）を優先し、取得できない場合のみ
+    // ODPT（ANA/JAL リアルタイム発着・基本ライセンス）を優先し、取得できない場合のみ
     // AviationStack（FLIGHT_API_KEY 設定時）にフォールバックする。
+    // 🔴 v2.58.38 / #123: ODPT は「いま運航中の便」だけで運航日の指定を受け付けない。
+    //   そのため当日分だけ ODPT を引き、別日の指定は AviationStack（日付指定可）に回す。
+    const jstToday = getJstDateStr();
+    const requestedDate = flightDate || jstToday;
+    const dateIsToday = requestedDate === jstToday;
+    const odpAirline = resolveOdpAirlineOperator(airlineIata);
+    const odpCoversAirline = !airlineIata || !!odpAirline;
+    const fetchOdp = ctx?._flightsOdp || fetchFlightsOdp;
+    const fetchAviation = ctx?._flightsAviation || fetchFlights;
+    const odpAvailable = !!API_KEY || !!ctx?._flightsOdp;
     let flights = null;
     let flightApiError = null;
+    let dataSource = null;
     const flightParams = { limit: 20, direction };
     if (flightNumber) flightParams.flight_iata = flightNumber.toUpperCase();
     else if (iata) flightParams[direction === 'arrival' ? 'arr_iata' : 'dep_iata'] = iata;
@@ -276,22 +359,54 @@ export async function searchFlight(args, ctx = {}) {
     }
     if (flightDate) flightParams.flight_date = flightDate;
     if (airlineIata) flightParams.airline_iata = airlineIata.toUpperCase();
-    // ODPT を先に試す（APIキー設定済みなら常に利用可能・429レート制限なし）
-    if (API_KEY) {
-      try { flights = await fetchFlightsOdp(flightParams, signal); }
-      catch (error) {
+    // ODPT を先に試す（当日分のみ・航空会社が ODPT の対象内のときだけ）
+    if (odpAvailable && dateIsToday && odpCoversAirline) {
+      try {
+        flights = await fetchOdp(flightParams, signal);
+        if (flights && flights.length) dataSource = 'odpt';
+      } catch (error) {
         if (signal?.aborted) throw error; // キャンセルは API エラー扱いせず外へ抜ける
         flightApiError = error;
       }
     }
     // ODPT で取得できない場合のみ AviationStack にフォールバック
     if ((!flights || flights.length === 0) && FLIGHT_API_KEY) {
-      try { flights = await fetchFlights(flightParams, signal); }
-      catch (error) {
+      try {
+        flights = await fetchAviation(flightParams, signal);
+        if (flights && flights.length) dataSource = 'aviationstack';
+      } catch (error) {
         if (signal?.aborted) throw error; // キャンセルは API エラー扱いせず外へ抜ける
         flightApiError = error;
       }
     }
+
+    // 指定日・航空会社をどう扱ったかを明示する（該当しないときは 1 行も出さない）
+    const flightNotices = [];
+    if (!dateIsToday) {
+      flightNotices.push(FLIGHT_API_KEY
+        ? label(
+          `指定日 ${requestedDate} の便を AviationStack の日付指定で検索しました（ODPT のリアルタイム発着は当日分のみ）。`,
+          `Flights for ${requestedDate} were queried from AviationStack by date (ODPT realtime data covers the current day only).`,
+          `${requestedDate} 的航班通过 AviationStack 按日期查询（ODPT 实时数据仅覆盖当日）。`)
+        : label(
+          `指定日 ${requestedDate} の便は取得できません。ODPT のリアルタイム発着は当日分のみで、FLIGHT_API_KEY 未設定のため別日のデータソースがありません（当日の便をこの日付の結果として返すことはしません）。`,
+          `Flights for ${requestedDate} are unavailable: ODPT realtime data covers the current day only and FLIGHT_API_KEY is not set (current-day flights are not returned as that date).`,
+          `无法获取 ${requestedDate} 的航班：ODPT 实时数据仅覆盖当日，且未配置 FLIGHT_API_KEY（不会把当日航班作为该日期结果返回）。`));
+    }
+    if (airlineIata && !odpCoversAirline) {
+      flightNotices.push(FLIGHT_API_KEY
+        ? label(
+          `ODPT のリアルタイム発着は ANA(NH)・JAL(JL) のみです。${flightParams.airline_iata} は AviationStack で検索しました。`,
+          `ODPT realtime data covers ANA (NH) and JAL (JL) only; ${flightParams.airline_iata} was queried from AviationStack.`,
+          `ODPT 实时数据仅覆盖 ANA(NH) 与 JAL(JL)；${flightParams.airline_iata} 已通过 AviationStack 查询。`)
+        : label(
+          `ODPT のリアルタイム発着は ANA(NH)・JAL(JL) のみのため、${flightParams.airline_iata} の便は取得できません。`,
+          `ODPT realtime data covers ANA (NH) and JAL (JL) only, so ${flightParams.airline_iata} flights are unavailable.`,
+          `ODPT 实时数据仅覆盖 ANA(NH) 与 JAL(JL)，无法获取 ${flightParams.airline_iata} 的航班。`));
+    }
+    if (flightNotices.length) aiAdvice = [aiAdvice, ...flightNotices].filter(Boolean).join('\n\n');
+    // 返した便がどの日付・どのデータソースのものか（ODPT は当日分のみ）
+    const appliedDate = dataSource === 'odpt' ? jstToday : (dataSource === 'aviationstack' ? requestedDate : null);
 
     // API障害と、APIが正常に空結果を返した場合を区別する。
     if ((!flights || flights.length === 0) && flightApiError && (API_KEY || FLIGHT_API_KEY)) {
@@ -352,13 +467,16 @@ export async function searchFlight(args, ctx = {}) {
       return jsonResponse({
         status: 'SUCCESS',
         mode: 'graceful_degradation',
-        message: note,
+        message: flightNotices.length ? flightNotices.join(' ') : note,
         airport: isFlightNumberOnly ? `便名: ${flightNumber}` : (airportRaw || flightNumber),
         direction,
         ai_transit_advice: aiAdvice,
         access_route: accessRoutes.length === 1 ? accessRoutes[0] : null,
         access_routes: accessRoutes.length > 1 ? accessRoutes : undefined,
         flight_api_configured: !!(API_KEY || FLIGHT_API_KEY),
+        flight_date_requested: flightDate || null,
+        flight_date_applied: appliedDate,
+        data_source: dataSource,
         test_mode: testAdv.testMode,
         simulated_failure_type: testAdv.failureType || undefined
       });
@@ -414,6 +532,9 @@ export async function searchFlight(args, ctx = {}) {
       access_route: accessRoutes.length === 1 ? accessRoutes[0] : null,
       access_routes: accessRoutes.length > 1 ? accessRoutes : undefined,
       flight_api_configured: !!(API_KEY || FLIGHT_API_KEY),
+      flight_date_requested: flightDate || null,
+      flight_date_applied: appliedDate,
+      data_source: dataSource,
       test_mode: testAdv.testMode,
       simulated_failure_type: testAdv.failureType || undefined
     });

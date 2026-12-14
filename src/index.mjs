@@ -1,5 +1,5 @@
 /**
- * Tokyo Transit MCP Server v2.58.37 (Production Ready)
+ * Tokyo Transit MCP Server v2.58.38 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -39,7 +39,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.37' },
+  { name: 'tokyo-transit-mcp', version: '2.58.38' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -283,8 +283,8 @@ server.registerTool('search_flight', {
     airport: z.string().optional().describe('空港名またはIATAコード（例: 羽田空港, 成田空港, HND, NRT）'),
     flight_number: z.string().optional().describe('便名（例: NH001, JL000）'),
     direction: z.enum(['arrival', 'departure']).optional().describe('到着(arrival)または出発(departure)。省略時は到着。'),
-    flight_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('フライト日付 YYYY-MM-DD（省略時は当日）'),
-    airline: z.string().optional().describe('航空会社IATAコード（任意・絞り込み）'),
+    flight_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('フライト日付 YYYY-MM-DD（省略時は当日）。ODPT は当日分のみで、別日は AviationStack が必要'),
+    airline: z.string().optional().describe('航空会社IATAコード（例: NH, JL）。ODPT リアルタイムは ANA(NH)・JAL(JL) のみ'),
     destination: z.string().optional().describe('到着時の連携先（例: 東京駅）。指定すると到着ターミナル→目的地のアクセス経路を提案。'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は空港名/便名から自動判定）')
   },

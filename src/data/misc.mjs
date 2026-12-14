@@ -872,3 +872,15 @@ export const ODPT_AIRLINE_NAMES = {
   JAL: { ja: '日本航空', en: 'Japan Airlines', zh: '日本航空' },
   ANA: { ja: '全日空',   en: 'All Nippon Airways', zh: '全日空' }
 };
+
+/**
+ * 航空会社 IATA コード → ODPT 事業者 ID（v2.58.38 / #124）
+ *
+ * ODPT のリアルタイム発着は `odpt:operator` に ODPT 事業者 ID（ANA / JAL）を要求する。
+ * 利用者が指定するのは IATA コード（NH / JL）なので、ここで対応付ける。
+ * ODPT が持つのは ANA・JAL の 2 社のみ（2026-12 時点で実測）。
+ */
+export const ODPT_AIRLINE_IATA_MAP = {
+  NH: 'ANA', ANA: 'ANA',
+  JL: 'JAL', JAL: 'JAL'
+};

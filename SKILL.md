@@ -132,7 +132,12 @@ search_ferry(from_port: "浅草", to_port: "お台場海浜公園")
 ### 空港フライト
 ```
 search_flight(airport: "羽田空港", direction: "arrival", destination: "東京駅")
+search_flight(airport: "羽田空港", flight_date: "2026-12-20")   # 別日は AviationStack が必要
 ```
+
+- ODPT のリアルタイム発着は **当日分・ANA(NH)/JAL(JL) のみ**。航空会社コードは IATA（NH/JL）で受け取り、ODPT へは事業者 ID（ANA/JAL）へ変換して送る（v2.58.38 / #124）。
+- `flight_date` が当日でないときは ODPT を使わない。AviationStack が無ければ「取得できない」と明示し、当日の便をその日付の結果として返さない（#123）。応答の `flight_date_requested` / `flight_date_applied` / `data_source` でどの日付・どのソースの便かを示す。
+- 遅延は `delay_minutes`。ODPT は時刻だけなので日跨ぎと長時間遅延を区別できず、その場合は `delay_minutes_ambiguous: true` と `delay_candidates_minutes` を添える（#125）。
 
 ### 天気と運行影響アドバイス
 ```
@@ -212,6 +217,14 @@ odpt:Railway:TokyoMetro.{路線名}
 - Issue本文を修正しただけではクローズせず、実装と受け入れ条件が検証済みの課題だけをクローズする。
 
 ## 更新履歴
+
+### v2.58.38（2026-12-14）— search_flight の日付・航空会社・遅延の扱いを修正
+
+- `flight_date` が検索条件に効いていなかった（#123）。ODPT のリアルタイム発着は当日分しか返さないため、当日以外の指定では ODPT を呼ばず AviationStack の日付指定に回す。AviationStack 側も、無料プランが `flight_date` を無視して返す他日の便を `filterFlightsByDate` で除外する（日付を持たない応答も採用しない）。応答に `flight_date_requested` / `flight_date_applied` / `data_source` を追加し、当日の便を別日の結果として返さないことを明示。
+- 航空会社 IATA コード（NH/JL）をそのまま `odpt.Operator:` に連結して 0 件になっていた（#124）。`ODPT_AIRLINE_IATA_MAP` で ANA/JAL へ変換し、未対応コードでは絞り込みを黙って解除せず、ODPT が ANA(NH)・JAL(JL) のみ扱う旨を留意メモに出す。
+- 遅延計算が 12 時間超の差で片側に決め打ちしていた（#125）。`flightDelayDetail` で日付付き ISO は厳密計算、時刻のみは通常解釈＋`ambiguous`＋候補（`delay_candidates_minutes`）を返す。例: 予定 00:05・実績 23:55 は 1,430 分遅延ではなく 10 分早着（同日 1,430 分遅延の可能性は候補として保存）。
+- `tests/json-api-hardening.test.mjs` が CI で実行されていなかった（#126）。CI に追加し、`tests/ci-test-parity.test.mjs` で `package.json` の `test` と CI の列挙を両方向に突き合わせる（新テストの追加漏れを CI で止める）。
+- 追加テスト: `tests/v25838-regression.test.mjs`（日付 8 件・航空会社 10 件・遅延 14 件ほか計 40 assert）。
 
 ### v2.58.37（2026-12-08）— JSON 処理の堅牢化と API 呼び出し障壁の解消
 

@@ -33,7 +33,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.37](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.37)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.38](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.38)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -358,7 +358,7 @@ search_flight(flight_number: "NH001", direction: "arrival")
 ```
 
 > [!NOTE]
-> フライト時刻の取得には [AviationStack](https://aviationstack.com/) API（`FLIGHT_API_KEY`）が必要です。無料プランは当日分のみ対応し、`flight_date` は利用できません。キー未設定時も、空港アクセス経路は表示します。
+> フライト時刻の取得には [AviationStack](https://aviationstack.com/) API（`FLIGHT_API_KEY`）が必要です。無料プランは当日分のみ対応し、`flight_date` は利用できません。ODPT のリアルタイム発着は ANA(NH)・JAL(JL) の当日分のみのため、指定日が当日でない場合や未対応の航空会社では、当日の便をその条件の結果として返しません（取得できない旨と理由を明示します）。キー未設定時も、空港アクセス経路は表示します。
 
 ### 8. `list_transit_operators` — 交通事業者一覧
 
@@ -661,7 +661,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.37](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.37)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.38](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.38)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -942,7 +942,7 @@ search_flight(flight_number: "NH001", direction: "arrival")
 ```
 
 > [!NOTE]
-> Flight times require the [AviationStack](https://aviationstack.com/) API (`FLIGHT_API_KEY`). The free plan supports current-day data only and does not support `flight_date`. Airport access routes remain available without a key.
+> Flight times require the [AviationStack](https://aviationstack.com/) API (`FLIGHT_API_KEY`). The free plan supports current-day data only and does not support `flight_date`. ODPT realtime data covers ANA (NH) and JAL (JL) for the current day only, so a non-today `flight_date` or an unsupported airline never returns current-day flights as that result (the response states why). Airport access routes remain available without a key.
 
 ### 8. `list_transit_operators` — Transit Operators List
 
@@ -1246,7 +1246,7 @@ MIT License
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.37](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.37)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.38](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.38)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -1526,7 +1526,7 @@ search_flight(flight_number: "NH001", direction: "arrival")
 ```
 
 > [!NOTE]
-> 航班时刻需要 [AviationStack](https://aviationstack.com/) API（`FLIGHT_API_KEY`）。免费套餐仅支持当日数据，且不支持 `flight_date`。未配置密钥时仍可显示机场接驳路线。
+> 航班时刻需要 [AviationStack](https://aviationstack.com/) API（`FLIGHT_API_KEY`）。免费套餐仅支持当日数据，且不支持 `flight_date`。ODPT 实时数据仅覆盖 ANA(NH) 与 JAL(JL) 的当日航班，因此指定其他日期或未支持的航空公司时，不会把当日航班作为该条件的结果返回（会说明无法获取的原因）。未配置密钥时仍可显示机场接驳路线。
 
 ### 8. `list_transit_operators` — 交通运营商列表
 
