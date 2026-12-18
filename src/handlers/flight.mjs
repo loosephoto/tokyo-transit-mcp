@@ -137,11 +137,29 @@ export function resolveOdpAirlineOperator(code) {
 export function buildOdpFlightQuery(params, apiKey) {
   const q = { 'acl:consumerKey': apiKey };
   if (params.flight_iata) q['odpt:flightNumber'] = String(params.flight_iata).toUpperCase();
-  else if (params.arr_iata) q['odpt:arrivalAirport'] = `odpt.Airport:${params.arr_iata}`;
+  // #128: 便名と空港が併記された場合は両方をクエリに含め、別空港の便が混入・キャッシュ衝突するのを防ぐ
+  if (params.arr_iata) q['odpt:arrivalAirport'] = `odpt.Airport:${params.arr_iata}`;
   else if (params.dep_iata) q['odpt:departureAirport'] = `odpt.Airport:${params.dep_iata}`;
   const operator = resolveOdpAirlineOperator(params.airline_iata);
   if (operator) q['odpt:operator'] = `odpt.Operator:${operator}`;
   return { q, operator };
+}
+
+/** #128: 指定された空港・方向（arrival/departure）に一致する便だけを残す防御フィルタ */
+export function filterFlightsByAirport(rows, iata, direction = 'arrival') {
+  if (!Array.isArray(rows) || !iata) return rows;
+  const target = String(iata).toUpperCase();
+  const isDep = direction === 'departure';
+  return rows.filter((f) => {
+    if (!f || typeof f !== 'object') return false;
+    if (typeof f['@type'] === 'string' && f['@type'].startsWith('odpt:FlightInformation')) {
+      const raw = isDep ? f['odpt:departureAirport'] : f['odpt:arrivalAirport'];
+      const code = odpIdSuffix(raw, 'odpt.Airport:');
+      return (code || '').toUpperCase() === target;
+    }
+    const code = isDep ? f.departure?.iata : f.arrival?.iata;
+    return String(code || '').toUpperCase() === target;
+  });
 }
 
 export async function fetchFlightsOdp(params, signal = null) {
@@ -176,7 +194,7 @@ export async function fetchFlights(params, signal = null) {
   const buildQuery = (p) => {
     const qs = new URLSearchParams({ access_key: FLIGHT_API_KEY, limit: String(p.limit || 20) });
     if (p.flight_iata) qs.set('flight_iata', p.flight_iata);
-    else if (p.arr_iata) qs.set('arr_iata', p.arr_iata);
+    if (p.arr_iata) qs.set('arr_iata', p.arr_iata);
     else if (p.dep_iata) qs.set('dep_iata', p.dep_iata);
     if (p.flight_status) qs.set('flight_status', p.flight_status);
     if (p.flight_date) qs.set('flight_date', p.flight_date);
@@ -351,8 +369,9 @@ export async function searchFlight(args, ctx = {}) {
     let dataSource = null;
     const flightParams = { limit: 20, direction };
     if (flightNumber) flightParams.flight_iata = flightNumber.toUpperCase();
-    else if (iata) flightParams[direction === 'arrival' ? 'arr_iata' : 'dep_iata'] = iata;
-    else {
+    // #128: 便名と空港を併記したときは空港条件も保持する
+    if (iata) flightParams[direction === 'arrival' ? 'arr_iata' : 'dep_iata'] = iata;
+    if (!flightParams.flight_iata && !flightParams.arr_iata && !flightParams.dep_iata) {
       return jsonResponse(buildErrorResponse('INVALID_INPUT',
         label('空港名または便名を指定してください。', 'Specify an airport name or flight number.', '请指定机场名或航班号。'),
         { userLang }));
@@ -363,6 +382,7 @@ export async function searchFlight(args, ctx = {}) {
     if (odpAvailable && dateIsToday && odpCoversAirline) {
       try {
         flights = await fetchOdp(flightParams, signal);
+        if (iata && Array.isArray(flights)) flights = filterFlightsByAirport(flights, iata, direction);
         if (flights && flights.length) dataSource = 'odpt';
       } catch (error) {
         if (signal?.aborted) throw error; // キャンセルは API エラー扱いせず外へ抜ける
@@ -373,6 +393,7 @@ export async function searchFlight(args, ctx = {}) {
     if ((!flights || flights.length === 0) && FLIGHT_API_KEY) {
       try {
         flights = await fetchAviation(flightParams, signal);
+        if (iata && Array.isArray(flights)) flights = filterFlightsByAirport(flights, iata, direction);
         if (flights && flights.length) dataSource = 'aviationstack';
       } catch (error) {
         if (signal?.aborted) throw error; // キャンセルは API エラー扱いせず外へ抜ける

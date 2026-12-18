@@ -576,13 +576,17 @@ export function buildRouteSegments(path, lines, walkEdges = []) {
     const w = WALK_TRANSFER_LOOKUP.get(`${path[i]}|${path[i + 1]}`);
     return { line: '🚶 徒歩連絡', from: path[i], to: path[i + 1], count: 1, walk: true, minutes: w ? w.minutes : undefined };
   };
-  let curLine = lines[0];
-  let cur = isWalkEdge(0) ? walkInfo(0) : { line: curLine, from: path[0], to: path[1], count: 1 };
-  let curIsWalk = isWalkEdge(0);
-  for (let i = 1; i < lines.length; i++) {
-    const ln = lines[i];
+  let cur = null;
+  let curIsWalk = false;
+  for (let i = 0; i < lines.length; i++) {
     const isWalk = isWalkEdge(i);
-    if (ln === cur.line && !curIsWalk && !isWalk) {
+    // 同一駅での路線乗換エッジ（駅名が同一かつ徒歩連絡でない）は乗車駅数に数えない（#138）
+    if (!isWalk && path[i] === path[i + 1]) continue;
+    const ln = lines[i];
+    if (!cur) {
+      cur = isWalk ? walkInfo(i) : { line: ln, from: path[i], to: path[i + 1], count: 1 };
+      curIsWalk = isWalk;
+    } else if (ln === cur.line && !curIsWalk && !isWalk) {
       cur.to = path[i + 1];
       cur.count++;
     } else {
@@ -591,7 +595,7 @@ export function buildRouteSegments(path, lines, walkEdges = []) {
       curIsWalk = isWalk;
     }
   }
-  segments.push({ ...cur });
+  if (cur) segments.push({ ...cur });
   return segments.filter(s => s.from && s.to);
 }
 
@@ -628,14 +632,15 @@ export function computeRoutes(fromRaw, toRaw, options = {}) {
   }
   const { path, lines, walkEdges } = result;
   const segments = buildRouteSegments(path, lines, walkEdges);
-  const totalStops = path.length - 1;
   // 徒歩連絡（近接異名駅）も乗換1回としてカウントする（WALK_TRANSFER_COST = TRANSFER_PENALTY）
   const walkSegs = segments.filter(s => s.walk);
   const transfers = Math.max(0, segments.length - 1);
-  // 徒歩連絡は「乗車駅数」に含めず、実徒歩時間を推定所要に加算する
+  // 徒歩連絡と同一駅乗換エッジは「乗車駅数」に含めず、実徒歩時間を推定所要に加算する（#138）
   const walkMinutes = walkSegs.reduce((sum, s) => sum + (s.minutes || 0), 0);
   const rideStops = segments.reduce((sum, s) => sum + (s.walk ? 0 : s.count), 0);
+  const totalStops = rideStops;
   const estimatedMinutes = Math.round(rideStops * 2.5 + transfers * 4 + walkMinutes);
+  const cleanPath = path.filter((st, idx) => idx === 0 || st !== path[idx - 1]);
 
   const routes = [{
     summary: {
@@ -646,7 +651,7 @@ export function computeRoutes(fromRaw, toRaw, options = {}) {
       estimated_minutes: estimatedMinutes,
       // 徒歩連絡が先頭でもメイン路線は最初の乗車路線とする
       main_line: segments.find(s => !s.walk)?.line || segments[0]?.line || null,
-      terminal_station: path[path.length - 1]
+      terminal_station: cleanPath[cleanPath.length - 1]
     },
     segments: segments.map(seg => ({
       line: seg.line,
@@ -656,7 +661,7 @@ export function computeRoutes(fromRaw, toRaw, options = {}) {
       // 近接異名駅（徒歩連絡）セグメントは walk フラグと徒歩時間を保持する
       ...(seg.walk ? { walk: true, minutes: seg.minutes } : {})
     })),
-    path
+    path: cleanPath
   }];
   return { routes, from, to, fromLandmark: fromRes.landmark, toLandmark: toRes.landmark, fromLandmarkNote: fromRes.landmarkNote, toLandmarkNote: toRes.landmarkNote };
 }
@@ -769,6 +774,8 @@ const _displayNameReverse = (() => {
 
 export function normalizeStationName(name) {
   const trimmed = String(name || '').trim();
+  // グラフ上に実在する正式駅名は別名辞書で他駅に書き換えない（#135）
+  if (STATION_TO_LINES[trimmed]) return trimmed;
   if (STATION_NAME_MAP[trimmed]) return STATION_NAME_MAP[trimmed];
   // かな（ひらがな・カタカナ）入力: ローマ字索引から日本語駅名へ解決する。
   // 候補が複数ある場合はグラフに実在する駅で絞り、それでも複数なら呼び出し側

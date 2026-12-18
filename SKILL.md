@@ -218,6 +218,19 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.39（2026-12-18）— 14 件の不具合修正（経路・バス・天気・フェリー・フライト・時刻表・駅情報・運賃）
+
+- **経路検索（#135・#138）**: `station-names-zh-old.mjs` の誤別名（`テレコムセンター→東京ビッグサイト`、`新宿西口→新宿`）を解除し、`normalizeStationName` で `STATION_TO_LINES` の正式駅名を優先保護。`buildRouteSegments` / `computeRoutes` で同一駅乗換エッジを乗車駅数から除外し、乗車駅数・推定所要時間・`path` の重複を解消（例: 外苑前→乃木坂 1乗換・2駅・9分）。
+- **バス・コミュニティバス（#136・#140）**: `buildSegmentsFromPath` の鉄道・コミュニティバス区間末尾インデックス（`i = end + 1` → `i = end`）を修正し、後続の最終バス区間・乗換区間が欠落する不具合を解消。コミュニティバスグラフで一方向循環路線（明示 `oneWay` または始点===終点の環状定義）の逆向きエッジ追加を止め、北めぐりん等の逆走案内を防止（往復運行は双方向維持）。
+- **天気予報（#137・#139）**: `JMA_AREA_MAP` に `伊豆大島`・`小笠原`・`小笠原諸島` を補完、`placeToSubarea` で駅サフィックス付き入力に島嶼細分区域を当てないよう修正（`大島駅` / `Ojima` → 東京地方・江東区、`伊豆大島` → 伊豆諸島北部、`大島` 単独は離島維持＋区別案内）。`isTokyoAreaName` で英語逆引き後の `jaName` も座標照合し、都内英語駅名（645駅）の `INVALID_INPUT` を解消。
+- **水上バス・フェリー（#127・#134）**: `filterTripsByPortOrder` で同一便の `stop_sequence` 数値順（出発港→到着港、循環再訪対応）を満たす便だけを採用し、逆方向・片港便の混入を防止（該当 0 件は `NO_DATA`）。通常入力の同一港判定を気象庁照会より前に移し、オフライン回帰テストが気象庁通信可否に依存せず `INVALID_INPUT` で安定通過するよう修正（異港の津波・荒天安全ゲートは維持）。
+- **フライト・時刻表・駅情報・運賃（#128・#129・#130・#131・#132・#133）**:
+  - `search_flight`（#128）: 空港と便名の併記時に両条件を ODPT/AviationStack クエリへ含め、`filterFlightsByAirport` で別空港便・別空港アクセス経路の混入を防止。
+  - `get_timetable` / 都営GTFS（#129・#131・#133）: `date` の実在日検証を外部通信前に追加（`2026-02-29` 等は 0 通信 `INVALID_INPUT`）。`matchTimetableRailwayIds` で `ODPT_RAILWAY_NAME_MAP`（日英中）と 2 段別名を完全一致優先で解決し、出力路線名の再入力と支線/本線分離を両立。都営GTFS フォールバックで `calendar.txt`・`calendar_dates.txt` による有効 `service_id` 絞り込みを実装。
+  - `get_station_info`（#130）: `NON_RAIL_OPERATORS`（AGT・モノレール・路面電車）を ODPT 問い合わせへ反映し、バス/フェリー/未知事業者は明示エラー、内蔵グラフフォールバック時も指定事業者の路線だけに絞り込み。
+  - `search_fare`（#132）: `HALF-OPEN` 探査枠の二重取得を解消し、復旧確認通信を実行して成否で状態を更新、キャッシュ命中時も確認中フラグを `releaseHalfOpenProbe()` で解放。
+- 追加テスト: `tests/v25839-regression.test.mjs`（#127〜#140 全14件・完全オフライン決定的）を `package.json` と CI に追加。
+
 ### v2.58.38（2026-12-14）— search_flight の日付・航空会社・遅延の扱いを修正
 
 - `flight_date` が検索条件に効いていなかった（#123）。ODPT のリアルタイム発着は当日分しか返さないため、当日以外の指定では ODPT を呼ばず AviationStack の日付指定に回す。AviationStack 側も、無料プランが `flight_date` を無視して返す他日の便を `filterFlightsByDate` で除外する（日付を持たない応答も採用しない）。応答に `flight_date_requested` / `flight_date_applied` / `data_source` を追加し、当日の便を別日の結果として返さないことを明示。

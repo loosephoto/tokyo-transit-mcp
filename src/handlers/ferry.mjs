@@ -60,10 +60,12 @@ export async function fetchFerryData() {
             allRoutes.push({ route_id: rid, route_short_name: `${base}→${dest}`, route_long_name: `${base}〜${dest}`, _source: src.name });
             seenRouteIds.add(rid);
           }
-          const tripId = `TokaiKisenHC:T${tripSeq++}`;
-          allTrips.push({ route_id: rid, trip_id: tripId, _source: src.name });
-          allStopTimes.push({ trip_id: tripId, stop_id: `TokaiKisenHC:${base}`, stop_sequence: '1', arrival_time: '', departure_time: '' });
-          allStopTimes.push({ trip_id: tripId, stop_id: `TokaiKisenHC:${dest}`, stop_sequence: '2', arrival_time: '', departure_time: '' });
+          for (const [f, t] of [[base, dest], [dest, base]]) {
+            const tripId = `TokaiKisenHC:T${tripSeq++}`;
+            allTrips.push({ route_id: rid, trip_id: tripId, _source: src.name });
+            allStopTimes.push({ trip_id: tripId, stop_id: `TokaiKisenHC:${f}`, stop_sequence: '1', arrival_time: '', departure_time: '' });
+            allStopTimes.push({ trip_id: tripId, stop_id: `TokaiKisenHC:${t}`, stop_sequence: '2', arrival_time: '', departure_time: '' });
+          }
         }
       }
       console.log(`[Ferry] ${src.name}: loaded (hardcoded ${src.stops.length} ports, synthesized routes)`);
@@ -372,7 +374,36 @@ export async function buildSevereWeatherWaterSafetyResponse(userLang, wind, wave
   });
 }
 
-export async function searchFerry(args) {
+// #127: 同一便の中で出発港の後に到着港へ寄港する（stop_sequence 昇順）便だけを残す。
+// 同じ港を再訪する循環便（例: A→B→C→A）も扱えるよう、最初の出発港出現位置 < 最後の到着港出現位置 で判定する。
+export function filterTripsByPortOrder(routeTrips, stopTimesByTrip, fromStopId, toStopId) {
+  const fromIds = fromStopId instanceof Set ? fromStopId : new Set([fromStopId]);
+  const toIds = toStopId instanceof Set ? toStopId : new Set([toStopId]);
+  return (routeTrips || []).filter((t) => {
+    const sts = stopTimesByTrip.get(t.trip_id);
+    if (!sts || sts.length < 2) return false;
+    let firstFromIdx = -1;
+    let firstFromSeq = Infinity;
+    let lastToIdx = -1;
+    let lastToSeq = -Infinity;
+    for (let i = 0; i < sts.length; i++) {
+      const seq = Number(sts[i].stop_sequence);
+      if (fromIds.has(sts[i].stop_id) && firstFromIdx === -1) {
+        firstFromIdx = i;
+        firstFromSeq = seq;
+      }
+      if (toIds.has(sts[i].stop_id)) {
+        lastToIdx = i;
+        lastToSeq = seq;
+      }
+    }
+    if (firstFromIdx < 0 || lastToIdx < 0 || firstFromIdx >= lastToIdx) return false;
+    if (Number.isFinite(firstFromSeq) && Number.isFinite(lastToSeq) && firstFromSeq >= lastToSeq) return false;
+    return true;
+  });
+}
+
+export async function searchFerry(args, ctx = {}) {
   const rawFrom = args.from_port || '';
   const rawTo = args.to_port || '';
   const fromPort = normalizeFerryPortName(rawFrom);
@@ -382,7 +413,6 @@ export async function searchFerry(args) {
   const userLang = resolveLang(args) || (fromLang !== 'ja' ? fromLang : (toLang !== 'ja' ? toLang : 'ja'));
   const parsedTest = parseTestMode({ from: rawFrom, to: rawTo, '-test': args['-test'], test: args.test, test_mode: args.test_mode });
   const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
-  const aiAdvice = await getTransitAdvice(testAdv, userLang);
   // 地震時はフェリー・水上バスの航路を提示しない。水面・岸辺から離れる避難を優先する。
   if (isEarthquakeSimulation(testAdv)) {
     return await buildEarthquakeSafetyResponse('water', userLang, { from_port: rawFrom, to_port: rawTo });
@@ -405,9 +435,15 @@ export async function searchFerry(args) {
                    '両方の港を指定してください。';
     return jsonResponse(buildErrorResponse('INVALID_INPUT', errMsg, { userLang }));
   }
+  // #134: 通常入力の同一港指定は航路が存在しないため、気象庁への外部通信より前に INVALID_INPUT を返す
+  if (!parsedTest.simulatedFailure && fromPort === toPort) {
+    const msg = userLang === 'en' ? `Departure and arrival ports are the same (${fromPort}).` :
+                userLang === 'zh' ? `出发港和到达港相同（${fromPort}）。` : `出発港と到着港が同じです（${fromPort}）。`;
+    return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
+  }
   // JMAの有効な津波警報・注意報を確認してから時刻表を取得する。
   // 警報区域に該当する航路は、運航情報より避難行動を優先して抑止する。
-  const tsunamiSafety = await fetchJmaTsunamiSafety();
+  const tsunamiSafety = ctx?._tsunamiSafety !== undefined ? ctx._tsunamiSafety : await fetchJmaTsunamiSafety();
   if (isTsunamiRelevantToPorts(tsunamiSafety, fromPort, toPort)) {
     return await buildTsunamiWaterSafetyResponse(userLang, tsunamiSafety, { from_port: rawFrom, to_port: rawTo });
   }
@@ -415,21 +451,22 @@ export async function searchFerry(args) {
   // 強風・高波ゲートをシミュレーションして運航見合わせを返す（実測で -test 台風が水上バスに SUCCESS を返す不都合を修正）
   const typhoonLike = ['typhoon', 'ferry_rough_seas'];
   if (testAdv.failureAdviceKey && typhoonLike.includes(testAdv.failureAdviceKey)) {
-    const live = await checkSevereWaterWeather(fromPort, toPort, userLang);
+    const live = ctx?._waterWeather !== undefined ? ctx._waterWeather : await checkSevereWaterWeather(fromPort, toPort, userLang);
     return await buildSevereWeatherWaterSafetyResponse(userLang, live?.wind, live?.wave, {
       from_port: rawFrom, to_port: rawTo, weather_check_available: live?.available !== false,
       test_mode: true, simulated_failure_type: parsedTest.simulatedFailure
     });
   }
   // #90: 強風・高波ゲート（津波がなくても、荒天・高波で運航見合わせの可能性がある場合は抑止）
-  const severeWaterWeather = await checkSevereWaterWeather(fromPort, toPort, userLang);
+  const severeWaterWeather = ctx?._waterWeather !== undefined ? ctx._waterWeather : await checkSevereWaterWeather(fromPort, toPort, userLang);
   if (severeWaterWeather?.available === false || severeWaterWeather?.isSevereWind || severeWaterWeather?.isHighWave) {
     return await buildSevereWeatherWaterSafetyResponse(userLang, severeWaterWeather.wind, severeWaterWeather.wave, {
       from_port: rawFrom, to_port: rawTo, weather_check_available: severeWaterWeather.available !== false
     });
   }
+  const aiAdvice = ctx?._aiAdvice !== undefined ? ctx._aiAdvice : await getTransitAdvice(testAdv, userLang);
   try {
-    const data = await fetchFerryData();
+    const data = ctx?._ferryData || await fetchFerryData();
     // 正規化後の名前でも部分一致させる（中黒・スペース・suffix の揺れに対応）
     const fromPortNorm = fromPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
     const toPortNorm = toPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
@@ -450,16 +487,13 @@ export async function searchFerry(args) {
       return jsonResponse(buildErrorResponse('INVALID_INPUT', errMsg, { userLang }));
     }
     // 🔴 出発港と到着港が同じ場合は航路が存在しないため INVALID_INPUT にする
-    //   （従来は同一港発の全航路を SUCCESS で返していた）
-    if (fromPort === toPort) {
+    //   （表記ゆれで同一 stop_id に解決した場合も含めて判定する）
+    if (fromPort === toPort || fromStop.stop_id === toStop.stop_id) {
       const msg = userLang === 'en' ? `Departure and arrival ports are the same (${fromPort}).` :
                   userLang === 'zh' ? `出发港和到达港相同（${fromPort}）。` : `出発港と到着港が同じです（${fromPort}）。`;
       return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
     }
-    const routeStops = [fromStop.stop_id, toStop.stop_id];
-    const matchingTrips = data.stopTimes.filter(st => routeStops.includes(st.stop_id));
-    const tripIds = new Set(matchingTrips.map(st => st.trip_id));
-    // trip_id → そのtripの全stop_times（発着時刻・深夜0時越えは正規化）
+    // trip_id → そのtripの全stop_times（stop_sequence 数値昇順・深夜0時越えは正規化）
     const stopTimesByTrip = new Map();
     for (const st of data.stopTimes) {
       if (!stopTimesByTrip.has(st.trip_id)) stopTimesByTrip.set(st.trip_id, []);
@@ -470,15 +504,18 @@ export async function searchFerry(args) {
         departure_time: normalizeOvernightTime(st.departure_time)
       });
     }
+    for (const sts of stopTimesByTrip.values()) {
+      sts.sort((a, b) => Number(a.stop_sequence) - Number(b.stop_sequence));
+    }
     const relevantRoutes = [];
     for (const route of data.routes) {
       const routeTrips = data.trips.filter(t => t.route_id === route.route_id);
-      if (data.stopTimes.some(st => routeTrips.some(t => t.trip_id === st.trip_id) && st.stop_id === fromStop.stop_id) &&
-          data.stopTimes.some(st => routeTrips.some(t => t.trip_id === st.trip_id) && st.stop_id === toStop.stop_id)) {
+      // #127: 同一便で出発港→到着港の順に寄港する便だけに絞ってから件数制限する
+      const orderedTrips = filterTripsByPortOrder(routeTrips, stopTimesByTrip, fromStop.stop_id, toStop.stop_id);
+      if (orderedTrips.length > 0) {
         relevantRoutes.push({
           route,
-          trips: routeTrips
-            .filter(t => tripIds.has(t.trip_id))
+          trips: orderedTrips
             .slice(0, 5)
             // #23/#9: 各tripに stop_times（発着時刻）を結合する。
             // 実GTFS由来なら時刻が入り、ハードコード由来なら空（時刻表なし）を明示する。

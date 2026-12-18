@@ -205,7 +205,7 @@ export const COMMUNITY_BUS_ROUTES = [
     }
   },
   {
-    bus: 'めぐりん', municipality: '台東区',
+    bus: 'めぐりん', municipality: '台東区', oneWay: true,
     url: 'https://www.city.taito.lg.jp/index/kurashi/kotsu/megurin/index.html',
     // 公式路線図(JORUDAN/台東区)に基づく5路線。いずれも一方向循環。
     // かっぱ橋道具街（合羽橋）最寄りは「南めぐりん」の松が谷（24番）。

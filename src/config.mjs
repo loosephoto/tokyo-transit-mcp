@@ -89,6 +89,13 @@ class CircuitBreaker {
     this.setState('CLOSED');
   }
 
+  // #132: HALF-OPEN 探査枠を取得したがキャッシュ命中等で通信を行わずに終了した場合、確認中フラグを解放する
+  releaseHalfOpenProbe() {
+    if (this.state === 'HALF-OPEN') {
+      this.halfOpenProbeInFlight = false;
+    }
+  }
+
   onFailure(error) {
     this.halfOpenProbeInFlight = false;
     // 401/403 は一時障害ではなくAPIキー・権限設定の問題。設定不備で

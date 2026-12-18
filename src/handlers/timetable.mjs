@@ -7,7 +7,7 @@ import { OPERATOR_MAP } from '../data/misc.mjs';
 import { RAILWAY_NAME_MAP, ODPT_RAILWAY_NAME_MAP } from '../data/station-names.mjs';
 import { RAILWAY_LINES } from '../data/railway-lines.mjs';
 import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse } from '../lib/common.mjs';
-import { normalizeOvernightTime, timeToSortMinutes, getJstDateStr, getJstDay } from '../lib/time.mjs';
+import { normalizeOvernightTime, timeToSortMinutes, getJstDateStr, getJstDay, validateFlightDate } from '../lib/time.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getDisplayLineName, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { normalizeStationName, getStationRomanToJa } from './search-route.mjs';
 import { getToeiGtfsStationTimetable } from '../lib/toei-gtfs-timetable.mjs';
@@ -32,6 +32,91 @@ export function resolveTimetableCalendar(arg, dateStr) {
 export function stationIdTail(stationId) {
   if (!stationId) return '';
   return String(stationId).split('.').pop() || '';
+}
+
+// #131: ODPT_RAILWAY_NAME_MAP（出力時の日本語表示名・英中表示名・ODPT ID）から
+// railway フィルタ入力を安全に ODPT 路線 ID 集合へ解決する逆引き索引。
+const EXACT_RAILWAY_INDEX = (() => {
+  const idx = new Map();
+  const add = (key, shortId) => {
+    const k = String(key || '').trim().toLowerCase();
+    if (!k) return;
+    if (!idx.has(k)) idx.set(k, new Set());
+    idx.get(k).add(shortId);
+  };
+  for (const [shortId, jaName] of Object.entries(ODPT_RAILWAY_NAME_MAP)) {
+    add(shortId, shortId);
+    add(`odpt.Railway:${shortId}`, shortId);
+    const tail = shortId.split('.').pop();
+    if (tail) add(tail, shortId);
+    add(jaName, shortId);
+    const jaNoLine = jaName.replace(/線$/, '');
+    if (jaNoLine !== jaName) add(jaNoLine, shortId);
+    const enName = getDisplayLineName(jaName, 'en');
+    if (enName) add(enName, shortId);
+    const zhName = getDisplayLineName(jaName, 'zh');
+    if (zhName) add(zhName, shortId);
+  }
+  return idx;
+})();
+
+/**
+ * #131: railway フィルタ文字列を、対象路線一覧（allRailways）のうち該当する ODPT 路線 ID 配列に絞る。
+ * - 出力時の正式名（例: 「横浜市営地下鉄ブルーライン」「丸ノ内線支線」）、英中表示名、別名（「メトロ銀座線」「G線」）をすべて解決する。
+ * - 支線（MarunouchiBranch / 丸ノ内線支線）を指定したときに本線（Marunouchi）が混ざらないよう完全一致を優先し、逆包含判定は行わない。
+ */
+export function matchTimetableRailwayIds(railwayFilter, allRailways) {
+  const raw = String(railwayFilter || '').trim();
+  if (!raw || !Array.isArray(allRailways) || !allRailways.length) return [];
+
+  const lookupMap = (s) => {
+    if (!s) return null;
+    if (RAILWAY_NAME_MAP[s]) return RAILWAY_NAME_MAP[s];
+    const noLine = s.replace(/[線线]$/, '');
+    if (noLine !== s && RAILWAY_NAME_MAP[noLine]) return RAILWAY_NAME_MAP[noLine];
+    return null;
+  };
+
+  // 最大2段の別名解決（例: 'G線' → '東京メトロ銀座線' → 'ginza'）
+  const m1 = lookupMap(raw);
+  const m2 = m1 ? lookupMap(m1) : null;
+  const rawNoLine = raw.replace(/[線线]$/, '');
+  const candidates = [...new Set([raw, rawNoLine, m1, m1?.replace(/[線线]$/, ''), m2].filter(Boolean))];
+
+  // 1) 出力辞書（日・英・中・ODPT ID・末尾キー）との完全一致を最優先
+  for (const cand of candidates) {
+    const shortIds = EXACT_RAILWAY_INDEX.get(cand.toLowerCase());
+    if (shortIds && shortIds.size) {
+      const matched = allRailways.filter(id => shortIds.has(String(id).replace(/^odpt\.Railway:/, '')));
+      if (matched.length) return matched;
+    }
+  }
+
+  // 2) ODPT_RAILWAY_NAME_MAP 未登録路線の shortId / 末尾キー完全一致
+  for (const cand of candidates) {
+    const cl = cand.toLowerCase();
+    const matched = allRailways.filter((id) => {
+      const shortId = String(id).replace(/^odpt\.Railway:/, '').toLowerCase();
+      const tail = shortId.split('.').pop() || shortId;
+      return shortId === cl || tail === cl || String(id).toLowerCase() === cl;
+    });
+    if (matched.length) return matched;
+  }
+
+  // 3) フォールバック: 順方向の部分一致のみ（逆包含 key.includes(rKey) は支線→本線誤爆の原因になるため禁止）
+  for (const cand of candidates) {
+    const cl = cand.toLowerCase();
+    if (cl.length < 2) continue;
+    const matched = allRailways.filter((id) => {
+      const shortId = String(id).replace(/^odpt\.Railway:/, '');
+      const tail = (shortId.split('.').pop() || shortId).toLowerCase();
+      const jaName = ODPT_RAILWAY_NAME_MAP[shortId] || '';
+      return tail.includes(cl) || (jaName && jaName.toLowerCase().includes(cl));
+    });
+    if (matched.length) return matched;
+  }
+
+  return [];
 }
 
 // 🔴 v2.50.1: 駅ID（ローマ字末尾）と日本語駅名の「完全一致」判定。
@@ -105,13 +190,23 @@ export async function getTimetable(args, ctx = {}) {
   // #82: calendar（Weekday / SaturdayHoliday）引数と検索日（YYYY-MM-DD）を追加。
   // 未指定時は当日の曜日で自動判定。
   const calendarArg = args.calendar || null;
-  const serviceDate = (args.date && /^\d{4}-\d{2}-\d{2}$/.test(args.date)) ? args.date : null;
-  const targetCalendar = resolveTimetableCalendar(calendarArg, serviceDate || undefined);
   const userLang = resolveLang(args) || detectLanguage(rawStation) || 'ja';
   if (!rawStation || !String(rawStation).trim()) {
     const msg = userLang === 'en' ? 'Please specify a station name.' : userLang === 'zh' ? '请指定车站名称。' : '駅名を指定してください。';
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
   }
+  // #133: date 指定時は外部通信より前に実在する日付（YYYY-MM-DD）かを検証する
+  const rawDate = args.date !== undefined && args.date !== null ? String(args.date).trim() : '';
+  if (rawDate && !validateFlightDate(rawDate)) {
+    const msg = userLang === 'en'
+      ? `Invalid date "${rawDate}". Please specify an existing calendar date in YYYY-MM-DD format.`
+      : userLang === 'zh'
+        ? `无效日期「${rawDate}」。请使用 YYYY-MM-DD 格式指定实际存在的日期。`
+        : `無効な日付です（${rawDate}）。実在する日付を YYYY-MM-DD 形式で指定してください。`;
+    return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, date: rawDate }));
+  }
+  const serviceDate = rawDate || null;
+  const targetCalendar = resolveTimetableCalendar(calendarArg, serviceDate || undefined);
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
   try {
     // #83: 路線単位 × calendar 別に分割取得してマージする。
@@ -123,18 +218,11 @@ export async function getTimetable(args, ctx = {}) {
     //   = 42 本を無条件に取得しており（実測 45req / 57.8MB / 2.5s）、JR を指定しても
     //   55MB を捨てて NO_DATA を返していた。ODPT 対象外の路線名なら取得せず即 NO_DATA。
     let fetchRailways = null;
+    let matchedRailwayIdSet = null;
     if (railwayFilter) {
-      const rfLower = String(railwayFilter).toLowerCase();
-      const railwayKey = RAILWAY_NAME_MAP[railwayFilter]
-        || RAILWAY_NAME_MAP[String(railwayFilter).replace(/線$/, '')]
-        || rfLower;
-      const matchRailwayId = (id) => {
-        const r = String(id).toLowerCase();
-        const rKey = r.split('.').pop() || r;
-        return r.includes(railwayKey) || rKey.includes(railwayKey) || railwayKey.includes(rKey);
-      };
       const allRailways = await getTimetableRailways(signal);
-      fetchRailways = allRailways.filter(matchRailwayId);
+      fetchRailways = matchTimetableRailwayIds(railwayFilter, allRailways);
+      matchedRailwayIdSet = new Set(fetchRailways);
       if (!fetchRailways.length) {
         const coverage0 = userLang === 'en'
           ? ' (ODPT train timetables cover Tokyo Metro, Toei, Yokohama City, TWR, MIR and Tama Monorail only; JR and most private railways are not covered.)'
@@ -150,9 +238,9 @@ export async function getTimetable(args, ctx = {}) {
       }
     }
     // 絞り込んだ取得結果は全量マージのキャッシュと混ぜない（不完全なスナップショットで
-    // 全量キャッシュを汚さないため、フィルタ別のキーにする）。
+    // 全量キャッシュを汚さないため、フィルタ解決済み路線ID集合ベースのキーにする）。
     const mergedKey = fetchRailways
-      ? `${cache.trainTimetable.key}:merged:${railwayFilter}`
+      ? `${cache.trainTimetable.key}:merged:${fetchRailways.slice().sort().join(',')}`
       : `${cache.trainTimetable.key}:merged`;
     const cached = cache.get(mergedKey);
     let allTimetables;
@@ -320,14 +408,14 @@ export async function getTimetable(args, ctx = {}) {
     const displayStation = getDisplayStationName(stationName, userLang);
 
     if (railwayFilter) {
-      // 日本語路線名を ODPT ローマ字IDに変換（例: 山手線 → yamanote）
-      const rfLower = railwayFilter.toLowerCase();
-      const railwayKey = RAILWAY_NAME_MAP[railwayFilter] || RAILWAY_NAME_MAP[railwayFilter.replace(/線$/, '')] || rfLower;
-      const filtered = sortedMatched.filter(t => {
-        const r = (t['odpt:railway'] || '').toLowerCase();
-        const rKey = r.split('.').pop() || r;
-        return r.includes(railwayKey) || rKey.includes(railwayKey) || railwayKey.includes(rKey);
-      });
+      // #131: 取得時と同一の路線解決ロジックで絞り込み（支線指定時に本線が混入するのを防ぐ）
+      const filtered = matchedRailwayIdSet
+        ? sortedMatched.filter(t => matchedRailwayIdSet.has(t['odpt:railway']))
+        : (() => {
+            const avail = [...new Set(sortedMatched.map(t => t['odpt:railway']).filter(Boolean))];
+            const allowed = new Set(matchTimetableRailwayIds(railwayFilter, avail));
+            return sortedMatched.filter(t => allowed.has(t['odpt:railway']));
+          })();
       if (filtered.length > 0) return jsonResponse({ status: "SUCCESS", detected_language: userLang, station: displayStation, railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), truncated: truncated || undefined, partial: partial || undefined, missing_sources: partial ? missingSources : undefined, total: filtered.length, timetable: filtered.slice(0, 20).map(buildRow), data_source: "ODPT TrainTimetable (路線×calendar別取得)", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
       // フィルタ結果が 0 件なら「該当路線のデータなし」を明確に返す（誤って全件を返さない）
       // 🔴 JR・大部分の私鉄は ODPT 時刻表の対象外であることを明示する
@@ -345,9 +433,12 @@ export async function getTimetable(args, ctx = {}) {
     }
     if (sortedMatched.length === 0) {
       // 🔴 v2.45.0: ODPT が都営駅の時刻表を持たない場合、都営鉄道GTFSをフォールバックとして使用する。
-      // ODPT TrainTimetable が障害時・未カバーでも、都営（浅草線・大江戸線・三田線・新宿線・
-      // 都電荒川線・日暮里舎人ライナー）の時刻表を GTFS から提供（レジリエンス）。
-      const gtfsTT = await getToeiGtfsStationTimetable(stationName);
+      // #129: 指定日（または JST 当日）と calendar 指定を渡して有効な service_id の便だけに絞る。
+      const gtfsTT = await getToeiGtfsStationTimetable(stationName, {
+        date: serviceDate || getJstDateStr(),
+        calendar: calendarArg ? targetCalendar : null,
+        gtfsData: ctx?._toeiGtfsData
+      });
       if (gtfsTT) {
         return jsonResponse({
           status: "SUCCESS", detected_language: userLang, station: displayStation, calendar: targetCalendar,

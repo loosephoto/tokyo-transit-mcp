@@ -749,23 +749,32 @@ export function buildSegmentsFromPath(nodePath, edgePath, adj, busGraph, nonStep
       // 鉄道ルートエンジンで路線単位に分割（乗換回数を正確に表示するため）。
       // バスグラフの train エッジは路線情報を持たないため、区間両端を再ルーティングする。
       const rr = findShortestPath(stops[0], stops[stops.length - 1]);
-      if (rr && rr.path && rr.path.length >= 2 && rr.lines && rr.lines.length >= 1) {
-        let curLine = rr.lines[0];
-        let curStops = [rr.path[0], rr.path[1]];
-        for (let k = 1; k < rr.lines.length; k++) {
-          if (rr.lines[k] === curLine) {
+      if (rr && rr.path && rr.path.length >= 2 && rr.lines && rr.lines.length >= 1 && rr.path[0] === stops[0] && rr.path[rr.path.length - 1] === stops[stops.length - 1]) {
+        let curLine = null;
+        let curStops = null;
+        for (let k = 0; k < rr.lines.length; k++) {
+          const isWalk = !!(rr.walkEdges && rr.walkEdges[k]);
+          if (!isWalk && rr.path[k] === rr.path[k + 1]) continue;
+          const ln = isWalk ? '🚶 徒歩連絡' : rr.lines[k];
+          if (curLine === null) {
+            curLine = ln;
+            curStops = [rr.path[k], rr.path[k + 1]];
+          } else if (ln === curLine && !isWalk) {
             curStops.push(rr.path[k + 1]);
           } else {
-            segments.push({ mode: 'train', fromStop: curStops[0], toStop: curStops[curStops.length - 1], stops: curStops });
-            curLine = rr.lines[k];
+            segments.push({ mode: curLine === '🚶 徒歩連絡' ? 'transfer' : 'train', fromStop: curStops[0], toStop: curStops[curStops.length - 1], stops: curStops });
+            curLine = ln;
             curStops = [rr.path[k], rr.path[k + 1]];
           }
         }
-        segments.push({ mode: 'train', fromStop: curStops[0], toStop: curStops[curStops.length - 1], stops: curStops });
+        if (curStops && curStops.length >= 2) {
+          segments.push({ mode: curLine === '🚶 徒歩連絡' ? 'transfer' : 'train', fromStop: curStops[0], toStop: curStops[curStops.length - 1], stops: curStops });
+        }
       } else {
         segments.push({ mode: 'train', fromStop: stops[0], toStop: stops[stops.length - 1], stops });
       }
-      i = end + 1;
+      // end は鉄道区間の終点ノードであり、後続の異モードエッジ edgePath[end] の始点（#136）
+      i = end;
     } else if (type === 'community_bus') {
       let end = i + 1;
       while (end < nodePath.length - 1) {
@@ -780,7 +789,8 @@ export function buildSegmentsFromPath(nodePath, edgePath, adj, busGraph, nonStep
         mode: 'community_bus', fromStop: stops[0], toStop: stops[stops.length - 1], stops,
         bus: meta.bus, municipality: meta.municipality, website: meta.url, route: meta.route, non_step_bus: null
       });
-      i = end + 1;
+      // end はコミュニティバス区間の終点ノードであり、後続エッジ edgePath[end] の始点（#136）
+      i = end;
     } else {
       // bus区間
       const busSeg = findBusSegment(busGraph, a, b, nonStepByPattern, nonStepByStop);
@@ -914,12 +924,15 @@ export async function searchBusTransfer(fromInput, toInput, vehiclePref, externa
   const cbStopToBus = {};    // バス停名 → { bus, municipality, url, route }
   for (const cb of COMMUNITY_BUS_ROUTES) {
     for (const route of cb.routes) {
+      // 一方向循環（明示 oneWay または 始点===終点 の環状定義）は順方向エッジのみ張る（#140）
+      // 往復運行（始点!==終点）は双方向エッジを張る
+      const isOneWay = route.oneWay ?? cb.oneWay ?? (route.stops.length >= 3 && route.stops[0] === route.stops[route.stops.length - 1]);
       for (let i = 0; i < route.stops.length - 1; i++) {
         const a = route.stops[i], b = route.stops[i + 1];
         if (!cbGraph.has(a)) cbGraph.set(a, new Set());
         cbGraph.get(a).add(b);
         if (!cbGraph.has(b)) cbGraph.set(b, new Set());
-        cbGraph.get(b).add(a);
+        if (!isOneWay) cbGraph.get(b).add(a);
         for (const s of [a, b]) {
           if (!cbStopToBus[s]) cbStopToBus[s] = { bus: cb.bus, municipality: cb.municipality, url: cb.url, route: route.name };
         }

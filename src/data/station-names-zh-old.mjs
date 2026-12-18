@@ -13,7 +13,7 @@ export const STATION_NAME_ZH_OLD = {
    '成田机场': '成田空港',  '台场海滨公园': 'お台場海浜公園', '丰洲': '豊洲',
 
   // 旧駅名・別表記（外部API/テーブルデータや古い入力で残りうるもの）
-  'テレコムセンター': '東京ビッグサイト',     // ゆりかもめ旧駅名（現:東京ビッグサイト付近）
+  // テレコムセンターはゆりかもめの実在駅（U09）のため 東京ビッグサイト への誤マップを解除（#135）
 
   // ===== 2026-08 旧駅名エイリアス（#26）=====
   '千葉港': '千葉みなと',
@@ -72,7 +72,7 @@ export const STATION_NAME_ZH_OLD = {
   'Nakagawa': '中川', 'Sakuragicho': '桜木町', 'Kannai': '関内', 'Ishikawacho': '石川町', 'Yamate': '山手', 'Negishi': '根岸',
   'Keio-Katakura': '京王片倉', 'Yamada': '山田', 'Mejirodai': 'めじろ台', 'Hazama': '狭間', 'Takaosanguchi': '高尾山口',
   'Kawawacho': '川和町', 'Tsuzuki-Fureainooka': '都筑ふれあいの丘',   'Higashi-Yamata': '東山田', 'Kita-Yamata': '北山田', 'Takata': '高田', 'Hiyoshi-Honcho': '日吉本町', 'HiyoshiHoncho': '日吉本町',
-  '新宿西口': '新宿',                         // バス停・出口名
+  // 新宿西口は都営大江戸線の実在駅（E01）のため 新宿 への誤マップを解除（#135）
   '渋谷駅': '渋谷', '新宿駅': '新宿', '東京駅': '東京', '品川駅': '品川', '池袋駅': '池袋', // suffix も念のため（resolveStation で大半解決済み）
   // 表記ゆれ: 公式駅名は「四ツ谷」（ツ入り）。「四谷」入力でも解決できるようにする
   '四谷': '四ツ谷', 'Yotsuya': '四ツ谷', 'Yotsuya Station': '四ツ谷',

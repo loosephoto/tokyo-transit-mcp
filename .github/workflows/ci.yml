@@ -53,6 +53,7 @@ jobs:
           node tests/nearby-stops.test.mjs
           node tests/json-api-hardening.test.mjs
           node tests/v25838-regression.test.mjs
+          node tests/v25839-regression.test.mjs
           node tests/ci-test-parity.test.mjs
           node tests/samename-transfer.test.mjs
           node tests/resolve-suspended.test.mjs

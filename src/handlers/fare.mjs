@@ -11,13 +11,13 @@ import axios from 'axios';
 
 export const FARE_STATION_NEGATIVE_TTL = 5 * 60 * 1000; // 取得成功・0件のみ 5分
 
-export async function resolveFareStations(rawName, signal = null) {
+export async function resolveFareStations(rawName, signal = null, options = {}) {
   const name = (normalizeStationName(rawName) || rawName || '').trim();
   if (!name) return [];
   const cacheKey = `${cache.railwayFare.key}:station:${name}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) return [];
+  if (!options?.skipBreakerCheck && !odptBreaker.canExecute()) return [];
   const candidates = [];
   // ケ/ヶ・ノ/の 等の表記ゆれバリアントも検索対象にする。
   // ODPT 側は事業者ごとに表記が異なる（例: 都営「市ヶ谷」/ 東京メトロ「市ケ谷」）ため、
@@ -70,11 +70,11 @@ const NON_FARE_OPERATORS = Object.values(OPERATOR_MAP)
   .filter((id, i, a) => a.indexOf(id) === i)
   .filter(id => !FARE_OPERATORS.includes(id));
 
-export async function fetchFaresByFromStation(stationId, signal = null) {
+export async function fetchFaresByFromStation(stationId, signal = null, options = {}) {
   const cacheKey = `${cache.railwayFare.key}:byfrom:${stationId}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) return [];
+  if (!options?.skipBreakerCheck && !odptBreaker.canExecute()) return [];
   try {
     const res = await retryOnRateLimit(
       () => axios.get(`${API_BASE_URL}/odpt:RailwayFare`, { params: { 'acl:consumerKey': API_KEY, 'odpt:fromStation': stationId }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
@@ -115,11 +115,17 @@ export async function searchFare(args, ctx = {}) {
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
   }
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang, from, to }));
+  // #132: すでに searchFare 入口で HALF-OPEN 探査枠を取得済み。内部ヘルパーで二重に canExecute() を
+  // 呼ばないよう skipBreakerCheck: true を渡し、全キャッシュ命中等で通信0回だった場合は finally で解放する。
+  const acquiredProbe = odptBreaker.state === 'HALF-OPEN' && odptBreaker.halfOpenProbeInFlight;
   try {
     // 両駅を odpt:Station 候補へ解決し、出発駅ごとに運賃を分割取得
-    const [fromStations, toStations] = await Promise.all([resolveFareStations(from, signal), resolveFareStations(to, signal)]);
+    const [fromStations, toStations] = await Promise.all([
+      resolveFareStations(from, signal, { skipBreakerCheck: true }),
+      resolveFareStations(to, signal, { skipBreakerCheck: true })
+    ]);
     const toIds = new Set(toStations.map(st => st.id));
-    const fareGroups = await Promise.all(fromStations.map(fs => fetchFaresByFromStation(fs.id, signal)));
+    const fareGroups = await Promise.all(fromStations.map(fs => fetchFaresByFromStation(fs.id, signal, { skipBreakerCheck: true })));
     const results = [];
     for (let i = 0; i < fromStations.length; i++) {
       for (const f of fareGroups[i]) {
@@ -200,5 +206,9 @@ export async function searchFare(args, ctx = {}) {
     // ここで1回だけカウントされる（二重カウント防止）。
     if (!isInternalError(error)) odptBreaker.onFailure(error);
     return handleApiError(error, { userLang, from, to });
+  } finally {
+    if (acquiredProbe && odptBreaker.state === 'HALF-OPEN' && odptBreaker.halfOpenProbeInFlight) {
+      odptBreaker.releaseHalfOpenProbe();
+    }
   }
 }
