@@ -9,6 +9,11 @@
 
 鉄道・モノレール・AGT・路面電車・水上バス・フェリー・バス・シェアサイクルまで、**東京圏の移動手段を1つのMCPサーバーで横断検索**できます。天候や運行情報を加味した**留意メモ（LLM 向け）**を、日本語・英語・中国語で生成します。
 
+**Hermes Agentが正式リリースに伴いtokyo-transit-mcpも正式リリース版になりました。**
+
+> **まず試すなら**：経路検索は「東京駅から渋谷まで」。天気や運行情報を加味した案内は「今日の天気と運行状況を踏まえて、浅草から東京駅までの経路を教えて」です。
+> 経路探索は内蔵グラフで動くため `ODPT_API_KEY` がなくても試せます。リアルタイムの運行情報・時刻表・運賃などは ODPT のキーが必要です。
+
 ---
 
 ## ✨ 特徴
@@ -128,6 +133,30 @@
 ### 🔧 テストモード（-test）
 
 `search_route` に `-test <障害種別>` を付けると、20種類以上の障害シミュレーションが可能です。詳細は「[障害シミュレーション](#ja-test)」セクションを参照してください。
+
+---
+
+## 🧭 この README の読み進め方
+
+- **初めて使う**：できること・できないこと → セットアップ → 会話での頼み方。
+- **ツールを選びたい**：使用可能ツール（14 種）の早見表と詳細。
+- **動かない・結果が変**：出力の読み方 → つまずいたとき → エラーハンドリング。
+- **設定を調整したい**：必要な環境変数。API キーはリポジトリ直下の `.env` のみに置きます。
+- **開発・データを触る**：検証・開発者向け情報 → CLAUDE.md / `.claude/rules/`。
+
+## 🎯 できること・できないこと
+
+**MCP（AI に外部の道具を追加する仕組み）** で動くサーバーで、会話を担当する AI が必要に応じてツールを呼び出します。利用者が直接コマンドを打つものではありません。
+
+| やりたいこと | できること | 注意点 |
+|---|---|---|
+| 東京圏の経路を調べる | 鉄道・地下鉄・私鉄・モノレール・AGT・路面電車に加え、バス・フェリー・水上バスをまたぐ経路検索。天気・運行情報を加味した留意メモ付き | 経路・所要時間・運賃は参考情報です。提供元データや時刻表の遅延・欠損の影響を受けます |
+| 駅名・地名を解決する | 駅名・バス停・港・ランドマークを、部分一致・旧称・略称・多言語・かな入力から解決 | 候補が複数あるときは自動で決めず、候補を提示します |
+| 天気・運行情報・シェアサイクル | 気象庁・ODPT・GBFS のデータと、それらを踏まえた LLM 向け留意メモ（日/英/中） | API 障害時は一部データのみのデグレードになります。安全判断は公式情報を確認してください |
+| 運賃・時刻表を調べる | 2 駅間の運賃検索、駅の時刻表検索 | 運賃は対象事業者が限られます。時刻表は ODPT の提供データに依存します |
+| フライト時刻を調べる | 羽田・成田の発着時刻と空港アクセス経路 | フライト時刻は `FLIGHT_API_KEY` 設定時のみ。未設定では空港アクセス経路だけになります |
+| 障害時の動きを試す | `search_route` に `-test <障害種別>` を付けると、外部 API を呼ばずに擬似障害を再現 | テスト用のシミュレーションで、実際の運行情報ではありません |
+| 自分のアプリから使う | MCP クライアント（Claude Desktop / Claude Code / Hermes など）から stdio で接続 | サーバー単体は会話しません。クライアントの LLM が応答を文章にします |
 
 ---
 
@@ -447,6 +476,78 @@ find_nearby_stops(lat: 35.731, lon: 139.8148, type: "station", language: "en")
 ---
 
 <a id="ja-test"></a>
+## 💬 会話での頼み方
+
+引数を覚える必要はありません。まずは用途を普通の言葉で頼んでください。うまく伝わらないときはツール名を添えます。
+
+**経路検索**
+
+```text
+浅草から東京駅までの経路を教えて。天気も踏まえて。
+```
+
+**天気・運行情報**
+
+```text
+今日の東京の天気と、運行に影響がありそうか教えて。
+```
+
+**バス・フェリーを含む検索**
+
+```text
+東京ビッグサイトまでバスと電車で行くルートを教えて。
+```
+
+**英語・中国語で聞く**
+
+```text
+Find a route from Haneda Airport to Narita Airport.
+查询从浅草寺到东京晴空塔的路线
+```
+
+英語・中国語で質問するときは、`language` に `"en"` / `"zh"` を明示すると応答言語が安定します。
+
+## 📊 出力の読み方
+
+応答は **人間が読める Markdown** と **機械向けの JSON** の二段構成です。JSON は 2 ブロック目と `structuredContent` に入ります（`TOKYO_TRANSIT_TEXT_FORMAT=json|markdown|both`、既定 `both`）。
+
+| 項目 | 読み方 |
+|---|---|
+| `status` | `SUCCESS`（成功）、`NO_DATA`（該当なし。エラーではない）、`ERROR`（失敗）、`CANCELLED`（キャンセル）、`EMERGENCY_MODE_ACTIVE`（地震等の緊急モード） |
+| `error_type` | 失敗の種類（例: `INVALID_INPUT` / `API_TIMEOUT` / `CIRCUIT_BREAKER_OPEN` / `NETWORK_ERROR` / `RATE_LIMIT_BUDGET_EXCEEDED` / `STATION_NOT_FOUND` / `AMBIGUOUS_STATION` / `NO_ROUTE`） |
+| `retryable` / `suggestions` / `fallback_url` | 再試行してよいか、次に試す案内、代替の外部検索リンク |
+| `ai_transit_advice` | 天気・運行情報から作った **LLM 向けの留意メモ**（ja/zh は `【留意】`、en は `[Note]`）。完成した回答文ではありません |
+| `candidates` など | 駅名・バス停などが曖昧なときに返る候補。表示された表記をそのまま再入力すると選べます |
+
+`status` が `ERROR` のときは、本文の `suggestions` を確認するか、少し待って再試行してください。
+
+## 🔧 つまずいたとき
+
+| 症状 | 確認・対処 |
+|---|---|
+| MCP クライアントにツールが出てこない | Node.js 18 以上か確認。`mcp.json` の `args` は `src/index.mjs` の**絶対パス**にし、設定変更後はクライアントを再起動 |
+| `ODPT_API_KEY is not set` の警告が出る | リポジトリ直下の `.env` に `ODPT_API_KEY=...` を書く（MCP クライアントの設定ファイルではない） |
+| 天気・運行情報が取れない | 気象庁・ODPT の一時障害やレート制限の可能性。少し待って再実行し、`error_type` と `retryable` を確認 |
+| `429` や `API_TIMEOUT` になる | 自動リトライとサーキットブレーカーが働きます。連続で叩かず、時間を置いて再実行 |
+| 駅名が解決できない・候補が出る | 候補が出たら、表示された表記（例: `両国（JR総武線）`）をそのまま再入力。表記揺れは「〜駅」を付けない等でも変わります |
+| 英語・中国語なのに日本語で返る | ツールの `language` に `"en"` / `"zh"` を明示 |
+| フライト時刻が出ない | `FLIGHT_API_KEY` が未設定。空港アクセス経路だけ表示されます |
+| 運賃が出ない | 運賃検索は対象事業者（東京メトロ・都営・横浜市営・TX・りんかい・ゆりかもめ・多摩モノレール）に限られます |
+| `npm test` で FAIL する | `npm test` はライブ probe を含み、429 等で一時的に失敗することがあります。単体で再実行して切り分ける（検証・開発者向け情報） |
+
+## 🚧 期待しないこと
+
+| 期待されやすいこと | 実際の制約 |
+|---|---|
+| 運行情報・経路が常に最新・正確 | ODPT・気象庁など提供元の更新状況と障害に依存します。乗車前に公式情報も確認してください |
+| どの経路・運賃でも検索できる | 運賃は一部事業者のみ。経路もデータに収録された路線・駅が対象です |
+| 予約・決済・乗換案内の実行 | 検索のみで、予約・購入・精算はできません |
+| 地震・荒天でも通常の案内 | 地震時は安全優先の案内に切り替わり、自転車案内などを抑止します。避難先の確定は公式情報と現場の指示を確認してください |
+| フライト時刻が常に取れる | `FLIGHT_API_KEY` 設定時のみ。ODPT のリアルタイム便情報は運航日を持たないため、別日の指定には対応できません |
+| モデルの表示文が毎回同じ | 最終的な文章化は MCP クライアントの LLM が行うため、表現が揺れることがあります |
+
+---
+
 ## 🚨 障害シミュレーション（-testモード）
 
 開発時や動作検証時に実際の悪天候や交通障害を想定したテストが行えるよう、擬似的な障害を発生させるテストモードを用意しています。`search_route` に `-test` フラグを付けると実際の外部APIを呼ばずにシミュレーションできます。日本語・英語・中国語のキーワード入力に対応しています。
@@ -559,6 +660,22 @@ MCPクライアントからのコンテキストリクエストを受け取り�
 |:---|---:|:---|
 | `ODPT_API_KEY` | ✅ | 必須（[ODPT](https://developer.odpt.org/) から取得） |
 | `FLIGHT_API_KEY` | ⚪ | フライト時刻取得用（[AviationStack](https://aviationstack.com/)）。未設定時は空港アクセス経路のみ（graceful degradation） |
+| `TOKYO_TRANSIT_TEXT_FORMAT` | ⚪ | 応答本文の形式: `both`（既定・Markdown＋JSON）/ `markdown`（より簡潔）/ `json`（従来の動作） |
+
+---
+
+## 💾 データの保存と外部送信
+
+- **API キーは `.env` のみ**：`ODPT_API_KEY` と（任意の）`FLIGHT_API_KEY` はリポジトリ直下の `.env` に保存し、MCP クライアントの設定やコードには書きません。`.env` は `.gitignore` で除外されています。
+- **ローカルキャッシュ**：取得した GTFS の zip を `.cache/gtfs/` に最大 1 時間キャッシュします（`.gitignore` 対象）。会話内容やユーザー入力の履歴はサーバーには保存しません。
+- **外部送信**：送信先は ODPT API・気象庁 API・GBFS（ドコモ・バイクシェア / ハローサイクリング）・GTFS の配信元、`FLIGHT_API_KEY` 設定時は AviationStack です。送るのは検索語・駅名・日時などの問い合わせに必要な情報と API キーです。
+- **`-test` モード**：外部 API を呼ばずにローカルで擬似障害を返します。
+
+## 🤖 自動的に使わせたいとき
+
+登録しただけでは、会話のたびに AI が自動でこのサーバーを選ぶとは限りません。確実に使いたいときは会話でツール名（例: `mcp__tokyo_transit__search_route`）を指定するか、Hermes の `SOUL.md` のような毎回読まれる指示ファイルに判断規則を書きます（例: 「東京圏の経路・運行情報・駅情報は `mcp__tokyo_transit__` のツールを使う」）。
+
+KANBAN のワーカーから使うときは、**ワーカーのプロファイル**に MCP サーバーを登録してください（プロファイルごとに `mcp_servers` は別です）。
 
 ---
 
@@ -605,6 +722,24 @@ tokyo-transit-mcp/
 
 ---
 
+## 🧪 検証・開発者向け情報
+
+変更後は次の順で確認します（詳細は `CLAUDE.md` と `.claude/rules/testing.md`）。
+
+```bash
+npm run build                                   # 構文チェック（node --check src/index.mjs）
+npm test                                        # 回帰テスト + ライブ probe（ODPT キーとネットワークが必要）
+node scripts/check-railway-integrity.mjs        # 路線駅数と期待値の整合
+node scripts/check-line-geometry.mjs            # 駅順の幾何検査
+node scripts/check-ghost-transfer.mjs           # 同名別駅による幽霊乗換
+```
+
+- CI（`.github/workflows/ci.yml`）は外部 API を叩かないオフラインのテストとデータ検査だけを実行します。
+- `npm test` に含まれるライブ probe は、提供元の 429 や一時障害で失敗することがあります。FAIL したら単体で再実行して切り分けてください。
+- 変更履歴は GitHub Releases に置き、README には書きません（LLM 向けの要約は `SKILL.md`）。
+
+---
+
 ## 🐛 不具合・機能要望
 
 不具合・機能要望は [GitHub Issues に報告する](https://github.com/loosephoto/tokyo-transit-mcp/issues) から送信してください。
@@ -636,6 +771,11 @@ MIT License
 **Integrated Tokyo Metropolitan Area Public Transit Information MCP Server powered by ODPT API + Japan Meteorological Agency API**
 
 Search across every mode of transport in the Tokyo area — trains, monorails, AGT, trams, water buses, ferries, buses, and bike-sharing — through a single MCP server. A concise note for the LLM (not user-facing prose) is generated from weather and operational status in Japanese, English, and Chinese.
+
+**With the official release of Hermes Agent, tokyo-transit-mcp is now an officially released version as well.**
+
+> **First steps**: ask "How do I get from Tokyo Station to Shibuya?" for route search, or "Given today's weather and service status, how should I get from Asakusa to Tokyo Station?" for weather- and disruption-aware advice.
+> Route search runs on the embedded graph, so it works even without `ODPT_API_KEY`. Real-time service status, timetables, fares and similar ODPT data require the key.
 
 ---
 
@@ -720,6 +860,30 @@ The language is normally inferred from the question. When Japanese station names
 ### 🔧 Test Mode (-test)
 
 Adding `-test <disruption_type>` to `search_route` simulates 20+ types of transport disruptions. See the "[Disruption Simulation](#en-test)" section for details.
+
+---
+
+## 🧭 How to read this README
+
+- **New here**: What it can / cannot do → Setup → Asking in conversation.
+- **Choosing a tool**: the 14-tool quick reference and the details below it.
+- **Something is broken or results look odd**: Reading the output → Troubleshooting → Error handling.
+- **Adjusting settings**: Required environment variables. API keys go only in `.env` at the repository root.
+- **Development / data work**: Developer verification → CLAUDE.md and `.claude/rules/`.
+
+## 🎯 What it can and cannot do
+
+This server uses **MCP (a way to give an AI external tools)**. The AI handling the conversation calls the tools as needed; you do not run commands directly.
+
+| What you want | What it can do | Caveats |
+|---|---|---|
+| Look up routes in Greater Tokyo | Route search across railways, subways, private lines, monorails, AGT, trams, buses, ferries and water buses, with a weather/service-aware note for the LLM | Routes, durations and fares are reference information. They depend on provider data and timetable delays or gaps |
+| Resolve station and place names | Resolve stations, bus stops, ports and landmarks from partial names, old names, abbreviations, other languages and kana input | When several candidates match, it does not guess silently; it lists candidates for you to choose |
+| Weather, service status, bike sharing | Japan Meteorological Agency (JMA), ODPT and GBFS data plus a concise LLM-oriented note in Japanese, English or Chinese | On API failures it degrades to partial data. Check official sources for safety decisions |
+| Fares and timetables | Fare search between two stations and station timetable lookup | Fare coverage is limited to certain operators. Timetables depend on ODPT data |
+| Flight times | Haneda/Narita departures and arrivals plus airport access routes | Flight times require `FLIGHT_API_KEY`; without it only airport access routes are shown |
+| Test failure behaviour | `search_route` with `-test <disruption>` simulates disruption locally without calling external APIs | Simulation only; not real service information |
+| Use from your own app | Connect from an MCP client (Claude Desktop, Claude Code, Hermes, etc.) over stdio | The server does not chat by itself; the client's LLM writes the answer |
 
 ---
 
@@ -1031,6 +1195,78 @@ Bus stops cover Toei, Seibu, and Yokohama City Bus; bike share covers docomo bik
 ---
 
 <a id="en-test"></a>
+## 💬 Asking in conversation
+
+You do not need to memorise arguments. Start by asking in plain language; if the request is not understood, mention the tool name.
+
+**Route search**
+
+```text
+How do I get from Asakusa to Tokyo Station, taking the weather into account?
+```
+
+**Weather and service status**
+
+```text
+What is the weather in Tokyo today, and could it affect train operations?
+```
+
+**Bus and ferry searches**
+
+```text
+How do I get from Tokyo Big Sight to Odaiba by bus and train?
+```
+
+**Asking in Japanese or Chinese**
+
+```text
+浅草から東京駅までの経路を教えて
+查询从浅草寺到东京晴空塔的路线
+```
+
+When you ask in English or Chinese, explicitly set `language` to `"en"` or `"zh"` for stable response language.
+
+## 📊 Reading the output
+
+Responses have two parts: **human-readable Markdown** and **machine-oriented JSON**. The JSON appears in the second content block and in `structuredContent` (`TOKYO_TRANSIT_TEXT_FORMAT=json|markdown|both`, default `both`).
+
+| Field | How to read it |
+|---|---|
+| `status` | `SUCCESS` (ok), `NO_DATA` (no match; not an error), `ERROR` (failed), `CANCELLED` (cancelled), `EMERGENCY_MODE_ACTIVE` (emergency mode such as an earthquake) |
+| `error_type` | Kind of failure (examples: `INVALID_INPUT`, `API_TIMEOUT`, `CIRCUIT_BREAKER_OPEN`, `NETWORK_ERROR`, `RATE_LIMIT_BUDGET_EXCEEDED`, `STATION_NOT_FOUND`, `AMBIGUOUS_STATION`, `NO_ROUTE`) |
+| `retryable` / `suggestions` / `fallback_url` | Whether retrying may help, suggested next steps, and a fallback external search link |
+| `ai_transit_advice` | The **LLM-oriented note** derived from weather and service status (starts with `【留意】` in ja/zh and `[Note]` in en). It is not a finished user-facing answer |
+| `candidates` and similar fields | When a station or bus stop is ambiguous, the returned candidates. Re-enter the displayed label as-is to choose one |
+
+When `status` is `ERROR`, check `suggestions` in the body or wait a little and retry.
+
+## 🔧 Troubleshooting
+
+| Symptom | Check and fix |
+|---|---|
+| Tools do not appear in the MCP client | Check Node.js is 18 or newer. Use an **absolute path** to `src/index.mjs` in `mcp.json`, and restart the client after changing settings |
+| Warning `ODPT_API_KEY is not set` appears | Put `ODPT_API_KEY=...` in `.env` at the repository root (not in the MCP client settings file) |
+| Weather or service status is unavailable | Possibly a temporary JMA/ODPT failure or rate limit. Wait and retry, and check `error_type` and `retryable` |
+| You see `429` or `API_TIMEOUT` | Automatic retries and the circuit breaker are active. Avoid rapid repeated calls; wait and retry |
+| A station name is not resolved or candidates appear | If candidates are shown, re-enter the displayed label as-is (for example `Ryogoku (JR Sobu Line)` in the response's language). Try variations such as dropping "Station" |
+| An English or Chinese question returns Japanese | Set the tool's `language` to `"en"` or `"zh"` explicitly |
+| No flight times appear | `FLIGHT_API_KEY` is not set. Only airport access routes are shown |
+| No fare appears | Fare search covers only certain operators (Tokyo Metro, Toei, Yokohama Municipal, TX, Rinkai, Yurikamome, Tama Monorail) |
+| `npm test` fails | `npm test` includes live probes, which can fail temporarily due to 429s etc. Re-run the failing test individually to isolate it (see Developer verification) |
+
+## 🚧 What not to expect
+
+| Common expectation | Actual constraint |
+|---|---|
+| Service status and routes are always current and accurate | Depends on update timing and failures at ODPT, JMA and other providers. Check official sources before travelling |
+| Every route and fare is searchable | Fares cover only some operators. Routes cover the lines and stations included in the data |
+| Booking, payment or actually executing a journey | Search only; no reservations, purchases or fare settlement |
+| Normal guidance during earthquakes or severe weather | During earthquakes guidance switches to safety-first mode and suppresses bike recommendations etc. Confirm evacuation destinations with official information and on-site instructions |
+| Flight times are always available | Only with `FLIGHT_API_KEY`. ODPT real-time flight data has no operating date, so other dates cannot be specified |
+| The model's wording is always identical | The MCP client's LLM writes the final prose, so phrasing may vary |
+
+---
+
 ## 🚨 Disruption Simulation (-test mode)
 
 To test system behavior under severe weather or transit disruptions during development, a test mode is provided. Appending `-test <disruption_type>` to `search_route` triggers simulated responses without calling real APIs. Supports multilingual keywords (English, Japanese, Chinese).
@@ -1147,6 +1383,21 @@ Integrating with ODPT (Open Data Center for Public Transportation) requires the 
 
 ---
 
+## 💾 Data storage and external requests
+
+- **API keys only in `.env`**: `ODPT_API_KEY` and the optional `FLIGHT_API_KEY` are stored in `.env` at the repository root, not in MCP client settings or code. `.env` is ignored by `.gitignore`.
+- **Local cache**: Downloaded GTFS zip files are cached in `.cache/gtfs/` for up to one hour (ignored by `.gitignore`). The server does not store conversation content or user input history.
+- **External requests**: Requests go to the ODPT API, the Japan Meteorological Agency API, GBFS (Docomo Bike Share / Hello Cycling), GTFS providers, and — when `FLIGHT_API_KEY` is set — AviationStack. Only the information needed for the query (search terms, station names, dates, etc.) and the API key are sent.
+- **`-test` mode**: Returns simulated disruptions locally without calling external APIs.
+
+## 🤖 Making the AI use it automatically
+
+Registering the server does not guarantee that the AI will pick it on every turn. To make it reliable, mention the tool name in conversation (e.g. `mcp__tokyo_transit__search_route`), or put a rule in an always-read instruction file such as Hermes' `SOUL.md` (e.g. "Use `mcp__tokyo_transit__` tools for routes, service status and station information in Greater Tokyo").
+
+For KANBAN workers, register the MCP server in the **worker's profile** (each profile has its own `mcp_servers`).
+
+---
+
 ## 🏗 Project Structure
 
 Directory layout and key files of this project.
@@ -1190,6 +1441,24 @@ Dependency direction is one-way: `handlers → advice/data/lib → config` (v2.3
 
 ---
 
+## 🧪 Developer verification
+
+After changes, run these checks (see `CLAUDE.md` and `.claude/rules/testing.md` for details).
+
+```bash
+npm run build                                   # syntax check (node --check src/index.mjs)
+npm test                                        # regression tests + live probe (needs ODPT key and network)
+node scripts/check-railway-integrity.mjs        # railway station counts vs expectations
+node scripts/check-line-geometry.mjs            # station-order geometry checks
+node scripts/check-ghost-transfer.mjs           # phantom transfers between same-name stations
+```
+
+- CI (`.github/workflows/ci.yml`) runs only offline tests and data checks that do not call external APIs.
+- The live probe in `npm test` can fail due to provider 429s or temporary outages. If it fails, re-run that test individually to isolate the cause.
+- Release notes live on GitHub Releases, not in this README (the LLM-oriented summary is in `SKILL.md`).
+
+---
+
 ## 🐛 Bug Reports and Feature Requests
 
 Please report bugs and feature requests through the [GitHub Issues tracker](https://github.com/loosephoto/tokyo-transit-mcp/issues).
@@ -1221,6 +1490,11 @@ MIT License
 **整合 ODPT API + 日本气象厅 API 的东京圈综合交通信息 MCP 服务器**
 
 铁路、单轨铁路、AGT、有轨电车、水上巴士、轮渡、公交与共享单车——**东京圈的全部出行方式可通过一个 MCP 服务器跨方式查询**。结合天气与运行状况，生成日语、英语、中文的**留意提示**（供 LLM 使用，非直接输出的成文）。
+
+**随着 Hermes Agent 正式发布，tokyo-transit-mcp 也已成为正式发布版本。**
+
+> **先试试看**：路线搜索可以问“从东京站到涩谷怎么走”；结合天气和运行信息的建议可以问“结合今天的天气和运行状况，从浅草到东京站怎么走？”。
+> 路线搜索使用内置图数据，即使没有 `ODPT_API_KEY` 也可以试用。实时运行信息、时刻表、票价等 ODPT 数据需要设置密钥。
 
 ---
 
@@ -1305,6 +1579,30 @@ Shibuya to Odaiba route
 ### 🔧 测试模式 (-test)
 
 在 `search_route` 中加入 `-test <故障类型>` 即可模拟 20 多种交通中断或灾害场景。详见「[故障模拟](#zh-test)」一节。
+
+---
+
+## 🧭 本 README 的阅读顺序
+
+- **初次使用**：能做什么・不能做什么 → 安装与设置 → 在对话中提问。
+- **想选择工具**：可用工具（14 种）速查表及详细说明。
+- **无法正常工作或结果异常**：输出解读 → 常见问题 → 错误处理。
+- **想调整设置**：必需的环境变量。API 密钥只放在仓库根目录的 `.env` 中。
+- **开发与数据维护**：验证与开发者信息 → CLAUDE.md / `.claude/rules/`。
+
+## 🎯 能做什么・不能做什么
+
+本服务器通过 **MCP（为 AI 提供外部工具的机制）** 运行。由负责对话的 AI 根据需要调用工具，而不是由您直接输入命令。
+
+| 想要做的事 | 可以做的事 | 注意事项 |
+|---|---|---|
+| 查询东京圈路线 | 横跨铁路、地铁、私铁、单轨、AGT、有轨电车以及巴士、轮渡、水上巴士的路线搜索，并附带结合天气与运行信息的提示 | 路线、所需时间和票价仅供参考，受提供方数据和时刻表延迟或缺失影响 |
+| 解析站名和地名 | 从部分匹配、旧称、简称、多语言和假名输入解析车站、公交站、港口和地标 | 有多个候选时不会自动猜测，而是列出候选供您选择 |
+| 天气、运行信息、共享单车 | 气象厅、ODPT、GBFS 数据以及面向 LLM 的留意提示（日/英/中） | API 故障时只会降级提供部分数据。安全判断请确认官方信息 |
+| 查询票价和时刻表 | 两站之间的票价搜索、车站时刻表搜索 | 票价仅限部分运营商。时刻表依赖 ODPT 提供的数据 |
+| 查询航班时刻 | 羽田、成田的出发/到达时刻和机场交通路线 | 仅在设置 `FLIGHT_API_KEY` 时提供航班时刻；未设置时只显示机场交通路线 |
+| 测试故障时的行为 | 在 `search_route` 中加上 `-test <故障类型>`，可在不调用外部 API 的情况下模拟故障 | 仅供测试，并非真实运行信息 |
+| 从自己的应用使用 | 通过 MCP 客户端（Claude Desktop、Claude Code、Hermes 等）以 stdio 连接 | 服务器本身不进行对话，由客户端的 LLM 组织回答 |
 
 ---
 
@@ -1615,6 +1913,78 @@ find_nearby_stops(lat: 35.731, lon: 139.8148, type: "station", language: "zh")
 ---
 
 <a id="zh-test"></a>
+## 💬 在对话中提问
+
+不需要记住参数。先用自然语言说明目的即可；如果没有正确理解，再补充工具名称。
+
+**路线搜索**
+
+```text
+从浅草到东京站怎么走？请结合天气考虑。
+```
+
+**天气与运行信息**
+
+```text
+今天东京的天气如何，是否会影响电车运行？
+```
+
+**包含巴士、轮渡的搜索**
+
+```text
+从东京国际展示场到台场，坐巴士和电车怎么走？
+```
+
+**用日语或英语提问**
+
+```text
+浅草から東京駅までの経路を教えて
+Find a route from Haneda Airport to Narita Airport.
+```
+
+用英语或中文提问时，请明确指定 `language` 为 `"en"` 或 `"zh"`，这样回答语言会更稳定。
+
+## 📊 输出解读
+
+回答由 **便于人阅读的 Markdown** 和 **面向程序的 JSON** 两部分组成。JSON 位于第二个内容块和 `structuredContent` 中（`TOKYO_TRANSIT_TEXT_FORMAT=json|markdown|both`，默认为 `both`）。
+
+| 字段 | 解读方式 |
+|---|---|
+| `status` | `SUCCESS`（成功）、`NO_DATA`（无匹配结果，并非错误）、`ERROR`（失败）、`CANCELLED`（已取消）、`EMERGENCY_MODE_ACTIVE`（地震等紧急模式） |
+| `error_type` | 失败类型（例如 `INVALID_INPUT`、`API_TIMEOUT`、`CIRCUIT_BREAKER_OPEN`、`NETWORK_ERROR`、`RATE_LIMIT_BUDGET_EXCEEDED`、`STATION_NOT_FOUND`、`AMBIGUOUS_STATION`、`NO_ROUTE`） |
+| `retryable` / `suggestions` / `fallback_url` | 是否可以重试、后续建议、备用外部搜索链接 |
+| `ai_transit_advice` | 根据天气和运行信息生成的 **面向 LLM 的留意提示**（ja/zh 以 `【留意】` 开头，en 以 `[Note]` 开头），不是面向用户的完整回答 |
+| `candidates` 等 | 车站或公交站不明确时返回的候选。按显示的名称原样重新输入即可选择 |
+
+当 `status` 为 `ERROR` 时，请查看正文中的 `suggestions`，或稍等片刻后重试。
+
+## 🔧 常见问题
+
+| 症状 | 检查与处理 |
+|---|---|
+| MCP 客户端中没有出现工具 | 确认 Node.js 为 18 或更高版本。`mcp.json` 的 `args` 请使用 `src/index.mjs` 的**绝对路径**，修改设置后重启客户端 |
+| 出现 `ODPT_API_KEY is not set` 警告 | 在仓库根目录的 `.env` 中写入 `ODPT_API_KEY=...`（不是 MCP 客户端的设置文件） |
+| 无法获取天气或运行信息 | 可能是气象厅、ODPT 的临时故障或速率限制。稍等后重试，并检查 `error_type` 和 `retryable` |
+| 出现 `429` 或 `API_TIMEOUT` | 会自动重试并启用熔断器。请避免连续频繁调用，稍等后再试 |
+| 站名无法解析或出现候选 | 出现候选时，请按显示的名称原样重新输入（例如回答语言中的 `両国（JR総武線）` 等）。也可以尝试去掉“站”等写法变化 |
+| 用英语或中文提问却返回日语 | 在工具的 `language` 中明确指定 `"en"` 或 `"zh"` |
+| 没有显示航班时刻 | 未设置 `FLIGHT_API_KEY`。此时只显示机场交通路线 |
+| 没有显示票价 | 票价搜索仅支持部分运营商（东京地铁、都营、横滨市营、TX、临海、百合海鸥、多摩单轨） |
+| `npm test` 失败 | `npm test` 包含在线探测，可能因 429 等临时失败。请单独重新运行以区分原因（见验证与开发者信息） |
+
+## 🚧 不要期待的事
+
+| 容易有的期待 | 实际限制 |
+|---|---|
+| 运行信息和路线始终最新、准确 | 取决于 ODPT、气象厅等提供方的更新情况和故障。出行前请同时确认官方信息 |
+| 任何路线和票价都能搜索 | 票价仅限部分运营商。路线也仅限数据中收录的线路和车站 |
+| 预约、支付、实际执行行程 | 仅提供搜索，不能预约、购买或结算 |
+| 地震或恶劣天气时仍给出通常指引 | 地震时切换为安全优先的指引，并抑制自行车引导等。避难地点请以官方信息和现场指示为准 |
+| 随时都能获取航班时刻 | 仅在设置 `FLIGHT_API_KEY` 时可用。ODPT 的实时航班信息不包含运行日期，无法指定其他日期 |
+| 模型每次显示的文字都相同 | 最终文字由 MCP 客户端的 LLM 生成，表述可能略有差异 |
+
+---
+
 ## 🚨 故障模拟（-test 模式）
 
 为了在开发和验证过程中模拟恶劣天气或交通中断，可使用测试模式。在 `search_route` 中指定 `-test <故障类型>` 即可触发模拟响应，无需调用实际 API。支持中文、英文、日文多语言关键字。
@@ -1731,6 +2101,21 @@ MCP 客户端的请求通过 stdio 传递给服务器，服务器安全高效地
 
 ---
 
+## 💾 数据保存与外部发送
+
+- **API 密钥只放在 `.env`**：`ODPT_API_KEY` 和可选的 `FLIGHT_API_KEY` 保存在仓库根目录的 `.env` 中，不写入 MCP 客户端设置或代码。`.env` 已被 `.gitignore` 排除。
+- **本地缓存**：下载的 GTFS zip 会缓存在 `.cache/gtfs/` 中，最长 1 小时（已被 `.gitignore` 排除）。服务器不保存对话内容或用户输入历史。
+- **外部发送**：请求发送到 ODPT API、气象厅 API、GBFS（Docomo Bike Share / Hello Cycling）、GTFS 提供方，以及设置 `FLIGHT_API_KEY` 时的 AviationStack。仅发送查询所需的信息（搜索词、站名、日期等）和 API 密钥。
+- **`-test` 模式**：不调用外部 API，而是在本地返回模拟故障。
+
+## 🤖 让 AI 自动使用
+
+仅注册服务器并不能保证 AI 每轮都会自动选择它。想稳定使用时，请在对话中指定工具名称（例如 `mcp__tokyo_transit__search_route`），或在 Hermes 的 `SOUL.md` 这类每次都会读取的说明文件中写入规则（例如“东京圈的路线、运行信息、车站信息使用 `mcp__tokyo_transit__` 工具”）。
+
+从 KANBAN 工作进程使用时，请在**该工作进程的配置文件（profile）**中注册 MCP 服务器（每个配置文件的 `mcp_servers` 相互独立）。
+
+---
+
 ## 🏗 项目结构
 
 本项目的目录结构及主要文件：
@@ -1771,6 +2156,24 @@ tokyo-transit-mcp/
 ```
 
 依赖方向为 `handlers → advice/data/lib → config` 单向（v2.39.0 单体拆分・议题#75）。
+
+---
+
+## 🧪 验证与开发者信息
+
+修改后请按以下顺序确认（详细内容见 `CLAUDE.md` 和 `.claude/rules/testing.md`）。
+
+```bash
+npm run build                                   # 语法检查（node --check src/index.mjs）
+npm test                                        # 回归测试 + 在线探测（需要 ODPT 密钥和网络）
+node scripts/check-railway-integrity.mjs        # 线路车站数与期望值的一致性
+node scripts/check-line-geometry.mjs            # 车站顺序的几何检查
+node scripts/check-ghost-transfer.mjs           # 同名不同站导致的幽灵换乘检查
+```
+
+- CI（`.github/workflows/ci.yml`）仅运行不访问外部 API 的离线测试和数据检查。
+- `npm test` 中的在线探测可能因提供方的 429 或临时故障而失败。FAIL 时请单独重新运行以定位原因。
+- 更新记录放在 GitHub Releases，不写入 README（面向 LLM 的摘要见 `SKILL.md`）。
 
 ---
 
