@@ -6,9 +6,21 @@ import { cache, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { GSI_MUNICIPALITY_CODES, GSI_MUNICIPALITY_LABELS, GSI_SHELTER_HAZARD_FIELDS,
          MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL } from '../data/misc.mjs';
 import { STATION_COORDS } from '../data/railway-lines.mjs';
+import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { haversineDistance } from '../lib/geo.mjs';
 import { jsonResponse, parseJsonResponse } from '../lib/common.mjs';
 import axios from 'axios';
+
+// 避難場所検索の基準座標。STATION_COORDS（主要駅）に無い駅は STATION_COORDS_EXTRA
+// （ODPT geo + JR検証済み）で補う。weather.mjs / search-route.mjs と同じ統合パターン。
+// 従来は STATION_COORDS のみを見ていたため、GSI_MUNICIPALITY_CODES 登録済みでも
+// 竹芝・新橋・大手町・羽田空港等 14 地点が座標未解決で常に null を返していた（実測）。
+const SHELTER_COORD_LOOKUP = {};
+for (const [k, v] of Object.entries(STATION_COORDS)) SHELTER_COORD_LOOKUP[k] = v;
+for (const [k, v] of Object.entries(STATION_COORDS_EXTRA)) {
+  if (SHELTER_COORD_LOOKUP[k]) continue;
+  SHELTER_COORD_LOOKUP[k] = Array.isArray(v) ? { lat: v[0], lon: v[1] } : v;
+}
 
 export function buildEarthquakeTransportSafety(transport, userLang = 'ja') {
   const water = transport === 'water';
@@ -105,7 +117,7 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
 export async function getGroundEmergencyShelters(location, hazardType, userLang = 'ja') {
   const municipalityCode = getGsiMunicipalityCode(location);
   const hazardField = GSI_SHELTER_HAZARD_FIELDS[hazardType];
-  const loc = STATION_COORDS[location];
+  const loc = SHELTER_COORD_LOOKUP[location];
   if (!municipalityCode || !hazardField || !loc) return null;
   const data = await fetchGsiEmergencyShelters(municipalityCode);
   const candidates = data.features

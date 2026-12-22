@@ -47,13 +47,17 @@ function jmaCodeFromStationCoords(name) {
 
 export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCode = null, options = {}) {
   const injectedForecast = options?.forecastData || null;
-  if (!injectedForecast && !jmaBreaker.canExecute()) {
+  // 🔴 v2.58.40: 呼び出し側（getWeather / searchRouteInner）が入口で jmaBreaker.canExecute() を
+  //   済ませている場合は skipBreakerCheck: true を渡す。HALF-OPEN 探査枠を二重取得しようとして
+  //   2 回目が false → HTTP 0 回で JMA_UNAVAILABLE になり、確認中フラグが残留して自動復旧できなかった（実測）。
+  if (!injectedForecast && !options?.skipBreakerCheck && !jmaBreaker.canExecute()) {
     const err = new Error('JMA_API_UNAVAILABLE');
     err.code = 'JMA_UNAVAILABLE';
     throw err;
   }
   const cacheKey = `${cache.jmaWeather.key}:${areaCode}:${subAreaCode || 'default'}`;
   const cached = injectedForecast ? null : cache.get(cacheKey);
+  if (cached && !injectedForecast && options?.skipBreakerCheck) jmaBreaker.releaseHalfOpenProbe();
   let weather, windText = '', waveText = '', isRainy = false, isHot = false, isSevere = false, isSpecial = false, isSevereWind = false, isHighWave = false, maxTemp = 0, areaRegionName = '';
   if (cached) {
     weather = cached.weather; windText = cached.windText || ''; waveText = cached.waveText || '';
@@ -297,9 +301,10 @@ export async function getWeather(args, ctx = {}) {
   const injectedForecast = ctx?._jmaForecast || null;
   if (!injectedForecast && !jmaBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', '気象庁APIが利用できません。', { userLang, area: areaName, breakerName: jmaBreaker.name, breakerState: jmaBreaker.state }));
   try {
-    // 🔴 #93: 一次細分区域（伊豆諸島・小笠原の島）を選択。区域名（東京地方等）も取得。
+    // 🔴 v2.58.40: 上で探査枠を取得済みなので getWeatherAdvice 内の canExecute() を省略する（二重取得で
+    //   HALF-OPEN から自動復旧できない不具合の修正）。
     const subArea = placeToSubarea(rawArea);
-    const { advice, weather, windText, waveText, isHot, isSevere, maxTemp, areaRegionName } = await getWeatherAdvice(userLang, areaCode, subArea, { forecastData: injectedForecast });
+    const { advice, weather, windText, waveText, isHot, isSevere, maxTemp, areaRegionName } = await getWeatherAdvice(userLang, areaCode, subArea, { forecastData: injectedForecast, skipBreakerCheck: true });
     // #93: 駅名指定時は「上野（台東区）」のように自治体名を併記。「渋谷」→「渋谷区」等は自治体名のみ表示。
     const muni = placeToMunicipality(rawArea);
     const muniLabel = muni ? (muni[userLang] || muni.ja) : null;

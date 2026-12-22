@@ -208,6 +208,10 @@ export async function getTimetable(args, ctx = {}) {
   const serviceDate = rawDate || null;
   const targetCalendar = resolveTimetableCalendar(calendarArg, serviceDate || undefined);
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
+  // 🔴 v2.58.40: ここで HALF-OPEN 探査枠を取得済み。通信せずに終わる早期 return では枠を解放する。
+  //   従来は対象外路線・キャッシュ命中時に releaseHalfOpenProbe() を呼ばず、確認中フラグが残留して
+  //   次呼び出しまで ODPT が詰まっていた（実測）。
+  const releaseIfNoFetch = () => odptBreaker.releaseHalfOpenProbe();
   try {
     // #83: 路線単位 × calendar 別に分割取得してマージする。
     // 無フィルタの路線単位取得は ODPT の1000件上限に達する路線があり（例: 銀座線）、
@@ -234,6 +238,7 @@ export async function getTimetable(args, ctx = {}) {
           : userLang === 'zh'
             ? `在${getDisplayStationName(stationName, userLang)}未找到路线「${railwayFilter}」的时程表（${targetCalendar}）。${coverage0}`
             : `${getDisplayStationName(stationName, userLang)}の「${railwayFilter}」の時刻表はODPTの対象外です（${targetCalendar}）。${coverage0}`;
+        releaseIfNoFetch();
         return jsonResponse({ status: 'NO_DATA', detected_language: userLang, station: getDisplayStationName(stationName, userLang), railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, total: 0, message: msg0, data_source: 'ODPT TrainTimetable (not covered)', fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
       }
     }
@@ -247,7 +252,7 @@ export async function getTimetable(args, ctx = {}) {
     let truncated = false;
     let partial = false;
     let missingSources = 0;
-    if (cached && !cached.truncated) { allTimetables = cached.merged; truncated = false; }
+    if (cached && !cached.truncated) { allTimetables = cached.merged; truncated = false; releaseIfNoFetch(); }
     else {
       const railways = fetchRailways || await getTimetableRailways(signal);
       // 各路線 × 2 calendar を取得（1000件上限回避のため calendar を明示指定）。

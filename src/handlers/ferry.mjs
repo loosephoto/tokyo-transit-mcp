@@ -18,10 +18,14 @@ import axios from 'axios';
 export async function fetchFerryData() {
   const cached = cache.get(cache.ferryGtfs.key);
   if (cached) return cached;
-  // 新規取得時のみサーキットブレイカーをチェック。
+  // 新規取得時のみサーキットブレーカーをチェック。
   // ただしブレーカーが OPEN でもハードコード水上バス（東京クルーズ）は提供するため、
-  // 例外を握りつぶして実 GTFS 取得ループをスキップし、フォールバックへ進む。
-  if (!odptBreaker.canExecute()) {
+  // 実 GTFS（ODPT）ソースだけをスキップし、ハードコードソースは処理を続ける。
+  // 🔴 v2.58.40: 従来は OPEN をログで出すだけで skip フラグが無く、実 GTFS ループが
+  //   そのまま走り ODPT へ HTTP 4 回発火していた（実測）。OPEN 中は実ソースを continue する。
+  const skipLive = !odptBreaker.canExecute();
+  if (skipLive) {
+    odptBreaker.releaseHalfOpenProbe();
     console.log('[Ferry] ODPT breaker OPEN — skip live GTFS, use hardcoded fallback');
   }
   const AdmZip = (await import('adm-zip')).default;
@@ -71,6 +75,8 @@ export async function fetchFerryData() {
       console.log(`[Ferry] ${src.name}: loaded (hardcoded ${src.stops.length} ports, synthesized routes)`);
       continue;
     }
+    // ODPT ブレーカー OPEN 中は実 GTFS（ODPT）を取得しない（ハードコードは継続）。
+    if (skipLive) continue;
     try {
       const zipBuf = await fetchGtfsZipBuffer(src, 10000);
       const zip = new AdmZip(Buffer.from(zipBuf));
@@ -293,7 +299,8 @@ export async function buildTsunamiWaterSafetyResponse(userLang, tsunami, context
         ? '该水路区域受到有效海啸警报/注意报影响。请停止登船和水路出行。'
         : 'この水路地域に有効な津波警報・注意報が発表されています。乗船・水路移動を中止してください。');
   // 出発港側の自治体データから、津波対応の指定緊急避難場所だけを抽出する。
-  const tsunamiShelters = await getGroundEmergencyShelters(context.from_port, 'tsunami', userLang);
+  // v2.58.40: 英語名・表記揺れの港名でも自治体コードと座標を解決できるよう正規化してから渡す。
+  const tsunamiShelters = await getGroundEmergencyShelters(normalizeFerryPortName(context.from_port) || context.from_port, 'tsunami', userLang);
   return jsonResponse({
     status: safetyUnavailable ? 'MARITIME_SAFETY_UNKNOWN' : 'EMERGENCY_MODE_ACTIVE',
     detected_language: userLang,
@@ -544,8 +551,9 @@ export async function searchFerry(args, ctx = {}) {
 
     // 航路名・データソースの言語化（route_short_name / route_long_name / _source を userLang に合わせる）
     const sourceLabel = (src) => {
-      if (src.includes('東京クルーズ')) return userLang === 'en' ? 'Tokyo Cruise (Water Bus) (hardcoded)' : userLang === 'zh' ? '东京游览船（水上巴士）（内置数据）' : src;
-      if (src.includes('東海汽船')) return userLang === 'en' ? 'Tokai Kisen (hardcoded)' : userLang === 'zh' ? '东海汽船（内置数据）' : src;
+      const isHardcoded = String(src).includes('ハードコード');
+      if (src.includes('東京クルーズ')) return userLang === 'en' ? `Tokyo Cruise (Water Bus)${isHardcoded ? ' (hardcoded)' : ''}` : userLang === 'zh' ? `东京游览船（水上巴士）${isHardcoded ? '（内置数据）' : ''}` : src;
+      if (src.includes('東海汽船')) return userLang === 'en' ? `Tokai Kisen${isHardcoded ? ' (hardcoded)' : ''}` : userLang === 'zh' ? `东海汽船${isHardcoded ? '（内置数据）' : ''}` : src;
       return src;
     };
     // 🔴 v2.58.1: trip_headsign（行先表示）を多言語化する。

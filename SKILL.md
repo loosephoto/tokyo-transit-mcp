@@ -218,6 +218,19 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.40（2026-12-23）— 安全・復旧系の修正（避難場所・サーキットブレーカー・キャッシュ汚染・表示欠落）
+
+実測監査（hermes-freeagent-bind による 3 モデル査読込み）で確定した重大・中位 9 件を修正。回帰テスト `tests/v25840-regression.test.mjs`（27 件・外部 API 不要）を追加。
+
+- **地震・津波の緊急避難場所**: `getGroundEmergencyShelters` が `STATION_COORDS_EXTRA` を参照するよう統合。竹芝・新橋・大手町・羽田空港等 14 地点で常に `null` だった避難場所候補が返るようになった。`search_ferry` の津波時応答は港名を正規化してから渡す。
+- **jmaBreaker の HALF-OPEN 二重取得**: `getWeatherAdvice` に `skipBreakerCheck` を追加し、`get_weather` / `search_route` の入口で探査枠を取得済みなら再取得しない。クールダウン明けに HTTP 0 回で失敗し自動復旧できなかった問題を解消（キャッシュ命中時は探査枠を解放）。
+- **odptBreaker の OPEN 破壊・無視**: `searchBus` は ODPT 未試行（ハードコードのみ）の結果で `onSuccess()` を呼ばず、劣化スナップショットを通常 TTL（10 分）で保存しない（5 秒のみ）。標柱時刻表の取得も OPEN 中は行わない。`fetchFerryData` は OPEN 中に実 GTFS ソースをスキップする（従来はログのみで HTTP 4 回発火）。
+- **getTimetable の探査枠リーク**: 対象外路線・キャッシュ命中の早期 return で `releaseHalfOpenProbe()` を呼ぶ。
+- **search_route 本文のコミュニティバス接続**: `buildDisplayText` が配列を単一オブジェクトとして読み、本文から全件欠落していた問題を修正。
+- **ランドマーク乗っ取り**: `normalizeStationName` は `LANDMARK_LOOKUP` 登録名を別駅へ書き換えない。`Yanaka`（谷中）が栃木県の「家中」へ、`Yomiuriland` が「読売ランド前」へ解決される問題を解消（6 ランドマーク）。
+- **自転車データの空キャッシュ**: キャンセル中断時・全ネットワーク失敗時の `{sources:[]}` を 30 秒キャッシュしない。
+- **runTool のタイマー解放**: 進捗タイマーと abort リスナーを `finally` で解放（ハンドラ例外時の 5 秒タイマー残留を解消）。
+- **フェリー表示**: 実 GTFS（東海汽船・東京クルーズ）のデータソースを en/zh で `(hardcoded)` と誤表示しない。
 ### v2.58.39（2026-12-18）— 14 件の不具合修正（経路・バス・天気・フェリー・フライト・時刻表・駅情報・運賃）
 
 - **経路検索（#135・#138）**: `station-names-zh-old.mjs` の誤別名（`テレコムセンター→東京ビッグサイト`、`新宿西口→新宿`）を解除し、`normalizeStationName` で `STATION_TO_LINES` の正式駅名を優先保護。`buildRouteSegments` / `computeRoutes` で同一駅乗換エッジを乗車駅数から除外し、乗車駅数・推定所要時間・`path` の重複を解消（例: 外苑前→乃木坂 1乗換・2駅・9分）。

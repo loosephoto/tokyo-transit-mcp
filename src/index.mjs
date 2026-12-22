@@ -1,5 +1,5 @@
 /**
- * Tokyo Transit MCP Server v2.58.39 (Production Ready)
+ * Tokyo Transit MCP Server v2.58.40 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -39,7 +39,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.39' },
+  { name: 'tokyo-transit-mcp', version: '2.58.40' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -109,18 +109,19 @@ async function runTool(name, args, handler, extra) {
       });
     } catch { /* クライアントが未対応でも本処理は続行する */ }
   };
+  let finished = false;
+  let ticker;
+  let onAbort;
   try {
     await notify(0, 100, `${name}: started`);
     // 🔴 v2.58.16: キャンセルを HTTP まで貫通させるため、handler に signal を渡す
     const work = Promise.resolve().then(() => handler(args, { signal }));
-    let finished = false;
     // 完了まで 5 秒間隔で「まだ動いている」ことを知らせる（長時間ツールの体感対策）
-    const ticker = setInterval(() => {
+    ticker = setInterval(() => {
       if (!finished) void notify(50, 100, `${name}: in progress`);
     }, 5000);
     let result;
     if (signal && typeof signal.addEventListener === 'function') {
-      let onAbort;
       const aborted = new Promise((resolve) => {
         onAbort = () => resolve(SYMBOL_CANCELLED);
         if (signal.aborted) onAbort();
@@ -130,8 +131,6 @@ async function runTool(name, args, handler, extra) {
       work.catch(() => {});
       result = await Promise.race([work, aborted]);
       finished = true;
-      clearInterval(ticker);
-      signal.removeEventListener('abort', onAbort);
       if (result === SYMBOL_CANCELLED) {
         log('info', `tool cancelled: ${name}`);
         // 一部のクライアントはキャンセルされた要求の応答を捨てるため、進捗としても知らせる。
@@ -145,7 +144,6 @@ async function runTool(name, args, handler, extra) {
     } else {
       result = await work;
       finished = true;
-      clearInterval(ticker);
     }
     const isErr = !!(result && result.isError);
     await notify(100, 100, `${name}: finished`);
@@ -154,6 +152,13 @@ async function runTool(name, args, handler, extra) {
   } catch (error) {
     log('error', `tool failed: ${name}: ${error.message || String(error)}`);
     return jsonResponse(buildErrorResponse('UNKNOWN_ERROR', error.message || String(error), { userLang: resolveErrLang(args) }));
+  } finally {
+    // 🔴 v2.58.40: 進捗タイマーと abort リスナーは成功・失敗・中断の全経路で解放する。
+    //   従来は clearInterval / removeEventListener を try 内に置いていたため、ハンドラ例外時に
+    //   5 秒間隔のタイマーが残留し progress 通知を送り続けていた（実測）。
+    finished = true;
+    clearInterval(ticker);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 

@@ -107,7 +107,12 @@ export async function fetchBikeShareData(signal = null) {
     for (const s of statusStations) statuses[s.station_id] = s;
   });
   const data = { stations, statuses, sources: availableNetworks };
-  cache.set(cache.bikeShare.key, data, cache.bikeShare.ttl);
+  // 🔴 v2.58.40: キャンセル中断時・全ネットワーク取得失敗時の空結果をキャッシュしない。
+  //   従来は { sources: [] } を 30 秒キャッシュし、直後の再試行（find_nearby_stops の bike 等）まで
+  //   「データ無し」に巻き込んでいた（実測）。
+  if (!signal?.aborted && availableNetworks.length > 0) {
+    cache.set(cache.bikeShare.key, data, cache.bikeShare.ttl);
+  }
   return data;
 }
 
@@ -776,6 +781,10 @@ export function normalizeStationName(name) {
   const trimmed = String(name || '').trim();
   // グラフ上に実在する正式駅名は別名辞書で他駅に書き換えない（#135）
   if (STATION_TO_LINES[trimmed]) return trimmed;
+  // 🔴 v2.58.40: ランドマーク名は resolveStation の「ランドマーク完全一致優先」に委ねる。
+  //   従来は searchRouteInner が先に normalizeStationName を通すため、別名辞書が
+  //   Yanaka（谷中→日暮里）を栃木県の「家中」へ、Yomiuriland を「読売ランド前」へ書き換えていた（実測）。
+  if (LANDMARK_LOOKUP[trimmed] || LANDMARK_LOOKUP[trimmed.toLowerCase()]) return trimmed;
   if (STATION_NAME_MAP[trimmed]) return STATION_NAME_MAP[trimmed];
   // かな（ひらがな・カタカナ）入力: ローマ字索引から日本語駅名へ解決する。
   // 候補が複数ある場合はグラフに実在する駅で絞り、それでも複数なら呼び出し側
@@ -1046,7 +1055,8 @@ async function searchRouteInner(args, ctx = {}) {
           // #88/#89: 出発・到着駅の県から地域コードを解決（従来の 130000 固定を廃止）
           const areas = [...new Set([stationToJmaArea(fromName), stationToJmaArea(toName)])];
           const results = await Promise.all(areas.map(a =>
-            getWeatherAdvice(userLang, a).then(w => ({ code: a, ...w })).catch(() => null)
+            // 🔴 v2.58.40: 上で探査枠を取得済みなので skipBreakerCheck を渡す（HALF-OPEN 二重取得の修正）
+            getWeatherAdvice(userLang, a, null, { skipBreakerCheck: true }).then(w => ({ code: a, ...w })).catch(() => null)
           ));
           const ok = results.filter(r => r && r.weather);
           if (ok.length === 0) return { error: 'WEATHER_FETCH_FAILED' };
@@ -1594,16 +1604,20 @@ export function buildDisplayText(payload, lang) {
     lines.push('');
   }
 
-  // ⑥ コミュニティバス接続（駅までの足）
-  if (payload.community_bus_access) {
-    const cb = payload.community_bus_access;
-    if (cb.note) add(cb.note);
-    if (cb.station) add(cb.station);
-    for (const b of cb.buses || []) {
-      const parts = [b.bus, b.municipality, b.stop].filter(Boolean).join(' / ');
-      if (parts) add(`・${parts}`);
+  // ⑥ コミュニティバス接続（駅までの足）— payload は buildCommunityBusAccessBlock の配列
+  // 🔴 v2.58.40: 従来は配列を単一オブジェクト (cb.note / cb.buses) として読んでいたため、
+  //   structuredContent には存在するのに本文（displayText）から全件欠落していた（実測）。
+  if (Array.isArray(payload.community_bus_access) && payload.community_bus_access.length) {
+    for (const cb of payload.community_bus_access) {
+      if (!cb) continue;
+      if (cb.note) add(cb.note);
+      if (cb.station) add(cb.station);
+      for (const b of cb.buses || []) {
+        const parts = [b.bus, b.municipality, b.stop].filter(Boolean).join(' / ');
+        if (parts) add(`・${parts}`);
+      }
+      if (cb.timetable_note) add(cb.timetable_note);
     }
-    if (cb.timetable_note) add(cb.timetable_note);
     lines.push('');
   }
 

@@ -95,7 +95,7 @@ export async function fetchAllBuses(userLang) {
       for (const r of buildHardCodedBusRecords(src)) merged.push(r);
       hcCount++;
     }
-    return { merged, okCount: 0, failCount: BUS_OPERATORS.length, hcCount };
+    return { merged, okCount: 0, failCount: BUS_OPERATORS.length, hcCount, degraded: true };
   }
   // 全バス事業者を並列取得してマージ（1社でも失敗しても他社は維持）
   const results = await Promise.allSettled(
@@ -1366,12 +1366,20 @@ export async function searchBus(args, ctx = {}) {
     let buses, okCount, failCount, hcCount;
     if (cached) {
       buses = cached.merged; okCount = cached.okCount; failCount = cached.failCount; hcCount = cached.hcCount || 0;
-      odptBreaker.onSuccess();
+      // キャッシュ命中は ODPT の成功ではない。OPEN / HALF-OPEN をここで解消しない。
     } else {
       const r = await fetchAllBuses(userLang);
       buses = r.merged; okCount = r.okCount; failCount = r.failCount; hcCount = r.hcCount || 0;
-      cache.set(cache.busData.key, r, cache.busData.ttl);
-      odptBreaker.onSuccess();
+      // 🔴 v2.58.40: ODPT を一度も叩いていない（ブレーカー OPEN のハードコードのみ）結果は
+      //   通常 TTL（10 分）でキャッシュしない。復旧を最大 10 分遅らせ、劣化結果を固定化するため。
+      //   また ODPT 未試行で odptBreaker.onSuccess() を呼ぶと OPEN を強制 CLOSED 化していた（実測）。
+      if (r.degraded) {
+        // ブレーカー OPEN のハードコードのみ応答は短い TTL だけ保持し、ブレーカーの状態は変更しない。
+        cache.set(cache.busData.key, r, 5000);
+      } else if (okCount > 0) {
+        cache.set(cache.busData.key, r, cache.busData.ttl);
+        odptBreaker.onSuccess();
+      }
     }
     // 取得できた事業者ラベル（ODPT 3社 + hardCoded GTFSソース）
     const operatorSumm = [
@@ -1547,7 +1555,8 @@ export async function searchBus(args, ctx = {}) {
     // 🔴 標柱別時刻表（odpt:BusstopPoleTimetable）: 一致したバス停の標柱ごとの発車時刻を補足。
     // 取得失敗や該当なしは従来どおり応答（stop_timetable を出さない）。
     let stopTimetable;
-    if (matched.length > 0) {
+    // 🔴 v2.58.40: 標柱時刻表（ODPT）はブレーカー OPEN 中は取得しない（ハードコード検索を OPEN 中に ODPT へ繋げない）。
+    if (matched.length > 0 && odptBreaker.canExecute()) {
       try {
         const poleEntries = await fetchBusstopPoleTimetables(signal);
         const stopKey = (resolvedBusstop || busstopName).replace(/(停留所|バス停|駅)$/, '');
