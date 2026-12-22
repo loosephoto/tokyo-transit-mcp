@@ -55,6 +55,7 @@ jobs:
           node tests/v25838-regression.test.mjs
           node tests/v25839-regression.test.mjs
           node tests/v25840-regression.test.mjs
+          node tests/v25841-regression.test.mjs
           node tests/ci-test-parity.test.mjs
           node tests/samename-transfer.test.mjs
           node tests/resolve-suspended.test.mjs

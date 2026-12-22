@@ -27,7 +27,11 @@ const STATUS_MAP = {
 export function classifyStatus(text) {
   if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(text)) return 'partial';
   if (/見合わせ|運休|運転取りやめ|運行停止|運転停止/.test(text)) return 'suspended';
-  if (/一部|遅延|遅れ|ダイヤ乱れ|乱れ/.test(text)) return 'partial';
+  // 🔴 v2.58.41: 従来は「遅延」「遅れ」「ダイヤ乱れ」も「一部運休・一部列車遅延」(partial) に分類し、
+  //   STATUS_MAP.delay（遅延）が到達不能な死んだコードだった。「一部」を含む遅延だけを partial とし、
+  //   単純な遅延は delay に分類する（実測: 10分遅延 → partial となっていた）。
+  if (/一部.*(遅延|遅れ|ダイヤ乱れ)|(遅延|遅れ|ダイヤ乱れ).*一部/.test(text)) return 'partial';
+  if (/遅延|遅れ|ダイヤ乱れ|乱れ/.test(text)) return 'delay';
   if (/平常|通常通り|通常どおり|運転再開|運行再開/.test(text)) return 'normal';
   if (/振替/.test(text)) return 'transfer';
   if (/お知らせ|案内|告知/.test(text)) return 'notice';

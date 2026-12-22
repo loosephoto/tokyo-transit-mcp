@@ -270,13 +270,33 @@ export async function getOperatorRoutes(args) {
     opMeta = { type: 'rail' };
   }
   else return jsonResponse(buildErrorResponse('INVALID_INPUT', unknownOpMsg(opKey), { userLang }));
-  if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
+  if (!odptBreaker.canExecute()) {
+    odptBreaker.releaseHalfOpenProbe();
+    // 🔴 v2.58.41: ODPT ブレーカー OPEN 時は内蔵 RAILWAY_LINES から路線一覧を組み立てて返す
+    //   （従来は CIRCUIT_BREAKER_OPEN エラーを返し、catch 系のフォールバックと不整合だった）。
+    const openPrefix = LOCAL_LINE_PREFIX[opId];
+    const openRoutes = openPrefix ? Object.entries(RAILWAY_LINES)
+      .filter(([lineName]) => lineName === openPrefix || lineName.startsWith(openPrefix))
+      .map(([lineName, stationsArr]) => ({
+        railway: getLineDisplayName(lineName, userLang),
+        id: `local:${lineName}`,
+        stations: stationsArr.map((st, idx) => ({ index: idx, name: getDisplayStationName(st, userLang) })),
+        station_count: stationsArr.length,
+        source: 'internal_graph'
+      })) : [];
+    if (openRoutes.length) {
+      return jsonResponse({ status: 'SUCCESS', degraded: true, degraded_reason: 'ODPT_BREAKER_OPEN', detected_language: userLang, operator_name: opKey, type: opMeta.type, routes: openRoutes, total_routes: openRoutes.length, website: opMeta.website || null });
+    }
+    return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
+  }
   try {
     // 🔴 v2.58.10: 素の axios.get だったため 429 を 1 回食らうと即 ERROR になっていた
     //   （probe-all-lang の get_operator_routes en/zh が FAIL した直接原因）。
     //   retryOnRateLimit 経由にしてセマフォ・最小間隔・総予算付きリトライの配下に置く。
-    let railways = (await retryOnRateLimit(() => axios.get(`${API_BASE_URL}/odpt:Railway`, { params: { 'acl:consumerKey': API_KEY, 'odpt:operator': `odpt.Operator:${opId}` }, timeout: 15000 }), { label: 'odpt:Railway' })).data;
-    if (opMeta.railwayId) { const tid = `odpt.Railway:${opMeta.railwayId}`; railways = railways.filter(r => r['owl:sameAs'] === tid); }
+    // 🔴 v2.58.41: BOM 付き / text/plain で文字列化した JSON 応答も parseJsonResponse で確実に復号する。
+    let railways = parseJsonResponse((await retryOnRateLimit(() => axios.get(`${API_BASE_URL}/odpt:Railway`, { params: { 'acl:consumerKey': API_KEY, 'odpt:operator': `odpt.Operator:${opId}` }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS }), { label: 'odpt:Railway' })).data);
+    if (!Array.isArray(railways)) throw new Error('odpt:Railway response is not an array');
+    if (opMeta.railwayId) { const tid = `odpt.Railway:${opMeta.railwayId}`; railways = railways.filter(r => r?.['owl:sameAs'] === tid); }
     odptBreaker.onSuccess();
     const routes = railways.map(r => ({
       railway: getDisplayLineName(r['dc:title'], userLang), id: r['owl:sameAs'],
@@ -317,7 +337,9 @@ export async function getOperatorRoutes(args) {
       rt.source = 'internal_graph';
     }
     const routesWithFallback = [...routes];
-    if (prefix) {
+    // 🔴 v2.58.41: railwayId（都電荒川線・日暮里・舎人ライナー等の単一路線）を指定された事業者では
+    //   事業者プレフィックスによる内蔵路線の追加を行わない（都営バス・都営地下鉄4線が都電に混入していた）。
+    if (prefix && !opMeta.railwayId) {
       for (const [lineName, stationsArr] of Object.entries(RAILWAY_LINES)) {
         // 内蔵路線がこの事業者に属するか（単一路線事業者は完全一致も許可）
         const belongsToOperator = lineName === prefix || lineName.startsWith(prefix);

@@ -231,7 +231,11 @@ export async function fetchFlights(params, signal = null) {
     if ((params.flight_iata || params.arr_iata || params.dep_iata) && (hasRestrictedParams || err.response)) {
       try {
         const retryParams = { flight_iata: params.flight_iata, arr_iata: params.arr_iata, dep_iata: params.dep_iata, limit: params.limit || 20 };
-        const data = withinDate(await call(`${FLIGHT_API_BASE}/flights?${buildQuery(retryParams)}`));
+        let data = withinDate(await call(`${FLIGHT_API_BASE}/flights?${buildQuery(retryParams)}`));
+        // 🔴 v2.58.41: 再試行は制限パラメータを外して取得するため、元の条件（航空会社・状況）で再フィルタする。
+        //   従来は未フィルタの結果を airline_iata 付きキーへキャッシュし、別航空会社の便を返していた。
+        if (params.airline_iata) data = data.filter(f => (f.airline?.iata || '').toUpperCase() === String(params.airline_iata).toUpperCase());
+        if (params.flight_status) data = data.filter(f => (f.flight_status || '').toLowerCase() === String(params.flight_status).toLowerCase());
         cache.set(cacheKey, data, cache.flightData.ttl);
         return data;
       } catch (e2) {
@@ -488,8 +492,10 @@ export async function searchFlight(args, ctx = {}) {
       return jsonResponse({
         status: 'SUCCESS',
         mode: 'graceful_degradation',
+        detected_language: userLang,
         message: flightNotices.length ? flightNotices.join(' ') : note,
-        airport: isFlightNumberOnly ? `便名: ${flightNumber}` : (airportRaw || flightNumber),
+        // 🔴 v2.58.41: 便名のみ指定時の airport 表示を応答言語に合わせる（従来は日本語固定だった）。
+        airport: isFlightNumberOnly ? (userLang === 'en' ? `Flight: ${flightNumber}` : userLang === 'zh' ? `航班: ${flightNumber}` : `便名: ${flightNumber}`) : (airportRaw || flightNumber),
         direction,
         ai_transit_advice: aiAdvice,
         access_route: accessRoutes.length === 1 ? accessRoutes[0] : null,
@@ -545,6 +551,7 @@ export async function searchFlight(args, ctx = {}) {
     return jsonResponse({
       status: 'SUCCESS',
       mode: 'flight_info',
+      detected_language: userLang,
       airport: airportRaw || flightNumber,
       direction,
       ai_transit_advice: aiAdvice,
