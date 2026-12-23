@@ -49,10 +49,10 @@ try {
   const missing = sweepExpiredDiskCache(path.join(dir, 'no-such-dir'), TTL, now);
   ok(missing === 0, 'S-9 存在しないディレクトリでも例外を投げず 0 を返す', missing);
 
-  // 境界: ちょうど TTL のファイルは残す（mtime が now-maxAge より新しいか等しい）
-  const edge = put('edge.zip', now - TTL);
+  // TTL 直内でも境界ちょうどは FS の mtime 精度（秒・小数部）で older に丸まり得るため 1 秒マージンで確認する
+  const edge = put('edge.zip', now - TTL + 1000);
   const removedEdge = sweepExpiredDiskCache(dir, TTL, now);
-  ok(removedEdge === 0 && fs.existsSync(edge), 'S-10 TTL ちょうどのファイルは削除しない', removedEdge);
+  ok(removedEdge === 0 && fs.existsSync(edge), 'S-10 TTL 直内（1 秒マージン）のファイルは削除しない', removedEdge);
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

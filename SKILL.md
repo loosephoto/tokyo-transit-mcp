@@ -218,6 +218,10 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.44（2026-12-23）— v2.58.43 回帰テストの mtime 境界判定を FS 時刻精度非依存へ
+
+`tests/v25843-regression.test.mjs` の S-10（TTL ちょうどのファイルは残る）が、mtime の秒・小数部下位で older に丸まる環境（CI の ext4）で FAIL したため、判定を 1 秒マージン（`now - TTL + 1000`）に変更した。製品コード（`sweepExpiredDiskCache` の `<=` 判定）は v2.58.43 から変更なし。
+
 ### v2.58.43（2026-12-23）— GTFS ディスクキャッシュの期限切れ掃除
 
 `src/lib/gtfs.mjs` の `.cache/gtfs` ディスクキャッシュは参照されたキーの期限切れしか削除せず、二度と参照されないキー（日付フォールバック `url|YYYYMMDD`）の zip は TTL を過ぎても残っていた（実測: 2026-12-23 時点で 8 件 29MB が TTL 1 時間を 5 日超過）。`sweepExpiredDiskCache()` を追加し、起動時と書き込み後に期限切れの `.zip` と書きかけの `.tmp` を削除する（他のプロセスとの競合・未作成ディレクトリは無視）。回帰テスト `tests/v25843-regression.test.mjs` を追加。
