@@ -218,6 +218,10 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.43（2026-12-23）— GTFS ディスクキャッシュの期限切れ掃除
+
+`src/lib/gtfs.mjs` の `.cache/gtfs` ディスクキャッシュは参照されたキーの期限切れしか削除せず、二度と参照されないキー（日付フォールバック `url|YYYYMMDD`）の zip は TTL を過ぎても残っていた（実測: 2026-12-23 時点で 8 件 29MB が TTL 1 時間を 5 日超過）。`sweepExpiredDiskCache()` を追加し、起動時と書き込み後に期限切れの `.zip` と書きかけの `.tmp` を削除する（他のプロセスとの競合・未作成ディレクトリは無視）。回帰テスト `tests/v25843-regression.test.mjs` を追加。
+
 ### v2.58.42（2026-12-23）— 依存更新（監査 0 件）と低リスク修正・MCP 定義の同期
 
 `npm audit` 12 件（critical 2 / high 5 / moderate 5）を 0 件に解消。回帰テスト `tests/v25842-regression.test.mjs`（19 件・外部 API 不要）を追加。

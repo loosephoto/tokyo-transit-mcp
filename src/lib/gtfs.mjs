@@ -51,6 +51,30 @@ function readDiskCache(src, d) {
   }
 }
 
+// 🔴 v2.58.43: 期限切れディスクキャッシュの掃除。
+//   readDiskCache は「参照されたキー」の期限切れしか削除しないため、
+//   二度と参照されないキー（日付フォールバックの url|YYYYMMDD・定義から消えた事業者）の zip は
+//   TTL を過ぎても残り続けていた（実測: 2026-12-23 に 8 件 29MB が TTL 1 時間を 5 日超過）。
+//   起動時と書き込み後に、ディレクトリ直下の期限切れ .zip と書きかけの .tmp を削除する。
+export function sweepExpiredDiskCache(dir = DISK_CACHE_DIR, maxAgeMs = DISK_CACHE_MAX_AGE_MS, now = Date.now()) {
+  let removed = 0;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith('.zip') && !name.endsWith('.tmp')) continue;
+      const p = path.join(dir, name);
+      try {
+        const st = fs.statSync(p);
+        if (!st.isFile() || now - st.mtimeMs <= maxAgeMs) continue;
+        fs.unlinkSync(p);
+        removed++;
+      } catch { /* 他プロセスが削除・置換中なら無視 */ }
+    }
+  } catch { /* 未作成・読取不可のディレクトリは無視（掃除失敗でリクエストを落とさない） */ }
+  return removed;
+}
+
+sweepExpiredDiskCache();
+
 function writeDiskCache(src, d, buf) {
   try {
     fs.mkdirSync(DISK_CACHE_DIR, { recursive: true });
@@ -59,6 +83,7 @@ function writeDiskCache(src, d, buf) {
     const tmp = `${p}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, buf);
     fs.renameSync(tmp, p);
+    sweepExpiredDiskCache();
   } catch { /* キャッシュ書き込み失敗は無視（性能改善であって必須ではない） */ }
 }
 

@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.42](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.42)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.43](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.43)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -667,7 +667,7 @@ MCPクライアントからのコンテキストリクエストを受け取り�
 ## 💾 データの保存と外部送信
 
 - **API キーは `.env` のみ**：`ODPT_API_KEY` と（任意の）`FLIGHT_API_KEY` はリポジトリ直下の `.env` に保存し、MCP クライアントの設定やコードには書きません。`.env` は `.gitignore` で除外されています。
-- **ローカルキャッシュ**：取得した GTFS の zip を `.cache/gtfs/` に最大 1 時間キャッシュします（`.gitignore` 対象）。会話内容やユーザー入力の履歴はサーバーには保存しません。
+- **ローカルキャッシュ**：取得した GTFS の zip を `.cache/gtfs/` に最大 1 時間キャッシュします（`.gitignore` 対象）。期限切れのファイルは起動時と書き込み時に自動削除します。会話内容やユーザー入力の履歴はサーバーには保存しません。
 - **外部送信**：送信先は ODPT API・気象庁 API・GBFS（ドコモ・バイクシェア / ハローサイクリング）・GTFS の配信元、`FLIGHT_API_KEY` 設定時は AviationStack です。送るのは検索語・駅名・日時などの問い合わせに必要な情報と API キーです。
 - **`-test` モード**：外部 API を呼ばずにローカルで擬似障害を返します。
 
@@ -801,7 +801,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.42](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.42)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.43](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.43)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -1386,7 +1386,7 @@ Integrating with ODPT (Open Data Center for Public Transportation) requires the 
 ## 💾 Data storage and external requests
 
 - **API keys only in `.env`**: `ODPT_API_KEY` and the optional `FLIGHT_API_KEY` are stored in `.env` at the repository root, not in MCP client settings or code. `.env` is ignored by `.gitignore`.
-- **Local cache**: Downloaded GTFS zip files are cached in `.cache/gtfs/` for up to one hour (ignored by `.gitignore`). The server does not store conversation content or user input history.
+- **Local cache**: Downloaded GTFS zip files are cached in `.cache/gtfs/` for up to one hour (ignored by `.gitignore`). Expired cache files are removed automatically at startup and on each cache write. The server does not store conversation content or user input history.
 - **External requests**: Requests go to the ODPT API, the Japan Meteorological Agency API, GBFS (Docomo Bike Share / Hello Cycling), GTFS providers, and — when `FLIGHT_API_KEY` is set — AviationStack. Only the information needed for the query (search terms, station names, dates, etc.) and the API key are sent.
 - **`-test` mode**: Returns simulated disruptions locally without calling external APIs.
 
@@ -1520,7 +1520,7 @@ MIT License
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.42](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.42)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.43](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.43)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -2104,7 +2104,7 @@ MCP 客户端的请求通过 stdio 传递给服务器，服务器安全高效地
 ## 💾 数据保存与外部发送
 
 - **API 密钥只放在 `.env`**：`ODPT_API_KEY` 和可选的 `FLIGHT_API_KEY` 保存在仓库根目录的 `.env` 中，不写入 MCP 客户端设置或代码。`.env` 已被 `.gitignore` 排除。
-- **本地缓存**：下载的 GTFS zip 会缓存在 `.cache/gtfs/` 中，最长 1 小时（已被 `.gitignore` 排除）。服务器不保存对话内容或用户输入历史。
+- **本地缓存**：下载的 GTFS zip 会缓存在 `.cache/gtfs/` 中，最长 1 小时（已被 `.gitignore` 排除）。过期的缓存文件会在启动时和每次写入缓存时自动删除。服务器不保存对话内容或用户输入历史。
 - **外部发送**：请求发送到 ODPT API、气象厅 API、GBFS（Docomo Bike Share / Hello Cycling）、GTFS 提供方，以及设置 `FLIGHT_API_KEY` 时的 AviationStack。仅发送查询所需的信息（搜索词、站名、日期等）和 API 密钥。
 - **`-test` 模式**：不调用外部 API，而是在本地返回模拟故障。
 
