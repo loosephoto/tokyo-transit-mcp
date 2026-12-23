@@ -195,7 +195,8 @@ export function buildKanaIndex(stationDisplayNames) {
 }
 
 const KANA_ONLY_RE = /^[ぁ-んァ-ヶー・、\s]+$/;
-const KANA_SUFFIX_RE = /(?:えき|えきまえ|えきえき|駅|駅前|駅北|駅南|駅東|駅西)$/;
+// v2.58.42: カタカナの「エキ」系接尾辞（シブヤエキ等）にも対応する。
+const KANA_SUFFIX_RE = /(?:えき|えきまえ|えきえき|エキ|エキマエ|エキ前|エキ北|エキ南|エキ東|エキ西|駅|駅前|駅北|駅南|駅東|駅西)$/;
 
 /**
  * かな入力から駅名候補を返す。

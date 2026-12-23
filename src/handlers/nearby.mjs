@@ -665,10 +665,10 @@ export async function findNearbyStops(args, ctx = {}) {
     }
     if (wantBike && bikeAvailable && bikeItems.length > 0) {
       notes.push(lang === 'en'
-        ? '※ Bike availability changes by the minute; check the official app before renting. Helmets are legally required in Japan.'
+        ? '※ Bike availability changes by the minute; check the official app before renting. Wearing a helmet is a best-effort duty (not a legal obligation) under Japan\'s Road Traffic Act.'
         : lang === 'zh'
-          ? '※ 可借车辆随时变化，租借前请通过官方应用确认。日本法律要求骑行时佩戴头盔。'
-          : '※ 貸出可否・台数は刻々と変わります。利用前に公式アプリでご確認ください（日本ではヘルメット着用が義務です）。');
+          ? '※ 可借车辆随时变化，租借前请通过官方应用确认。在日本，骑行时佩戴头盔属于努力义务（并非法律强制）。'
+          : '※ 貸出可否・台数は刻々と変わります。利用前に公式アプリでご確認ください（日本ではヘルメット着用が努力義務です）。');
     }
     if (wantFerry && ferryAvailable && ferryRadiusM && ferryRadiusM > baseRadiusM) {
       notes.push(lang === 'en'

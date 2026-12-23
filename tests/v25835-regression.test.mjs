@@ -148,7 +148,8 @@ console.log('-- 6. pickMaxTemp 負気温 + 空文字 --');
   const ts = [{ areas: [{ area: { name: '東京' }, temps: ['', '-2', '-5'] }] }];
   eq(pickMaxTemp(ts), -2, '負気温配列に空文字が混ざっても 0 に化けない (-2)');
   const tsEmpty = [{ areas: [{ area: { name: '東京' }, temps: ['', ''] }] }];
-  eq(pickMaxTemp(tsEmpty), 0, 'すべて空文字なら 0');
+  // v2.58.42: データ無しは「0℃」と区別するため null を返す
+  eq(pickMaxTemp(tsEmpty), null, 'すべて空文字なら null（0℃と区別）');
 }
 
 // ---- 7. markdown.mjs: en/zh 見出し・打ち切り・URLパイプ・NO_DATA 重複抑止 ----

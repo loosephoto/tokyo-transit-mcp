@@ -432,7 +432,7 @@ export async function getTimetable(args, ctx = {}) {
       const noRailwayMsg = userLang === 'en'
         ? `No timetable found for railway "${getDisplayLineName(railwayFilter, userLang)}" at ${displayStation} (${targetCalendar}).${coverageNote}`
         : userLang === 'zh'
-          ? `在${displayStation}未找到路线「${getDisplayLineName(railwayFilter, userLang)}」的时程表（${targetCalendar}）。`
+          ? `在${displayStation}未找到路线「${getDisplayLineName(railwayFilter, userLang)}」的时程表（${targetCalendar}）。${coverageNote}`
           : `${displayStation}の「${railwayFilter}」の時刻表は見つかりませんでした（${targetCalendar}）。${coverageNote}`;
       return jsonResponse({ status: "NO_DATA", detected_language: userLang, station: displayStation, railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), total: 0, message: noRailwayMsg, data_source: "ODPT TrainTimetable", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
     }

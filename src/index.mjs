@@ -1,5 +1,5 @@
 /**
- * Tokyo Transit MCP Server v2.58.41 (Production Ready)
+ * Tokyo Transit MCP Server v2.58.42 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -39,7 +39,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.41' },
+  { name: 'tokyo-transit-mcp', version: '2.58.42' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -68,6 +68,11 @@ const DEFAULT_TOOL_ANNOTATIONS = {
   destructiveHint: false,
   idempotentHint: true,
   openWorldHint: true
+};
+// v2.58.42: 端末内の静的データだけを返すツール（外部 API を参照しない）は openWorldHint: false。
+const STATIC_TOOL_ANNOTATIONS = {
+  ...DEFAULT_TOOL_ANNOTATIONS,
+  openWorldHint: false
 };
 
 // ツール呼び出しの開始・完了・失敗を logging 通知するヘルパー（#104）
@@ -178,7 +183,7 @@ function cancelledMessage(lang) {
 server.registerTool('search_route', {
   title: 'Search Route',
   description: '乗り換えルート検索 - 出発駅から到着駅までのルートを検索。日本語・英語・中国語自動識別、天候/高温/運休を検出し、LLM向けの留意（ai_transit_advice）を返す。language（ja/en/zh）を指定すると応答言語を強制（ユーザーのクエリ言語に合わせて指定推奨）。荒天・降雪・凍結時を除き、到着地点周辺のレンタサイクル案内を表示。user_location（緯度経度）指定時は運転見合わせ時の代替シェアサイクル案内を現在地基準で表示。\n\n【出力指示/OUTPUT RULE】ツールの content には「表示済みの完成テキスト」が既に日本語・英語・中国語のどれかで含まれている。この content をそのままユーザーへ提示すること。要約・再構成・言い換え・省略・見出しの書き換えを一切しないこと。特に運転見合わせ・特別警報・緊急避難・振替輸送・シェアサイクル代替（emergency_alert / cycling_alternative / bus_transfer_alternative / suspended_lines）など運行障害時の安全情報は、原文のまま必ずすべて表示すること。\n\n【留意の扱い/NOTE HANDLING】`【留意】`（英語は [Note]）で始まる行と ai_transit_advice フィールドは、利用者向けの完成文ではなく、回答を組むための留意メモである。そのまま貼り付けず、内容を踏まえて自分の言葉で回答に織り込むこと。安全・危険・避難・振替輸送・代替手段に関する指示は省略しない。追加の説明は content の後に補足として付け加えてもよい。',
-  inputSchema: {
+  inputSchema: z.object({
     from: z.string().describe('出発駅名'),
     to: z.string().describe('到着駅名'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）。ユーザーが英語で質問した場合は en、中国語なら zh を指定すると確実にその言語で応答。'),
@@ -186,7 +191,7 @@ server.registerTool('search_route', {
       lat: z.number().min(-90).max(90),
       lon: z.number().min(-180).max(180)
     }).optional().describe('ユーザーの現在位置（緯度経度）。運転見合わせ時のシェアサイクル案内を現在地基準で表示する場合に指定。例: {"lat": 35.681, "lon": 139.767}')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('search_route', args, searchRoute, extra));
@@ -195,14 +200,14 @@ server.registerTool('search_route', {
 server.registerTool('get_station_info', {
   title: 'Get Station Info',
   description: '駅情報取得 - 駅の基本情報をODPT APIから取得。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  inputSchema: z.object({
     station_name: z.string().describe('駅名'),
     // 🔴 v2.58.10: OPERATOR_MAP（鉄道23）だけを enum にしていたため、list_transit_operators が
     //   返す非鉄道28キー（yurikamome / toden / 各バス / フェリー2社）が zod で弾かれていた。
     //   同じ語彙を両ツールで共有する。
     operator: z.enum([...new Set([...Object.keys(OPERATOR_MAP), ...Object.keys(NON_RAIL_OPERATORS)])]).optional().describe('事業者キー（list_transit_operators が返す key）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('get_station_info', args, getStationInfo, extra));
@@ -211,10 +216,10 @@ server.registerTool('get_station_info', {
 server.registerTool('get_weather', {
   title: 'Get Weather',
   description: '天気情報取得 - 気象庁APIから天気・気温を取得。高温時は熱中症の留意を返す。ai_transit_advice はLLM向けの留意メモ（ja/zh は `【留意】`、en は `[Note]` で始まる）で、そのまま貼らず回答に織り込む。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  inputSchema: z.object({
     area_name: z.string().describe('地域名（例: 東京, 横浜）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は地域名から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('get_weather', args, getWeather, extra));
@@ -223,9 +228,9 @@ server.registerTool('get_weather', {
 server.registerTool('list_ferry_ports', {
   title: 'List Ferry Ports',
   description: 'フェリー／水上バス港一覧 - 東海汽船（伊豆諸島航路）と東京クルーズ（水上バス）の全港を表示。',
-  inputSchema: {
+  inputSchema: z.object({
     language: z.enum(['ja', 'en', 'zh']).optional()
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('list_ferry_ports', args, listFerryPorts, extra));
@@ -234,11 +239,11 @@ server.registerTool('list_ferry_ports', {
 server.registerTool('search_ferry', {
   title: 'Search Ferry',
   description: 'フェリー／水上バス航路検索 - 港間の航路と時刻表を検索。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  inputSchema: z.object({
     from_port: z.string().describe('出発港'),
     to_port: z.string().describe('到着港'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は港名から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('search_ferry', args, searchFerry, extra));
@@ -246,14 +251,14 @@ server.registerTool('search_ferry', {
 // list_transit_operators
 server.registerTool('list_transit_operators', {
   title: 'List Transit Operators',
-  description: '交通事業者一覧 - 鉄道・AGT・モノレール・路面電車・フェリーの全事業者を種別フィルター付きで表示。',
-  inputSchema: {
+  description: '交通事業者一覧 - 鉄道・AGT・モノレール・路面電車・バス・フェリーの全事業者を種別フィルター付きで表示。',
+  inputSchema: z.object({
     language: z.enum(['ja', 'en', 'zh']).optional(),
     // 🔴 v2.58.10: bus / ferry が無く、実装が返す 50 事業者のうち 18 社（bus 16 + ferry 2）に
     //   どのフィルタ値でも到達できなかった（実測: enum 5 値で拾えるのは 32 件）。
     type_filter: z.enum(['rail', 'agt', 'monorail', 'tram', 'bus', 'ferry', 'all']).optional()
-  },
-  annotations: DEFAULT_TOOL_ANNOTATIONS,
+  }).strict(),
+  annotations: STATIC_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('list_transit_operators', args, listTransitOperators, extra));
 
@@ -261,10 +266,10 @@ server.registerTool('list_transit_operators', {
 server.registerTool('list_community_buses', {
   title: 'List Community Buses',
   description: '🚌 東京都コミュニティバス一覧 - 東京バス協会（tokyobus.or.jp）掲載の41自治体コミュニティバス（ちぃばす・ハチ公バス・ムーバス等）を自治体別に表示。時刻表・路線は各自治体公式サイトへのリンクで案内。',
-  inputSchema: {
+  inputSchema: z.object({
     language: z.enum(['ja', 'en', 'zh']).optional()
-  },
-  annotations: DEFAULT_TOOL_ANNOTATIONS,
+  }).strict(),
+  annotations: STATIC_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('list_community_buses', args, listCommunityBuses, extra));
 
@@ -272,10 +277,10 @@ server.registerTool('list_community_buses', {
 server.registerTool('get_operator_routes', {
   title: 'Get Operator Routes',
   description: '事業者別路線一覧 - 指定事業者の全路線と駅を表示（例: tokyometro, jreast, mir, twr, yurikamome, toden）。',
-  inputSchema: {
+  inputSchema: z.object({
     operator_name: z.string().describe('事業者キー'),
     language: z.enum(['ja', 'en', 'zh']).optional()
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('get_operator_routes', args, getOperatorRoutes, extra));
@@ -284,7 +289,7 @@ server.registerTool('get_operator_routes', {
 server.registerTool('search_flight', {
   title: 'Search Flight',
   description: '✈️ 空港フライト時刻・到着時刻表示 - 羽田/成田等の空港または便名で到着/出発フライトを検索。destination 指定で到着ターミナル→目的地のアクセス経路を自動提案。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  inputSchema: z.object({
     airport: z.string().optional().describe('空港名またはIATAコード（例: 羽田空港, 成田空港, HND, NRT）'),
     flight_number: z.string().optional().describe('便名（例: NH001, JL000）'),
     direction: z.enum(['arrival', 'departure']).optional().describe('到着(arrival)または出発(departure)。省略時は到着。'),
@@ -292,7 +297,7 @@ server.registerTool('search_flight', {
     airline: z.string().optional().describe('航空会社IATAコード（例: NH, JL）。ODPT リアルタイムは ANA(NH)・JAL(JL) のみ'),
     destination: z.string().optional().describe('到着時の連携先（例: 東京駅）。指定すると到着ターミナル→目的地のアクセス経路を提案。'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は空港名/便名から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('search_flight', args, searchFlight, extra));
@@ -300,12 +305,12 @@ server.registerTool('search_flight', {
 // search_fare
 server.registerTool('search_fare', {
   title: 'Search Fare',
-  description: '🚃 運賃検索 - 2駅間の運賃をODPTデータから検索します（東京メトロ・都営対応）。サーバー内で運賃を直接返します。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  description: '🚃 運賃検索 - 2駅間の運賃をODPTデータから検索します（東京メトロ・都営・横浜市営・TWR・りんかい・ゆりかもめ・多摩モノレール対応）。サーバー内で運賃を直接返します。language（ja/en/zh）指定で応答言語を強制可能。',
+  inputSchema: z.object({
     from: z.string().describe('出発駅'),
     to: z.string().describe('到着駅'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('search_fare', args, searchFare, extra));
@@ -314,13 +319,13 @@ server.registerTool('search_fare', {
 server.registerTool('get_timetable', {
   title: 'Get Timetable',
   description: '🕐 時刻表検索 - 指定駅の時刻表をODPTデータから検索します。直接時刻を提供します。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  inputSchema: z.object({
     station_name: z.string().describe('駅名'),
     railway: z.string().optional().describe('路線名（省略可）'),
     calendar: z.enum(['Weekday', 'SaturdayHoliday', '平日', '土休日']).optional().describe('対象カレンダー（省略時は検索日/当日の曜日で自動判定。土日=SaturdayHoliday）'),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('検索日 YYYY-MM-DD（省略時は当日。calendar 未指定時の曜日判定に使用）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('get_timetable', args, getTimetable, extra));
@@ -329,13 +334,13 @@ server.registerTool('get_timetable', {
 server.registerTool('search_bus', {
   title: 'Search Bus',
   description: '🚌🚃 バス路線・乗り継ぎ・横断乗り継ぎ検索 - バス停/系統を検索、from+to でバス→電車→バスの乗り継ぎ経路を探索。ノンステップバス情報を含む。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  inputSchema: z.object({
     busstop_name: z.string().optional().describe('バス停名（部分一致・バス停検索モード）'),
     from: z.string().optional().describe('出発バス停名（乗り継ぎ検索モード: to と共に指定・バス→電車→バスも可）'),
     to: z.string().optional().describe('到着バス停名（乗り継ぎ検索モード: from と共に指定）'),
     vehicle: z.enum(['bus', 'train', 'community_bus', 'ferry', 'any']).optional().describe('優先する乗り物（乗り継ぎ検索モードのみ）。bus=バス優先, train=電車優先, community_bus=コミュニティバス優先, ferry=水上バス優先, any=自動（最短）。指定乗り物が極端に遠回りになる場合は better_alternative でより良い経路を進言。'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時はバス停名から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('search_bus', args, searchBus, extra));
@@ -344,10 +349,10 @@ server.registerTool('search_bus', {
 server.registerTool('get_running_status', {
   title: 'Get Running Status',
   description: '🚦 リアルタイム運行状況検索 - 指定事業者（または全事業者）の列車運行状況を公式ページから取得し、路線別ステータス（平常運転/遅延/一部運休/運転見合わせ）で返す。operator 指定で絞り込み、省略/ all で全事業者。language（ja/en/zh）指定で応答言語を強制可能。',
-  inputSchema: {
+  inputSchema: z.object({
     operator: z.string().optional().describe('事業者キー（例: jreast, tokyometro, tobu。省略 or all で全事業者）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は operator から自動判定）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('get_running_status', args, getRunningStatus, extra));
@@ -356,14 +361,14 @@ server.registerTool('get_running_status', {
 server.registerTool('find_nearby_stops', {
   title: 'Find Nearby Stops',
   description: '📍 最寄り駅・バス停検索 - 緯度経度（携帯電話のGPSなど位置情報）から一番近い駅・バス停・シェアサイクルポート・水上バス/フェリー乗り場を距離順で返す。各項目に距離・徒歩換算・乗り入れ路線（駅）・事業者と系統数（バス停）・貸出可能台数（シェアサイクル）・Google Maps リンクを付ける。半径内に0件のときは 1km→2km→5km に自動拡大して明示する。駅はODPT障害時も内蔵座標で縮退応答。バス停は都営・西武・横浜市営バス、シェアサイクルは docomoバイクシェア・HELLO CYCLING、水上バス/フェリーは東京クルーズ・東海汽船の乗り場が対象。language（ja/en/zh）指定で応答言語を強制可能（座標だけの入力では日本語になるため、英語/中国語で答えるときは必ず指定）。',
-  inputSchema: {
+  inputSchema: z.object({
     lat: z.number().min(-90).max(90).describe('緯度（例: 35.731）'),
     lon: z.number().min(-180).max(180).describe('経度（例: 139.8148）'),
     type: z.enum(['station', 'busstop', 'bike', 'ferry', 'all']).optional().describe('検索対象（省略時は all = 駅＋バス停＋シェアサイクル＋水上バス/フェリー。ferry は水上バスとフェリー港の両方）'),
     radius_m: z.number().min(50).max(50000).optional().describe('検索半径（メートル・省略時 1000）。0件のとき 2km→5km に自動拡大'),
     limit: z.number().min(1).max(20).optional().describe('種別ごとの最大件数（省略時 5）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は日本語）')
-  },
+  }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('find_nearby_stops', args, findNearbyStops, extra));

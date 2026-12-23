@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.41](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.41)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.58.42](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.42)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md` の「更新履歴」にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -748,7 +748,7 @@ node scripts/check-ghost-transfer.mjs           # 同名別駅による幽霊乗
 
 - MCP ツールの `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）の不足は [Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103) で追跡しています。
 - 依存関係のOSV監査、MIT `LICENSE`、MCPツールの自動テスト整備は [Issue #109](https://github.com/loosephoto/tokyo-transit-mcp/issues/109) で追跡しています。
-- 現行依存関係は SDK `1.30.0`、Axios `1.20.0`。`npm audit` は脆弱性0件ですが、OSVによる再監査は別途必要です。
+- 現行依存関係は SDK `1.32.3`、Axios `1.23.0`、Zod `4.6.7`。`npm audit` は脆弱性0件（2026年12月23日時点）ですが、OSVによる再監査は別途必要です。
 
 ## ⚠️ ライセンス
 
@@ -801,7 +801,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.41](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.41)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.58.42](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.42)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -1467,7 +1467,7 @@ Please report bugs and feature requests through the [GitHub Issues tracker](http
 
 - Missing MCP tool `annotations` (`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`) is tracked in [Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103).
 - OSV dependency auditing, the MIT `LICENSE`, and automated MCP tool tests are tracked in [Issue #109](https://github.com/loosephoto/tokyo-transit-mcp/issues/109).
-- Current dependencies are SDK `1.30.0` and Axios `1.20.0`. `npm audit` reports zero vulnerabilities; an OSV rescan remains required.
+- Current dependencies are SDK `1.32.3`, Axios `1.23.0` and Zod `4.6.7`. `npm audit` reports zero vulnerabilities (as of 2026-12-23); an OSV rescan remains required.
 
 ## ⚠️ License
 
@@ -1520,7 +1520,7 @@ MIT License
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.41](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.41)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.58.42](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.58.42)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md` 的「更新履歴」）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -2185,7 +2185,7 @@ node scripts/check-ghost-transfer.mjs           # 同名不同站导致的幽灵
 
 - MCP 工具 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）缺失问题见 [Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103)。
 - OSV 依赖审计、MIT `LICENSE` 以及 MCP 工具自动化测试见 [Issue #109](https://github.com/loosephoto/tokyo-transit-mcp/issues/109)。
-- 当前依赖版本为 SDK `1.30.0`、Axios `1.20.0`。`npm audit` 报告0项漏洞，但仍需单独进行 OSV 复审。
+- 当前依赖版本为 SDK `1.32.3`、Axios `1.23.0`、Zod `4.6.7`。`npm audit` 报告0项漏洞（截至 2026-12-23），但仍需单独进行 OSV 复审。
 
 ## ⚠️ 许可证
 

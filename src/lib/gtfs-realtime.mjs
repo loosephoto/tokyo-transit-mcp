@@ -10,9 +10,12 @@
 // ---------- 汎用 protobuf wire デコーダ ----------
 function readVarint(buf, offset) {
   let result = 0n, shift = 0n;
+  let bytesRead = 0;
   while (true) {
     const b = buf[offset++];
     if (b === undefined) throw new Error('protobuf: unexpected end reading varint');
+    // v2.58.42: 64bit varint は最大 10 バイト。壊れた入力で無限ループしないよう上限を設ける。
+    if (++bytesRead > 10) throw new Error('protobuf: varint too long');
     result |= BigInt(b & 0x7f) << shift;
     if ((b & 0x80) === 0) break;
     shift += 7n;
@@ -33,11 +36,17 @@ function decodeMessage(buf, start = 0, end = buf.length) {
     if (wireType === 0) {
       const v = readVarint(buf, offset); value = v.value; offset = v.offset;
     } else if (wireType === 1) {
+      // v2.58.42: バッファ終端を越える長さのフィールドは subarray で切り捨てず例外にする。
+      if (offset + 8 > end) throw new Error('protobuf: truncated fixed64 field');
       value = buf.subarray(offset, offset + 8); offset += 8;
     } else if (wireType === 2) {
       const len = readVarint(buf, offset); offset = len.offset;
-      value = buf.subarray(offset, offset + Number(len.value)); offset += Number(len.value);
+      // v2.58.42: 壊れた長さ（buf 長を超える・負にならない範囲）は例外にする。
+      if (len.value < 0n || len.value > BigInt(end - offset)) throw new Error('protobuf: length-delimited field exceeds buffer');
+      const n = Number(len.value);
+      value = buf.subarray(offset, offset + n); offset += n;
     } else if (wireType === 5) {
+      if (offset + 4 > end) throw new Error('protobuf: truncated fixed32 field');
       value = buf.subarray(offset, offset + 4); offset += 4;
     } else {
       throw new Error(`protobuf: unsupported wire type ${wireType}`);

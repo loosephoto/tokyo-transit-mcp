@@ -58,12 +58,12 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
   const cacheKey = `${cache.jmaWeather.key}:${areaCode}:${subAreaCode || 'default'}`;
   const cached = injectedForecast ? null : cache.get(cacheKey);
   if (cached && !injectedForecast && options?.skipBreakerCheck) jmaBreaker.releaseHalfOpenProbe();
-  let weather, windText = '', waveText = '', isRainy = false, isHot = false, isSevere = false, isSpecial = false, isSevereWind = false, isHighWave = false, maxTemp = 0, areaRegionName = '';
+  let weather, windText = '', waveText = '', isRainy = false, isHot = false, isSevere = false, isSpecial = false, isSevereWind = false, isHighWave = false, maxTemp = null, areaRegionName = '';
   if (cached) {
     weather = cached.weather; windText = cached.windText || ''; waveText = cached.waveText || '';
     isRainy = cached.isRainy; isHot = cached.isHot; isSevere = cached.isSevere || false;
     isSpecial = cached.isSpecial || false; isSevereWind = cached.isSevereWind || false; isHighWave = cached.isHighWave || false;
-    areaRegionName = cached.areaRegionName || ''; maxTemp = cached.maxTemp || 0;
+    areaRegionName = cached.areaRegionName || ''; maxTemp = cached.maxTemp ?? null;
   }
   else {
     // #93: JMA API 呼び出しの失敗を jmaBreaker に必ず通知する。
@@ -123,7 +123,7 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
   // #89: 荒天（強風・高波・特別警報）は typhoon 系アドバイスに昇格
   const adviceKey = isSevere ? 'typhoon' : (isHot ? 'hot' : (isRainy ? 'rainy' : 'fair'));
   const advice = (MULTILINGUAL_ADVICE[adviceKey] && (MULTILINGUAL_ADVICE[adviceKey][userLang] || MULTILINGUAL_ADVICE[adviceKey].ja)) || '';
-  return { advice, weather, windText, waveText, isRainy, isHot, isSevere, isSpecial, isSevereWind, isHighWave, areaRegionName, maxTemp: maxTemp || undefined };
+  return { advice, weather, windText, waveText, isRainy, isHot, isSevere, isSpecial, isSevereWind, isHighWave, areaRegionName, maxTemp: maxTemp ?? undefined };
 }
 
 // 🔴 v2.50.1: 気象庁府県予報 JSON から最高気温を抽出する純関数（単体テスト可能）。
@@ -137,11 +137,11 @@ export function pickMaxTemp(timeSeries, subAreaCode = null) {
     const withTemps = (ts.areas || []).filter(a => a.temps);
     if (!withTemps.length) continue;
     const tempArea = (tempAreaName && withTemps.find(a => a.area?.name === tempAreaName)) || withTemps[0];
-    if (!tempArea?.temps) return 0;
+    if (!tempArea?.temps) return null;
     const nums = tempArea.temps.map(t => parseInt(t, 10)).filter(Number.isFinite);
-    return nums.length ? Math.max(...nums) : 0;
+    return nums.length ? Math.max(...nums) : null;
   }
-  return 0;
+  return null;
 }
 
 // #89: 予報文（weather/winds/waves）から強風・高波・特別警報を検出
@@ -214,7 +214,8 @@ for (const [ja, v] of Object.entries(STATION_DISPLAY_NAMES)) {
 }
 function zhJaName(name) {
   const raw = String(name || '').trim();
-  return ZH_TO_JA.get(raw) || ZH_TO_JA.get(raw.replace(/駅$/, '')) || raw;
+  // v2.58.42: 簡体字の「站」（涩谷站・横滨站）も駅と同じ接尾辞として落とす。
+  return ZH_TO_JA.get(raw) || ZH_TO_JA.get(raw.replace(/(?:駅|站)$/, '')) || raw;
 }
 
 // 🔴 v2.58.14: 解決できなかった場合に null を返す版。getWeather はこちらを使い、
@@ -346,7 +347,7 @@ export async function getWeather(args, ctx = {}) {
       wind: windText ? translateWeather(windText, userLang) : undefined,
       wave: waveText ? translateWeather(waveText, userLang) : undefined,
       is_severe_weather: isSevere || undefined,
-      max_temp: maxTemp,
+      max_temp: maxTemp ?? undefined,
       heat_alert: isHot || undefined
     });
   } catch (error) {

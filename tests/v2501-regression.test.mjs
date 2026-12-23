@@ -75,8 +75,9 @@ assert.equal(pickMaxTemp(mockTimeSeries, '130030'), 32, '伊豆諸島南部→�
 assert.equal(pickMaxTemp(mockTimeSeries, '130040'), 32, '小笠原諸島→父島（東京値30ではない）');
 // 未知の subAreaCode は先頭地点にフォールバック（クラッシュしない）
 assert.equal(pickMaxTemp(mockTimeSeries, '999999'), 30);
-assert.equal(pickMaxTemp([]), 0);
-assert.equal(pickMaxTemp(null), 0);
+// v2.58.42: データ無しは「0℃」と区別するため null を返す
+assert.equal(pickMaxTemp([]), null);
+assert.equal(pickMaxTemp(null), null);
 
 // TEMP_AREA_BY_SUBAREA 対応表の実測値整合（2026-08-31 JMA 確認分）
 assert.equal(TEMP_AREA_BY_SUBAREA['130040'], '父島');

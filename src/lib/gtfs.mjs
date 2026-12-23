@@ -62,7 +62,7 @@ function writeDiskCache(src, d, buf) {
   } catch { /* キャッシュ書き込み失敗は無視（性能改善であって必須ではない） */ }
 }
 
-export async function fetchGtfsZipBuffer(src, timeoutMs = 20000) {
+export async function fetchGtfsZipBuffer(src, timeoutMs = 20000, signal = undefined) {
   let lastError = null;
   // #93: src.date が関数でない不正なオブジェクトでもクラッシュしないよう関数チェックを追加。
   // 関数でなければ gtfsFetchDates(undefined) により「今日」の日付で取得する。
@@ -108,8 +108,9 @@ export async function fetchGtfsZipBuffer(src, timeoutMs = 20000) {
       //   GTFS zip は数MB〜10MBと大きいため、ODPT 側の制限に引っかかりやすい。
       //   429 のまま失敗すると odptBreaker が OPEN になり検索系が全滅する（実測）。
       const res = await retryOnRateLimit(
-        () => axios.get(src.url, { params, responseType: 'arraybuffer', timeout: timeoutMs, headers: { 'User-Agent': DEFAULT_HTTP_HEADERS['User-Agent'] } }),
-        { label: 'GTFS-zip' }
+        // v2.58.42: 呼び出し元の AbortSignal を HTTP まで貫通させる（ZIP ダウンロード中のキャンセル対応）。
+        () => axios.get(src.url, { params, responseType: 'arraybuffer', timeout: timeoutMs, headers: { 'User-Agent': DEFAULT_HTTP_HEADERS['User-Agent'] }, ...(signal ? { signal } : {}) }),
+        { label: 'GTFS-zip', ...(signal ? { signal } : {}) }
       );
       const buf = Buffer.from(res.data);
       // 🔴 v2.58.14: 200 で返る HTML/JSON エラーページを zip として保存しない。

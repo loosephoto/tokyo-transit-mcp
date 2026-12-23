@@ -83,7 +83,7 @@ export function poleIdSeg(poleRef) {
   return last.replace(/^[A-Za-z]+\./, '').replace(/\.\d+\.\d+$/, ''); // SakuragichoStation
 }
 
-export async function fetchAllBuses(userLang) {
+export async function fetchAllBuses(userLang, signal = undefined) {
   // サーキットブレイカーOPEN時は ODPT を呼ばず、ハードコード（JRバス関東・コミュニティバス）のみ返す。
   // コミュニティバス検索（ちぃばす等）は ODPT 無しでも動作させるためのフォールバック。
   if (!odptBreaker.canExecute()) {
@@ -180,7 +180,7 @@ export async function fetchAllBuses(userLang) {
   const _Worker = (await import('node:worker_threads')).Worker;
   const _parseOneGtfs = async (src) => {
     try {
-      const zipBuf = await fetchGtfsZipBuffer(src, 20000);
+      const zipBuf = await fetchGtfsZipBuffer(src, 20000, signal);
       // #93: GTFS ZIP 解凍＋CSV パース（stop_times.txt は最大95万行）は専用ワーカースレッドで実行し、
       // メインスレッド（イベントループ）のブロックを回避する。従来は同期パースの間、
       // 他の MCP リクエストに応答できない状態だった。
@@ -1368,7 +1368,7 @@ export async function searchBus(args, ctx = {}) {
       buses = cached.merged; okCount = cached.okCount; failCount = cached.failCount; hcCount = cached.hcCount || 0;
       // キャッシュ命中は ODPT の成功ではない。OPEN / HALF-OPEN をここで解消しない。
     } else {
-      const r = await fetchAllBuses(userLang);
+      const r = await fetchAllBuses(userLang, signal);
       buses = r.merged; okCount = r.okCount; failCount = r.failCount; hcCount = r.hcCount || 0;
       // 🔴 v2.58.40: ODPT を一度も叩いていない（ブレーカー OPEN のハードコードのみ）結果は
       //   通常 TTL（10 分）でキャッシュしない。復旧を最大 10 分遅らせ、劣化結果を固定化するため。

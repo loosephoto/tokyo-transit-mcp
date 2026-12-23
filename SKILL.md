@@ -218,6 +218,29 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.42（2026-12-23）— 依存更新（監査 0 件）と低リスク修正・MCP 定義の同期
+
+`npm audit` 12 件（critical 2 / high 5 / moderate 5）を 0 件に解消。回帰テスト `tests/v25842-regression.test.mjs`（19 件・外部 API 不要）を追加。
+
+- **依存更新**: `@modelcontextprotocol/sdk` 1.30.0 → 1.32.3、`axios` 1.20.0 → 1.23.0、`zod` 3.25.76 → 4.6.7、推移的依存（cross-spawn / proxy-addr / follow-redirects / body-parser / hono / @hono/node-server / fast-uri / ip-address / qs）も `npm audit fix` で更新し `npm audit` 0 件。README（日英中）の依存版・監査表記を更新。
+- **zod v4 対応**: `inputSchema` を `z.object(...).strict()` に変更して `additionalProperties: false` を JSON Schema に明示。`outputSchema` の passthrough は `additionalProperties: {}` になるため既存テストを意味的に等価な形へ更新。
+- **天気**: `pickMaxTemp` はデータ無しを `null`、0℃ を `0` として区別。`zhJaName` は簡体字「站」接尾辞（涩谷站・横滨站）も除去。
+- **かな検索**: カタカナ「エキ」系接尾辞（シブヤエキ）に対応。
+- **フェリー**: `-test 台風` 等の疑似障害モードは外部 API（JMA 津波・海上天気）に依存せず決定的に応答（オフラインで `MARITIME_SAFETY_UNKNOWN` に化けていた問題を解消）。
+- **GTFS**: `fetchGtfsZipBuffer` が `AbortSignal` を受け取り HTTP まで貫通。GTFS-RT デコーダは varint 長・長さ超過・固定長途中終端を例外にして境界検査を追加。
+- **性能**: `reverseStationName` の無制限 Map キャッシュを撤去。`translateTrainInfoDetail` の辞書・合成 RegExp を言語ごとに 1 回だけ構築して再利用。
+- **MCP 定義**: 静的データのみの `list_transit_operators` / `list_community_buses` は `openWorldHint: false`。`search_fare` の説明を実対応 7 社に、`list_transit_operators` の説明に「バス」を追記。
+- **多言語・文言**: `get_timetable` の中国語 0 件メッセージに ODPT 対象路線の説明を追加。`find_nearby_stops` のヘルメット表記を現行法（努力義務）に修正。
+
+### v2.58.41（2026-12-23）— 検索精度・ハンドラ堅牢化（運行状況・事業者路線・フライト・駅読み辞書）
+
+実測監査で確定した中位 4 件と実データ誤り 7 駅を修正。回帰テスト `tests/v25841-regression.test.mjs`（22 件・外部 API 不要）を追加。
+
+- **運行状況の遅延分類**: `classifyStatus` は「一部」を含む遅延だけを partial とし、単純な遅延・遅れ・ダイヤ乱れは delay に分類（delay が到達不能な死んだコードだった）。`tests/running-status.test.mjs` の期待値も更新。
+- **事業者別路線一覧**: `getOperatorRoutes` は単一路線事業者（都電荒川線・日暮里・舎人ライナー等）に都営地下鉄 4 線を混入させない。BOM 付き / text/plain の JSON を `parseJsonResponse` で復号。ODPT ブレーカー OPEN 時は内蔵グラフで縮退応答。
+- **フライト検索**: 応答に `detected_language` を付与し、便名のみ指定時の表示（便名: / Flight: / 航班:）を応答言語へ。AviationStack 再試行で制限パラメータを外した結果は `airline_iata` / `flight_status` で再フィルタしてからキャッシュ。
+- **駅読み・英名辞書**: 中山=なかやま / 黒川=くろかわ / 白山=はくさん、能見台=Nokendai / 大田郷=Otago / 谷村町=Yamuramachi / 新田（東武伊勢崎線）=Shinden（ja.wikipedia 記事冒頭で照合）。
+
 ### v2.58.40（2026-12-23）— 安全・復旧系の修正（避難場所・サーキットブレーカー・キャッシュ汚染・表示欠落）
 
 実測監査（hermes-freeagent-bind による 3 モデル査読込み）で確定した重大・中位 9 件を修正。回帰テスト `tests/v25840-regression.test.mjs`（27 件・外部 API 不要）を追加。

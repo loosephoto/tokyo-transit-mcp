@@ -15,7 +15,7 @@ import { isEarthquakeSimulation, buildEarthquakeSafetyResponse, buildEarthquakeT
 import { getWeatherAdvice, stationToJmaArea, placeToSubarea } from '../advice/weather.mjs';
 import axios from 'axios';
 
-export async function fetchFerryData() {
+export async function fetchFerryData(signal = undefined) {
   const cached = cache.get(cache.ferryGtfs.key);
   if (cached) return cached;
   // 新規取得時のみサーキットブレーカーをチェック。
@@ -78,7 +78,7 @@ export async function fetchFerryData() {
     // ODPT ブレーカー OPEN 中は実 GTFS（ODPT）を取得しない（ハードコードは継続）。
     if (skipLive) continue;
     try {
-      const zipBuf = await fetchGtfsZipBuffer(src, 10000);
+      const zipBuf = await fetchGtfsZipBuffer(src, 10000, signal);
       const zip = new AdmZip(Buffer.from(zipBuf));
       const safeParse = (entryName) => { const e = zip.getEntry(entryName); return e ? parseCsv(e.getData().toString('utf8')) : []; };
       for (const s of safeParse('stops.txt')) { if (!seenStopIds.has(s.stop_id)) { allStops.push(s); seenStopIds.add(s.stop_id); } }
@@ -450,7 +450,13 @@ export async function searchFerry(args, ctx = {}) {
   }
   // JMAの有効な津波警報・注意報を確認してから時刻表を取得する。
   // 警報区域に該当する航路は、運航情報より避難行動を優先して抑止する。
-  const tsunamiSafety = ctx?._tsunamiSafety !== undefined ? ctx._tsunamiSafety : await fetchJmaTsunamiSafety();
+  // v2.58.42: -test の疑似障害モードでは外部 API に依存せず決定的にシミュレートする
+  //   （オフライン環境で JMA 取得に失敗すると、台風シミュレーションが
+  //    MARITIME_SAFETY_UNKNOWN に化けていた）。ctx に明示注入された値は常に優先する。
+  const isTestMode = !!testAdv?.testMode;
+  const tsunamiSafety = ctx?._tsunamiSafety !== undefined
+    ? ctx._tsunamiSafety
+    : (isTestMode ? { available: true, active: false, areas: [] } : await fetchJmaTsunamiSafety());
   if (isTsunamiRelevantToPorts(tsunamiSafety, fromPort, toPort)) {
     return await buildTsunamiWaterSafetyResponse(userLang, tsunamiSafety, { from_port: rawFrom, to_port: rawTo });
   }
@@ -458,7 +464,9 @@ export async function searchFerry(args, ctx = {}) {
   // 強風・高波ゲートをシミュレーションして運航見合わせを返す（実測で -test 台風が水上バスに SUCCESS を返す不都合を修正）
   const typhoonLike = ['typhoon', 'ferry_rough_seas'];
   if (testAdv.failureAdviceKey && typhoonLike.includes(testAdv.failureAdviceKey)) {
-    const live = ctx?._waterWeather !== undefined ? ctx._waterWeather : await checkSevereWaterWeather(fromPort, toPort, userLang);
+    const live = ctx?._waterWeather !== undefined
+      ? ctx._waterWeather
+      : (isTestMode ? { available: true } : await checkSevereWaterWeather(fromPort, toPort, userLang));
     return await buildSevereWeatherWaterSafetyResponse(userLang, live?.wind, live?.wave, {
       from_port: rawFrom, to_port: rawTo, weather_check_available: live?.available !== false,
       test_mode: true, simulated_failure_type: parsedTest.simulatedFailure
@@ -473,7 +481,7 @@ export async function searchFerry(args, ctx = {}) {
   }
   const aiAdvice = ctx?._aiAdvice !== undefined ? ctx._aiAdvice : await getTransitAdvice(testAdv, userLang);
   try {
-    const data = ctx?._ferryData || await fetchFerryData();
+    const data = ctx?._ferryData || await fetchFerryData(ctx?.signal);
     // 正規化後の名前でも部分一致させる（中黒・スペース・suffix の揺れに対応）
     const fromPortNorm = fromPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
     const toPortNorm = toPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');

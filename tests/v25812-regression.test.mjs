@@ -83,9 +83,12 @@ console.log('-- outputSchema (M-1) --');
     return !req.includes('status');
   }).map((t) => t.name);
   eq(bad.length, 0, `outputSchema が status を必須にしている（違反 ${bad.join(',') || 'なし'}）`);
-  const perm = tools.filter((t) => t.outputSchema?.additionalProperties === true).length;
+  // zod v4 の passthrough は JSON Schema 上 additionalProperties: {}（空スキーマ = 任意の追加キーを許容）を
+  // 出力する。zod v3 の true と意味的に等価なので両方を受け入れる。
+  const allowsExtra = (ap) => ap === true || (ap !== null && typeof ap === 'object' && Object.keys(ap).length === 0);
+  const perm = tools.filter((t) => allowsExtra(t.outputSchema?.additionalProperties)).length;
   // 🔴 v2.58.30 (#121): find_nearby_stops 追加で 13 → 14
-  eq(perm, 14, 'outputSchema は追加キーを許容する（additionalProperties: true）');
+  eq(perm, 14, 'outputSchema は追加キーを許容する（additionalProperties: true / {}）');
 }
 
 console.log('');

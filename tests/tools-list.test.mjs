@@ -89,12 +89,19 @@ async function main() {
     fail(`annotations 正常: ${annotationsPresent}/${EXPECTED_TOOLS.length}`);
   }
 
-  // 3) 読み取り専用ツールの期待値: readOnlyHint=true / destructiveHint=false / idempotentHint=true / openWorldHint=true
-  //    （#109 本文の期待値。このサーバーの全ツールは検索・取得系で副作用なし）
+  // 3) 読み取り専用ツールの期待値: readOnlyHint=true / destructiveHint=false / idempotentHint=true
+  //    openWorldHint は外部 API を参照するツールで true、端末内の静的データのみのツールで false
+  //    （v2.58.42: list_transit_operators / list_community_buses は静的一覧なので false）。
+  const STATIC_ONLY_TOOLS = new Set(['list_transit_operators', 'list_community_buses']);
   let readonlyOk = 0;
   for (const tool of tools) {
     const a = tool.annotations || {};
-    const expected = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+    const expected = {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: !STATIC_ONLY_TOOLS.has(tool.name),
+    };
     const actual = {
       readOnlyHint: a.readOnlyHint,
       destructiveHint: a.destructiveHint,
@@ -108,7 +115,7 @@ async function main() {
     }
   }
   if (readonlyOk === EXPECTED_TOOLS.length) {
-    ok(`全${readonlyOk}ツールの annotations が期待値（true/false/true/true）と一致`);
+    ok(`全${readonlyOk}ツールの annotations が期待値と一致（静的2ツールのみ openWorldHint=false）`);
   } else {
     fail(`annotations 期待値一致: ${readonlyOk}/${EXPECTED_TOOLS.length}`);
   }

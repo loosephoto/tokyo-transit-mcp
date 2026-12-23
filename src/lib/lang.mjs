@@ -46,15 +46,12 @@ for (const [ja, tr] of Object.entries(STATION_DISPLAY_NAMES)) {
     }
   }
 }
-const _reverseStationNameCache = new Map();
 export function reverseStationName(stationName, lang) {
   if (!stationName) return '';
-  const key = `${lang}::${stationName}`;
-  if (_reverseStationNameCache.has(key)) return _reverseStationNameCache.get(key);
+  // v2.58.42: 逆引き Map は既に O(1)。任意文字列を無制限に貯める Map キャッシュは
+  //   メモリを増やすだけなので撤去した（呼び出しごとのキャッシュルックアップも不要）。
   const m = _reverseStationNameMap[lang];
-  const found = m ? (m.get(stationName) || '') : '';
-  _reverseStationNameCache.set(key, found);
-  return found;
+  return m ? (m.get(stationName) || '') : '';
 }
 
 // 駅名を日本語へ正規化する（英語/中国語入力 → 日本語駅名。変換不能なら元のまま）
@@ -228,8 +225,10 @@ export function translateWeather(text, userLang) {
   return t;
 }
 
-export function translateTrainInfoDetail(text, userLang) {
-  if (!text || userLang === 'ja') return text;
+// v2.58.42: 言語ごとの翻訳辞書と合成 RegExp を 1 回だけ構築して再利用する（呼び出し毎の再構築を廃止）。
+const _trainInfoMatcherCache = new Map();
+function getTrainInfoMatcher(userLang) {
+  if (_trainInfoMatcherCache.has(userLang)) return _trainInfoMatcherCache.get(userLang);
   const dict = new Map();
   for (const [ja, disp] of Object.entries(LINE_DISPLAY_NAMES)) {
     if (disp && disp[userLang] && !dict.has(ja)) dict.set(ja, disp[userLang]);
@@ -242,7 +241,15 @@ export function translateTrainInfoDetail(text, userLang) {
   }
   const entries = [...dict.entries()].sort((a, b) => b[0].length - a[0].length);
   const pattern = entries.map(e => e[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  let t = pattern ? text.replace(new RegExp(pattern, 'g'), m => dict.get(m)) : text;
+  const matcher = { dict, regex: pattern ? new RegExp(pattern, 'g') : null };
+  _trainInfoMatcherCache.set(userLang, matcher);
+  return matcher;
+}
+
+export function translateTrainInfoDetail(text, userLang) {
+  if (!text || userLang === 'ja') return text;
+  const { dict, regex } = getTrainInfoMatcher(userLang);
+  let t = regex ? text.replace(regex, m => dict.get(m)) : text;
   // 日本語が残れば汎用メッセージにフォールバック（en はかな・漢字とも NG、zh はかなのみ NG）
   if (userLang === 'en' ? /[\u3040-\u30ff\u4e00-\u9fff]/.test(t) : /[\u3040-\u30ff]/.test(t)) {
     const isNotice = /お知らせ|工事|計画|予告|メンテナンス/i.test(text);
