@@ -28,6 +28,7 @@ export { dataSourceUnavailableError };
 export async function findNearbyStops(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const userLang = resolveLang(args) || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const parseCoord = (v) => (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) ? NaN : Number(v);
   const lat = parseCoord(args?.lat);
   const lon = parseCoord(args?.lon);

@@ -322,9 +322,20 @@ export async function searchFlight(args, ctx = {}) {
   const flightDate = args?.flight_date || null;
   const airlineIata = args?.airline || null;
   const destination = args?.destination || null; // 到着時の連携先（例: 東京駅）
-  const userLang = resolveLang(args) || detectLanguage(airportRaw) || detectLanguage(flightNumber) || 'ja';
+  // IATA 3文字コード（HND/NRT）や便名単体（NH001）だけで英語扱いせず、destination 等の自然文を優先する
+  const isIataOnly = /^[A-Za-z]{3}$/.test(String(airportRaw).trim());
+  const detectedFromAirport = airportRaw && !isIataOnly ? detectLanguage(airportRaw) : null;
+  const detectedFromDest = destination ? detectLanguage(destination) : null;
+  const userLang = resolveLang(args)
+    || (detectedFromDest && detectedFromDest !== 'ja' ? detectedFromDest : null)
+    || detectedFromAirport
+    || (detectedFromDest || null)
+    || (airportRaw ? detectLanguage(airportRaw) : null)
+    || (flightNumber ? detectLanguage(flightNumber) : null)
+    || 'ja';
   if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const parsedTest = parseTestMode({ from: airportRaw, to: destination || '', '-test': args['-test'], test: args.test, test_mode: args.test_mode });
+  const airportClean = (parsedTest.from ?? airportRaw).trim();
   const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
 
   const label = (ja, en, zh) => userLang === 'en' ? en : userLang === 'zh' ? zh : ja;
@@ -338,18 +349,18 @@ export async function searchFlight(args, ctx = {}) {
     const isDisasterSim = isEarthquakeSimulation(testAdv)
       || (testAdv.failureAdviceKey === 'emergency' && testAdv.fc?.type === 'disaster');
     if (isDisasterSim) {
-      return await buildEarthquakeSafetyResponse('ground', userLang, { from: airportRaw, to: destination || '' });
+      return await buildEarthquakeSafetyResponse('ground', userLang, { from: airportClean || airportRaw, to: destination || '' });
     }
     // 入力検証: 空港名または便名のいずれか必須
-    if (!airportRaw && !flightNumber) {
+    if (!airportClean && !flightNumber) {
       return jsonResponse(buildErrorResponse('INVALID_INPUT',
         label('空港名または便名を指定してください。', 'Specify an airport name or flight number.', '请指定机场名或航班号。'),
         { userLang }));
     }
-    // 空港 IATA を解決（両モードで共有）
-    const airportQuery = normalizeAirportQuery(airportRaw);
+    // 空港 IATA を解決（両モードで共有・-test 分離後の空港名を使用）
+    const airportQuery = normalizeAirportQuery(airportClean);
     const iata = AIRPORT_IATA[airportQuery] || normalizeAirportIata(airportQuery);
-    if (airportRaw && !iata && !flightNumber) {
+    if (airportClean && !iata && !flightNumber) {
       return jsonResponse(buildErrorResponse('INVALID_INPUT',
         label('対応していない空港コードまたは空港名です。', 'Unsupported airport code or airport name.', '不支持的机场代码或机场名称。'),
         { userLang }));
@@ -367,7 +378,10 @@ export async function searchFlight(args, ctx = {}) {
       try {
         const wa = await getWeatherAdvice(userLang, weatherArea, null, { signal });
         aiAdvice = wa.advice || null;
-      } catch (_) { aiAdvice = null; }
+      } catch (e) {
+        if (isAbortError(e, signal)) throw e;
+        aiAdvice = null;
+      }
     }
     // フライト取得（プライマリ: ODPT / フォールバック: AviationStack）
     // ODPT（ANA/JAL リアルタイム発着・基本ライセンス）を優先し、取得できない場合のみ
@@ -407,8 +421,8 @@ export async function searchFlight(args, ctx = {}) {
         flightApiError = error;
       }
     }
-    // ODPT で取得できない場合のみ AviationStack にフォールバック
-    if ((!flights || flights.length === 0) && FLIGHT_API_KEY) {
+    // ODPT で取得できない場合のみ AviationStack にフォールバック（テスト注入フック ctx._flightsAviation も許可）
+    if ((!flights || flights.length === 0) && (FLIGHT_API_KEY || ctx?._flightsAviation)) {
       try {
         flights = await fetchAviation(flightParams, signal);
         // フォールバックの AviationStack が正常応答した場合は前段 ODPT のエラーをクリアする

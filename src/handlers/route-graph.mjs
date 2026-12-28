@@ -611,9 +611,24 @@ export const STATION_NAME_MAP_LOWER = new Map(
 //   バス経路探索では停留所名が約76,000回正規化され（＝1.5億回の比較）、
 //   buildTransferGraph だけで57.4秒を要していた（実測）。
 //   → 逆引き Map を構築済みのものを使って O(1) で引く。
-const _displayNameReverse = (() => {
+const _railDisplayNameReverse = (() => {
   const m = new Map();
+  // Pass 1: 鉄道グラフ（STATION_TO_LINES）に実在する駅を最優先登録（バス停辞書・非鉄道キーに奪われないようにする）
   for (const [ja, display] of Object.entries(STATION_DISPLAY_NAMES)) {
+    if (!STATION_TO_LINES[ja]) continue;
+    if (display.en) {
+      const k = display.en.toLowerCase();
+      if (!m.has(k)) m.set(k, ja);
+    }
+    if (display.zh && !m.has(display.zh)) m.set(display.zh, ja);
+  }
+  return m;
+})();
+
+const _displayNameReverse = (() => {
+  const m = new Map(_railDisplayNameReverse);
+  for (const [ja, display] of Object.entries(STATION_DISPLAY_NAMES)) {
+    if (STATION_TO_LINES[ja]) continue;
     if (display.en) {
       const k = display.en.toLowerCase();
       if (!m.has(k)) m.set(k, ja);
@@ -627,10 +642,34 @@ export function normalizeStationName(name) {
   const trimmed = String(name || '').trim();
   // グラフ上に実在する正式駅名は別名辞書で他駅に書き換えない（#135）
   if (STATION_TO_LINES[trimmed]) return trimmed;
+  const lower = trimmed.toLowerCase();
   // 🔴 v2.58.40: ランドマーク名は resolveStation の「ランドマーク完全一致優先」に委ねる。
-  //   従来は searchRouteInner が先に normalizeStationName を通すため、別名辞書が
-  //   Yanaka（谷中→日暮里）を栃木県の「家中」へ、Yomiuriland を「読売ランド前」へ書き換えていた（実測）。
-  if (LANDMARK_LOOKUP[trimmed] || LANDMARK_LOOKUP[trimmed.toLowerCase()]) return trimmed;
+  //   ただし Shibuya / Roppongi / Akihabara / 涩谷 のようにランドマーク先駅と実在鉄道駅が一致するものは
+  //   get_station_info / get_timetable / search_fare でもそのまま解決できるよう日本語駅名を返す。
+  const lm = LANDMARK_LOOKUP[trimmed] || LANDMARK_LOOKUP[lower];
+  if (lm) {
+    const lmStation = LANDMARK_DEFS[lm.defKey]?.station;
+    const railMatch = _railDisplayNameReverse.get(lower) || _railDisplayNameReverse.get(trimmed);
+    if (railMatch && lmStation && railMatch === lmStation) return railMatch;
+    return trimmed;
+  }
+  // 「Ginza Station」「藏前站」「しぶや駅」等の駅サフィックス付き入力は、
+  // バス停専用キー（「銀座駅前」等）に吸われる前にサフィックス除去後の実在鉄道駅を優先評価する。
+  const withoutSuffix = trimmed.replace(/\s*(?:駅|站|station|sta\.?)$/iu, '').trim();
+  if (withoutSuffix && withoutSuffix !== trimmed) {
+    if (STATION_TO_LINES[withoutSuffix]) return withoutSuffix;
+    const wsLower = withoutSuffix.toLowerCase();
+    const wsRail = _railDisplayNameReverse.get(wsLower) || _railDisplayNameReverse.get(withoutSuffix);
+    if (wsRail) return wsRail;
+    const wsMapped = STATION_NAME_MAP[withoutSuffix] || STATION_NAME_MAP_LOWER.get(wsLower);
+    if (wsMapped) return wsMapped;
+    const wsKana = kanaToStationCandidates(withoutSuffix);
+    if (wsKana) {
+      if (wsKana.length === 1) return wsKana[0];
+      const inGraph = wsKana.filter((c) => STATION_TO_LINES[c]);
+      if (inGraph.length === 1) return inGraph[0];
+    }
+  }
   if (STATION_NAME_MAP[trimmed]) return STATION_NAME_MAP[trimmed];
   // かな（ひらがな・カタカナ）入力: ローマ字索引から日本語駅名へ解決する。
   // 候補が複数ある場合はグラフに実在する駅で絞り、それでも複数なら呼び出し側
@@ -641,23 +680,36 @@ export function normalizeStationName(name) {
     const inGraph = kanaCands.filter((c) => STATION_TO_LINES[c]);
     if (inGraph.length === 1) return inGraph[0];
   }
-  const lower = trimmed.toLowerCase();
   const mapped = STATION_NAME_MAP_LOWER.get(lower);
   if (mapped) return mapped;
-  // 英語・中国語の表示名も駅名解決に利用する（STATION_DISPLAY_NAMESは表示専用だが、
-  // 英語入力から日本語の路線グラフへ戻すため逆引きが必要）。
-  // 🔴 v2.58.7: 逆引き Map を使う（従来は全エントリを線形走査していた）。
-  //   キーは小文字で登録。英語は小文字・中国語は原文のまま引く。
+  // 英語・中国語の表示名も駅名解決に利用する（鉄道駅優先 Map を O(1) 参照）。
   const rev = _displayNameReverse.get(lower) || _displayNameReverse.get(trimmed);
   if (rev) return rev;
-  // 一般的な駅名サフィックスは辞書登録の有無にかかわらず除去する。
-  // 先に完全一致と辞書を評価しているため、正式名称の一部を壊さない。
-  const withoutSuffix = trimmed.replace(/(?:駅|站|station)$/iu, '').trim();
-  if (withoutSuffix !== trimmed) {
-    if (STATION_NAME_MAP[withoutSuffix]) return STATION_NAME_MAP[withoutSuffix];
-    return STATION_NAME_MAP_LOWER.get(withoutSuffix.toLowerCase()) || withoutSuffix;
+  if (withoutSuffix && withoutSuffix !== trimmed) {
+    return withoutSuffix;
   }
   return trimmed;
+}
+
+/**
+ * 曖昧駅の候補表示ラベル（例: 「小川町（都営新宿線）」「Ogawamachi (Toei Shinjuku Line)」）を
+ * 単一駅クエリ（get_station_info / get_timetable / search_fare）向けの
+ * { stationName, lineHint } へ分解・正規化する。
+ */
+export function resolveStationQueryName(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { stationName: '', lineHint: null };
+  const parenParts = trimmed.match(/^(.+?)[（(]([^（()（）]+)[）)]$/);
+  if (parenParts) {
+    const basePart = parenParts[1].trim();
+    const hintPart = parenParts[2].trim();
+    const res = resolveAmbiguousWithLineHint(basePart, hintPart);
+    if (res && res.matched.length === 1) {
+      const baseName = res.matched[0].replace(/[（(][^（()（）]+[）)]$/, '').trim();
+      return { stationName: baseName, lineHint: hintPart };
+    }
+  }
+  return { stationName: normalizeStationName(trimmed), lineHint: null };
 }
 
 export function detectPrivateExpressOperator(fromInput, toInput) {

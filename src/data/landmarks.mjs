@@ -220,8 +220,8 @@ export const LANDMARK_DEFS = {
   },
   toyosu: {
     station: '豊洲', walk_min: 5,
-    note: { ja: '豊洲駅から徒歩約5分（豊洲市場・チームラボボーダレス）', en: 'About 5 min walk from Toyosu Stn (Toyosu Market, teamLab)', zh: '从丰洲站步行约5分钟（丰洲市场・teamLab）' },
-    names: { ja: ['豊洲', '豊洲市場', 'チームラボボーダレス', 'チームラボ'], en: ['Toyosu', 'Toyosu Market', 'teamLab Borderless'], zh: ['丰洲', '丰洲市场', 'teamLab无界'] }
+    note: { ja: '豊洲駅から徒歩約5分（豊洲市場・ららぽーと豊洲）', en: 'About 5 min walk from Toyosu Stn (Toyosu Market, LaLaport Toyosu)', zh: '从丰洲站步行约5分钟（丰洲市场・丰洲LaLaport）' },
+    names: { ja: ['豊洲', '豊洲市場'], en: ['Toyosu', 'Toyosu Market'], zh: ['丰洲', '丰洲市场'] }
   },
   imperial_palace: {
     station: '東京', walk_min: 10,
@@ -905,7 +905,11 @@ export const CULTURAL_CATEGORY_NAMES = {
   'テーマパーク': { en: 'Theme park', zh: '主题公园' },
   '展示施設': { en: 'Exhibition facility', zh: '展览设施' },
   'スポーツ施設': { en: 'Sports facility', zh: '体育设施' },
-  '動物園': { en: 'Zoo', zh: '动物园' }
+  '動物園': { en: 'Zoo', zh: '动物园' },
+  '文化施設': { en: 'Cultural facility', zh: '文化设施' },
+  '商店街': { en: 'Shopping street', zh: '商店街' },
+  'フェリーターミナル': { en: 'Ferry terminal', zh: '轮渡码头' },
+  '水上バス乗り場': { en: 'Water bus pier', zh: '水上巴士码头' }
 };
 
 export const DERIVED_CULTURAL_FACILITIES = {};

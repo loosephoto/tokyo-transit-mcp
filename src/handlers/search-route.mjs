@@ -317,7 +317,12 @@ async function searchRouteInner(args, ctx = {}) {
           const transferCandidates = [];
           const fulfilledCount = results.filter(res => res.status === 'fulfilled').length;
           if (fulfilledCount === 0) {
-            throw new Error('All ODPT train information requests failed');
+            const firstErr = results.find(res => res.status === 'rejected')?.reason;
+            if (isAbortError(firstErr, signal)) {
+              odptBreaker.releaseHalfOpenProbe();
+              return { error: 'CANCELLED' };
+            }
+            throw firstErr || new Error('All ODPT train information requests failed');
           }
           for (const res of results) {
             if (res.status === 'rejected') continue;
@@ -346,7 +351,14 @@ async function searchRouteInner(args, ctx = {}) {
           busTransferDetected = fb; busTransferDetail = fd;
           odptBreaker.onSuccess();
           return { delays: allDelays, busTransfer: fb, busTransferDetail: fd, suspendedLineNames: [...suspendedLineNames] };
-        } catch (e) { if (!isInternalError(e)) odptBreaker.onFailure(e); return { error: e.message }; }
+        } catch (e) {
+          if (isAbortError(e, signal)) {
+            odptBreaker.releaseHalfOpenProbe();
+            return { error: 'CANCELLED' };
+          }
+          if (!isInternalError(e)) odptBreaker.onFailure(e);
+          return { error: e.message };
+        }
       })()
     ]);
 
@@ -453,8 +465,11 @@ async function searchRouteInner(args, ctx = {}) {
         const stationDisp = getDisplayStationName(c, userLang);
         // 括弧付き正式キー（例: 入谷（相模線））は表示名に既に路線名が含まれるため併記しない
         if (c.includes('（') || stationDisp.includes('(')) return stationDisp;
-        const lineRefs = AMBIGUOUS_STATION_LINES[routeResult.input] || AMBIGUOUS_STATION_LINES[normalizeStationName(routeResult.input)] || [];
-        const lineName = lineRefs[i] ? getLineDisplayName(lineRefs[i], userLang) : '';
+        // かな入力（「おがわまち」等）でも基準駅候補 c 自体から路線名を引けるようにする
+        const directLineRefs = AMBIGUOUS_STATION_LINES[c];
+        const lineRefs = directLineRefs || AMBIGUOUS_STATION_LINES[routeResult.input] || AMBIGUOUS_STATION_LINES[normalizeStationName(routeResult.input)] || [];
+        const lineRef = directLineRefs ? directLineRefs[0] : lineRefs[i];
+        const lineName = lineRef ? getLineDisplayName(lineRef, userLang) : '';
         if (!lineName) return stationDisp;
         // 言語に応じて括弧を切り替え（en: 半角 / ja・zh: 全角）
         return userLang === 'en' ? `${stationDisp} (${lineName})` : `${stationDisp}（${lineName}）`;

@@ -25,6 +25,15 @@ export function parseTestMode(args) {
     };
   }
   if (explicitTest) {
+    // from と to が両方とも明示されている場合は、ハイフン入り駅名（Shin-Yokohama 等）や
+    // 「から/まで」を含む駅名（からきだ 等）を壊さないよう自然言語再抽出を行わない。
+    if (from && to) {
+      return {
+        from,
+        to,
+        simulatedFailure: String(explicitTest).trim() || '台風'
+      };
+    }
     // 自然言語入力から from/to を抽出（「から」「到」「→」等の区切り）
     const extracted = extractStationsFromNaturalLanguage(combined);
     return {
@@ -39,16 +48,16 @@ export function parseTestMode(args) {
 export function extractStationsFromNaturalLanguage(text) {
   if (!text) return { from: null, to: null };
   // 中国語: 从A到B / 查询从A到B的路线
-  let m = text.match(/从\s*([^\s到]+)\s*到\s*([^\s的]+)/);
+  let m = text.match(/从\s*([^\s到]+?)\s*到\s*([^\s的]+?)(?:的|$|\s)/);
   if (m) return { from: m[1], to: m[2] };
-  // 日本語: AからBまで / AからBへ
-  m = text.match(/([^\sから]+)\s*から\s*([^\sまでへ]+)/);
+  // 日本語: AからBまで / AからBへ（文字クラス否定ではなく非貪欲一致で「はらじゅく」「かまくら」等を壊さない）
+  m = text.match(/([^\s]+?)\s*から\s*([^\s]+?)(?:まで|へ|$|\s)/);
   if (m) return { from: m[1], to: m[2] };
   // 英語: from A to B
   m = text.match(/from\s+([^\s]+)\s+to\s+([^\s]+)/i);
   if (m) return { from: m[1], to: m[2] };
-  // 矢印/ハイフン区切り
-  m = text.match(/([^\s→\-]+)\s*[→\-]\s*([^\s→\-]+)/);
+  // 矢印区切り（ハイフンは Shin-Yokohama 等の駅名内ハイフンと衝突するため前後に空白がある「 - 」のみ対象）
+  m = text.match(/([^\s→]+)\s*(?:→|\s-\s)\s*([^\s→]+)/);
   if (m) return { from: m[1], to: m[2] };
   return { from: null, to: null };
 }

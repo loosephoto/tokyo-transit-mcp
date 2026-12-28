@@ -186,9 +186,10 @@ export function alertsToRunningLines(entities, nowSec = Math.floor(Date.now() / 
   for (const ent of entities) {
     if (!ent || ent.isDeleted || !ent.alert) continue;
     const { alert } = ent;
-    // active_period が指定されており、全期間が終了済み（end < nowSec）のアラートは除外する
+    // active_period が指定されており、全期間が終了済み（end < nowSec）または未開始（start > nowSec）のアラートは除外する
     if (Array.isArray(alert.activePeriods) && alert.activePeriods.length > 0) {
       const hasCurrentOrOpen = alert.activePeriods.some((p) => {
+        if (typeof p.start === 'number' && p.start > 0 && p.start > nowSec) return false;
         if (typeof p.end === 'number' && p.end > 0 && p.end < nowSec) return false;
         return true;
       });

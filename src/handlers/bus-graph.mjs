@@ -270,15 +270,23 @@ export function buildSegmentsFromPath(nodePath, edgePath, adj, busGraph, nonStep
       // end は鉄道区間の終点ノードであり、後続の異モードエッジ edgePath[end] の始点（#136）
       i = end;
     } else if (type === 'community_bus') {
+      const edgeMetaMap = cbStopToBus?._edgeMeta instanceof Map ? cbStopToBus._edgeMeta : null;
+      let activeCands = edgeMetaMap?.get(`${nodePath[i]}\t${nodePath[i + 1]}`) || null;
       let end = i + 1;
       while (end < nodePath.length - 1) {
         const nextType = edgePath?.[end]?.type;
         // 🔴 末尾条件を外す（末尾ノードに達しただけで後続の bus 区間を飲み込んでいた）
-        if (nextType === 'community_bus') end++;
-        else break;
+        if (nextType !== 'community_bus') break;
+        if (edgeMetaMap && activeCands && activeCands.length > 0) {
+          const nextCands = edgeMetaMap.get(`${nodePath[end]}\t${nodePath[end + 1]}`) || [];
+          const shared = activeCands.filter(c => nextCands.some(n => n.bus === c.bus && n.route === c.route));
+          if (shared.length === 0) break; // 異系統へ移るため別セグメントとして分割
+          activeCands = shared;
+        }
+        end++;
       }
       const stops = nodePath.slice(i, end + 1);
-      const meta = cbStopToBus[stops[0]] || cbStopToBus[stops[stops.length - 1]] || {};
+      const meta = (activeCands && activeCands[0]) || cbStopToBus[stops[0]] || cbStopToBus[stops[stops.length - 1]] || {};
       segments.push({
         mode: 'community_bus', fromStop: stops[0], toStop: stops[stops.length - 1], stops,
         bus: meta.bus, municipality: meta.municipality, website: meta.url, route: meta.route, non_step_bus: null

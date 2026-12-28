@@ -51,6 +51,13 @@ export async function searchBusTransfer(fromInput, toInput, vehiclePref, externa
   //   これまでキャンセルしても通信が完走していた（bus 系は内部タイムアウトでしか中断できなかった）。
   const signal = externalSignal ? AbortSignal.any([abortController.signal, externalSignal]) : abortController.signal;
   const abortTimer = setTimeout(() => abortController.abort(new Error('bus transfer fetch timeout')), BUS_TRANSFER_FETCH_TIMEOUT_MS);
+  const needsOdptFetch = !cache.get(cache.busGraph.key) || !cache.get(cache.busTimetable.key) || !cache.get(cache.stationGeo.key);
+  let acquiredProbe = false;
+  let breakerBlocked = false;
+  if (needsOdptFetch) {
+    if (odptBreaker.canExecute()) acquiredProbe = true;
+    else breakerBlocked = true;
+  }
   try {
     const withTimeout = (p, label) => {
       let timer;
@@ -59,14 +66,16 @@ export async function searchBusTransfer(fromInput, toInput, vehiclePref, externa
       });
       return Promise.race([p, timeoutP]).finally(() => clearTimeout(timer));
     };
-    const stationGeoPromise = withTimeout(fetchStationGeo(signal), 'StationGeo');
+    const fetchOpts = breakerBlocked ? {} : { skipBreakerCheck: true };
+    const stationGeoPromise = withTimeout(fetchStationGeo(signal, fetchOpts), 'StationGeo');
     [graphData, ttData, stationGeoMap] = await Promise.all([
-      withTimeout(fetchBusGraph(signal), 'BusroutePattern'),
-      withTimeout(fetchBusTimetable(signal), 'BusTimetable'),
+      withTimeout(fetchBusGraph(signal, fetchOpts), 'BusroutePattern'),
+      withTimeout(fetchBusTimetable(signal, fetchOpts), 'BusTimetable'),
       stationGeoPromise
     ]);
     links = await withTimeout(fetchBusStopStationLinks(500, signal, stationGeoMap), 'BusstopStationLinks');
   } catch (timeoutErr) {
+    if (acquiredProbe) odptBreaker.releaseHalfOpenProbe();
     // 外部キャンセルは「タイムアウトで空データ」にせず、呼び出し側へ伝える
     if (externalSignal?.aborted) {
       const e = new Error('aborted');
@@ -135,23 +144,36 @@ export async function searchBusTransfer(fromInput, toInput, vehiclePref, externa
   // 駅前停留所の系統順をエッジ化し、stations 定義で駅⇔バス停を link で接続。
   const cbGraph = new Map(); // バス停名 → Set(隣接バス停)
   const cbStopToBus = {};    // バス停名 → { bus, municipality, url, route }
+  const cbEdgeMeta = new Map(); // `${a}\t${b}` → [{ bus, municipality, url, route }, ...]
+  const addCbEdgeMeta = (u, v, meta) => {
+    const k = `${u}\t${v}`;
+    if (!cbEdgeMeta.has(k)) cbEdgeMeta.set(k, []);
+    const arr = cbEdgeMeta.get(k);
+    if (!arr.some(m => m.bus === meta.bus && m.route === meta.route)) arr.push(meta);
+  };
   for (const cb of COMMUNITY_BUS_ROUTES) {
     for (const route of cb.routes) {
       // 一方向循環（明示 oneWay または 始点===終点 の環状定義）は順方向エッジのみ張る（#140）
       // 往復運行（始点!==終点）は双方向エッジを張る
       const isOneWay = route.oneWay ?? cb.oneWay ?? (route.stops.length >= 3 && route.stops[0] === route.stops[route.stops.length - 1]);
+      const meta = { bus: cb.bus, municipality: cb.municipality, url: cb.url, route: route.name };
       for (let i = 0; i < route.stops.length - 1; i++) {
         const a = route.stops[i], b = route.stops[i + 1];
         if (!cbGraph.has(a)) cbGraph.set(a, new Set());
         cbGraph.get(a).add(b);
+        addCbEdgeMeta(a, b, meta);
         if (!cbGraph.has(b)) cbGraph.set(b, new Set());
-        if (!isOneWay) cbGraph.get(b).add(a);
+        if (!isOneWay) {
+          cbGraph.get(b).add(a);
+          addCbEdgeMeta(b, a, meta);
+        }
         for (const s of [a, b]) {
-          if (!cbStopToBus[s]) cbStopToBus[s] = { bus: cb.bus, municipality: cb.municipality, url: cb.url, route: route.name };
+          if (!cbStopToBus[s]) cbStopToBus[s] = meta;
         }
       }
     }
   }
+  cbStopToBus._edgeMeta = cbEdgeMeta;
   for (const [s, neighbors] of cbGraph) {
     for (const n of neighbors) addEdge(s, n, 'community_bus');
   }
@@ -318,9 +340,11 @@ export async function searchBus(args, ctx = {}) {
     const parsedTest = parseTestMode({ from: fromInput, to: toInput, '-test': args['-test'], test: args.test, test_mode: args.test_mode });
     const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
     const aiAdvice = await getTransitAdvice(testAdv, userLang);
+    const fromClean = (parsedTest.from ?? fromInput).trim();
+    const toClean = (parsedTest.to ?? toInput).trim();
     // 地震時はバス・トラム・鉄道を含む通常の乗り継ぎ結果を提示せず、安全確保を優先する。
     if (isEarthquakeSimulation(testAdv)) {
-      return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromInput, to: toInput });
+      return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromClean || fromInput, to: toClean || toInput });
     }
     // searchBusTransfer 内で個別APIの障害を縮退処理する。
     // ここで早期 return すると、hard-coded / community-bus フォールバックまで遮断される。

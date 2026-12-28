@@ -4,6 +4,7 @@
  * BUS_STOP_SUFFIX_MAP / WEATHER_TERM_MAP / TRAIN_INFO_TERM_MAP）を import して使用する。
  */
 import { STATION_DISPLAY_NAMES, LINE_DISPLAY_NAMES } from '../data/station-names.mjs';
+import { BUS_STATION_DISPLAY_NAMES } from '../data/bus-station-display-names.mjs';
 import { COMMUNITY_BUS_NAME_MAP, BUS_STOP_SUFFIX_MAP } from '../data/bus-routes.mjs';
 import { WEATHER_TERM_MAP, TRAIN_INFO_TERM_MAP } from '../data/misc.mjs';
 
@@ -38,7 +39,16 @@ export function getDisplayStationName(stationName, userLang) {
 //   重複する表示名キーは先頭の日本語駅名を保持する（既存挙動と同一）。
 const _reverseStationNameMap = { en: new Map(), zh: new Map() };
 const _reverseStationNameLowerEn = new Map();
-for (const [ja, tr] of Object.entries(STATION_DISPLAY_NAMES)) {
+const _railEntries = [];
+const _busOnlyEntries = [];
+for (const entry of Object.entries(STATION_DISPLAY_NAMES)) {
+  const [ja] = entry;
+  // バス停専用キー（「銀座駅前」「大江戸線蔵前駅」等）より純粋な鉄道駅キーを優先して逆引き登録する
+  const isBusStyleKey = Object.hasOwn(BUS_STATION_DISPLAY_NAMES, ja) && /(?:駅前|駅|バス停)$/.test(ja);
+  if (isBusStyleKey) _busOnlyEntries.push(entry);
+  else _railEntries.push(entry);
+}
+for (const [ja, tr] of [..._railEntries, ..._busOnlyEntries]) {
   if (!tr) continue;
   for (const lang of ['en', 'zh']) {
     const v = tr[lang];
@@ -64,26 +74,35 @@ export function reverseStationName(stationName, lang) {
 // 駅名を日本語へ正規化する（英語/中国語入力 → 日本語駅名。変換不能なら元のまま）
 export function toJapaneseStationName(stationName) {
   if (!stationName) return '';
+  const trimmed = String(stationName).trim();
+  const stripped = trimmed.replace(/\s*(Sta\.?|Station|站|駅|站前)$/i, '').trim();
+  // 「Shibuya Station」「横浜站」「藏前站」等の駅接尾辞付き入力は、
+  // バス停専用キー（「渋谷駅前」等）へ吸われる前に接尾辞を落として鉄道駅を優先解決する。
+  if (stripped && stripped !== trimmed) {
+    const zhStripped = reverseStationName(stripped, 'zh');
+    if (zhStripped && !/(?:駅前|駅)$/.test(zhStripped)) return zhStripped;
+    const enStripped = reverseStationName(stripped, 'en');
+    if (enStripped && !/(?:駅前|駅)$/.test(enStripped)) return enStripped;
+    if (/[\u3040-\u30ff]/.test(stripped) || Object.hasOwn(STATION_DISPLAY_NAMES, stripped)) {
+      return stripped;
+    }
+  }
   // 中国語駅名（漢字を含むため CJK 早期 return の前に逆引きする）
-  const zhExact = reverseStationName(stationName, 'zh');
+  const zhExact = reverseStationName(trimmed, 'zh');
   if (zhExact) return zhExact;
   // 既に日本語（かなを含む、または日本語駅名辞書キーそのもの）ならそのまま
-  if (/[\u3040-\u30ff]/.test(stationName) || Object.hasOwn(STATION_DISPLAY_NAMES, stationName)) {
-    return stationName;
+  if (/[\u3040-\u30ff]/.test(trimmed) || Object.hasOwn(STATION_DISPLAY_NAMES, trimmed)) {
+    return trimmed;
   }
-  const stripped = stationName.replace(/\s*(Sta\.?|Station|站|駅|站前)$/i, '').trim();
-  if (stripped && stripped !== stationName) {
+  const en = reverseStationName(trimmed, 'en');
+  if (en) return en;
+  if (stripped && stripped !== trimmed) {
     const zh2 = reverseStationName(stripped, 'zh');
     if (zh2) return zh2;
-    if (/[\u3040-\u30ff]/.test(stripped) || Object.hasOwn(STATION_DISPLAY_NAMES, stripped)) return stationName;
-  }
-  const en = reverseStationName(stationName, 'en');
-  if (en) return en;
-  if (stripped && stripped !== stationName) {
     const en2 = reverseStationName(stripped, 'en');
     if (en2) return en2;
   }
-  return stationName;
+  return trimmed;
 }
 
 export function getLineDisplayName(lineName, userLang) {
@@ -134,13 +153,19 @@ export function getCommunityBusDisplayName(busName, userLang) {
 
 export function getCommunityBusStopDisplayName(stopName, userLang) {
   if (!stopName || userLang === 'ja') return stopName;
+  const direct = BUS_STATION_DISPLAY_NAMES[stopName]?.[userLang] || STATION_DISPLAY_NAMES[stopName]?.[userLang];
+  if (direct) return direct;
   // 「新宿駅西口」→ 駅名「新宿」＋接尾辞「西口」 に分解
   for (const [suffix, trans] of Object.entries(BUS_STOP_SUFFIX_MAP[userLang] || {})) {
     if (stopName.endsWith(suffix)) {
       const stationPart = stopName.slice(0, -suffix.length);
       const stName = stationPart.replace(/駅$/, '');
       const stTrans = getDisplayStationName(stName, userLang);
-      return stTrans + (stationPart.endsWith('駅') ? (userLang === 'en' ? ' Sta.' : '站') : '') + trans;
+      if (userLang === 'en') {
+        const mid = stationPart.endsWith('駅') ? ' Sta.' : '';
+        return `${stTrans}${mid} ${trans}`.replace(/\s{2,}/g, ' ').trim();
+      }
+      return stTrans + (stationPart.endsWith('駅') ? '站' : '') + trans;
     }
   }
   // 接尾辞なし: 駅名のみ
@@ -211,12 +236,16 @@ function getWeatherMatcher(userLang) {
 
 export function translateWeather(text, userLang) {
   if (!text || userLang === 'ja') return text;
+  // 全角数字・小数点（JMA の「１．５メートル」「２３」等）を半角化してから翻訳する
+  const normalizedInput = String(text)
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/．/g, '.');
   const { regex, lookup } = getWeatherMatcher(userLang);
   // 最長一致を優先した一括置換（置換結果が再度翻訳される二重翻訳を防ぐ）
-  let t = regex ? text.replace(regex, matched => {
+  let t = regex ? normalizedInput.replace(regex, matched => {
     const v = lookup.get(matched);
     return v !== undefined ? ` ${v} ` : matched;
-  }) : text;
+  }) : normalizedInput;
   // 全角句読点を英中で自然な形へ（読点→カンマ、句点→ピリオド）
   t = t.replace(/、/g, ', ').replace(/。/g, '. ').replace(/・/g, ' / ');
   // 余分な空白と句読点前の空白を詰める（例: 'thunder rain .' → 'thunder rain.'）
@@ -316,7 +345,7 @@ export function detectLanguage(text) {
   //     「机」は「小机」のように日本語の駅名に使われるため除外する。
   // 🔴 v2.58.12: 日本語と共有する字形（号・選・種）を除外。日本語の「種類」「選択」「一号車」が
   //   zh 判定されていた（実測: 浅草 種類 → zh）。簡体字専用字と、日本語の標準表記に無い繁体字だけを残す。
-  const zhChars = /[场东门银视动关风积灾电涩沪这吗呢很从您请让说时圳廣發檢劃營濟鐵點]/;
+  const zhChars = /[场东门银视动关风积灾电涩沪这吗呢很从您请让说时圳廣發檢劃營濟鐵點站桥滨马岛长冈爱库贺广绳丰园稻驹馆热]/;
   // 中国語の語彙・機能語（地名・交通・天候・機能語を広くカバー）
   //
   // 🔴 v2.58.3: 日本語のランドマーク名（浅草寺・雷門・晴空塔）を語彙リストから削除。
@@ -336,7 +365,7 @@ export function detectLanguage(text) {
     '几点','航班','列车','天气','码头','碼頭','渡轮','轮渡','要多久','多少钱',
     // 交通・地名拡充（中国語ユーザーがよく使う表記。ただし東京/大阪等の大都市名は
     // 日中で表記が共通するため判定シグナルには使わない）
-    '合羽桥','坐巴士','坐车','坐地铁','巴士站',
+    '合羽桥','坐巴士','坐车','坐地铁','巴士站','千叶','秋叶原',
     '公交车','公车','捷运','高铁','火车','怎么去','怎么走','多长时间','多久','几点发车','首班车','末班车',
     '公交','前台','後台','信息','網絡','网络','軟件','软件','硬件','數據','数据','點擊','点击',
     // 繁体字の一般語（日中の漢字が同一のもの。字形では判別できないため語彙で判定）

@@ -29,9 +29,16 @@ function resolveConcurrency() {
 function runOne(relPath) {
   return new Promise((resolve) => {
     const started = performance.now();
+    const childEnv = { ...process.env };
+    // オフライン回帰テストはローカル .env のキーを誤って吸い込んで実 API を叩かないよう、
+    // 明示的に TOKYO_TRANSIT_OFFLINE_ALLOW_NET=1 が指定されない限り API キーを空で固定する。
+    if (process.env.TOKYO_TRANSIT_OFFLINE_ALLOW_NET !== '1') {
+      childEnv.ODPT_API_KEY = '';
+      childEnv.FLIGHT_API_KEY = '';
+    }
     const child = spawn(process.execPath, [relPath], {
       cwd: root,
-      env: { ...process.env },
+      env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

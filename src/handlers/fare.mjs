@@ -7,12 +7,13 @@ import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
 import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName } from '../lib/lang.mjs';
 import { getStationRomanToJa, normalizeStationName } from './search-route.mjs';
+import { resolveStationQueryName } from './route-graph.mjs';
 import axios from 'axios';
 
 export const FARE_STATION_NEGATIVE_TTL = 5 * 60 * 1000; // 取得成功・0件のみ 5分
 
 export async function resolveFareStations(rawName, signal = null, options = {}) {
-  const name = (normalizeStationName(rawName) || rawName || '').trim();
+  const name = (resolveStationQueryName(rawName).stationName || rawName || '').trim();
   if (!name) return [];
   const cacheKey = `${cache.railwayFare.key}:station:${name}`;
   const cached = cache.get(cacheKey);
@@ -99,8 +100,8 @@ export async function searchFare(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const rawFrom = args.from || '';
   const rawTo = args.to || '';
-  const from = normalizeStationName(rawFrom);
-  const to = normalizeStationName(rawTo);
+  const from = resolveStationQueryName(rawFrom).stationName;
+  const to = resolveStationQueryName(rawTo).stationName;
   const fromLang = detectLanguage(rawFrom);
   const toLang = detectLanguage(rawTo);
   const userLang = resolveLang(args) || (fromLang !== 'ja' ? fromLang : (toLang !== 'ja' ? toLang : 'ja'));

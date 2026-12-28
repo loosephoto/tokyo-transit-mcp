@@ -100,9 +100,15 @@ class CircuitBreaker {
 
   onFailure(error) {
     this.halfOpenProbeInFlight = false;
+    // キャンセル（クライアント中断）は API 障害ではない。探査枠だけ解放して失敗計上しない。
+    if (error && (error.name === 'AbortError' || error.name === 'CanceledError' || error.code === 'ERR_CANCELED' || error.code === 'ABORT_ERR')) {
+      return;
+    }
+    // 429 リトライの総予算超過もレート制限由来の一時事象であり、ブレーカー OPEN の原因にしない。
+    if (error?.code === 'RATE_LIMIT_BUDGET_EXCEEDED') return;
     // 401/403 は一時障害ではなくAPIキー・権限設定の問題。設定不備で
-    // 全ODPT機能をCircuit Breaker OPENにしない。
-    const status = error?.response?.status;
+    // 全ODPT機能をCircuit Breaker OPENにしない（cause 経由のラップも含めて判定）。
+    const status = error?.response?.status ?? error?.cause?.response?.status;
     if (status === 401 || status === 403) return;
     // 🔴 v2.58.3: 404/410 は「そのリソースが存在しない」= 恒久的な不在であり、
     // 回復不能。GTFS ファイル（旧 date の期限切れなど）が 404 になるたびに
@@ -315,16 +321,22 @@ function registerCacheShutdown() {
 }
 registerCacheShutdown();
 
+const L1_STALE_MAX_ENTRIES = 500;
+const L1_STALE_TTL_MS = 24 * 60 * 60 * 1000;
+const _l1StaleStore = new Map();
+
 class SyncedCacheMap extends Map {
   deleteMemoryOnly(key) {
     return super.delete(key);
   }
   delete(key) {
     _sqliteKv.delete(key);
+    _l1StaleStore.delete(key);
     return super.delete(key);
   }
   clear() {
     _sqliteKv.clear();
+    _l1StaleStore.clear();
     super.clear();
   }
 }
@@ -342,6 +354,15 @@ const cache = {
         this._store.set(key, c);
         return c.data;
       }
+      // SQLite 無効環境（Node 20 / TOKYO_TRANSIT_SQLITE_CACHE=off）でも障害時 stale フォールバックできるよう L1 stale に退避する。
+      if (!this._sqlite.enabled) {
+        if (_l1StaleStore.has(key)) _l1StaleStore.delete(key);
+        else if (_l1StaleStore.size >= L1_STALE_MAX_ENTRIES) {
+          const oldest = _l1StaleStore.keys().next().value;
+          if (oldest !== undefined) _l1StaleStore.delete(oldest);
+        }
+        _l1StaleStore.set(key, { data: c.data, fetchedAt: c.ts, expiresAt: c.ts + c.ttl });
+      }
       // L1 のみ削除し、L2 の stale フォールバック用スナップショットは保持する。
       this._store.deleteMemoryOnly(key);
     }
@@ -357,7 +378,21 @@ const cache = {
     return null;
   },
   getStale(key) {
-    return this._sqlite.getStale(key);
+    const l2 = this._sqlite.getStale(key);
+    if (l2) return l2;
+    const now = Date.now();
+    const c = this._store.get(key);
+    if (c !== undefined) {
+      return { data: c.data, fetchedAt: c.ts, expiresAt: c.ts + c.ttl, stale: now >= c.ts + c.ttl };
+    }
+    const s = _l1StaleStore.get(key);
+    if (s !== undefined) {
+      if (now - s.fetchedAt < L1_STALE_TTL_MS) {
+        return { data: s.data, fetchedAt: s.fetchedAt, expiresAt: s.expiresAt, stale: true };
+      }
+      _l1StaleStore.delete(key);
+    }
+    return null;
   },
   set(key, data, ttlMs) {
     // #93: 上限超過時は最古エントリ（挿入順の先頭）を O(1) で逐出（LRU近似）。

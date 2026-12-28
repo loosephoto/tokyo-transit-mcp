@@ -217,7 +217,7 @@ odpt:Railway:TokyoMetro.{路線名}
 
 - ✅ 全14ツールの `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`）を `src/index.mjs` で注入済み（#103/#109 対応完了）。静的データのみを返す 2 ツール（`list_transit_operators`・`list_community_buses`）は `openWorldHint: false`、その他 12 ツールは `true`。
 - ✅ MIT `LICENSE` 追加・依存関係のOSV再監査・`tests/` 配下のMCPツール自動テスト（`tests/tools-list.test.mjs`・`tests/handlers-basic.test.mjs`）は #109 で対応完了。`npm test` に統合済み。
-- 現行の依存関係は `package.json` を正とする（`@modelcontextprotocol/sdk` ^1.32.3、`axios` ^1.23.0、`adm-zip` ^0.6.0、`dotenv` ^17.4.2、`zod` ^4.6.7）。`npm audit` の結果だけでOSV判定を代替せず、package.json / package-lock.json の実バージョンを対象に再監査する。
+- 現行の依存関係は `package.json` を正とする（`@modelcontextprotocol/sdk` ^1.32.3、`axios` ^1.23.0、`adm-zip` ^0.6.3、`dotenv` ^17.4.2、`zod` ^4.6.7）。`npm audit` の結果だけでOSV判定を代替せず、package.json / package-lock.json の実バージョンを対象に再監査する。
 - ✅ `capabilities` に `logging: {}` を宣言し、ツール呼び出しの開始・完了・失敗を `sendLoggingMessage` で通知（#104 対応完了）。未接続・未対応クライアントでは無視される。`tests/tools-list.test.mjs` で `server.server.getCapabilities().logging` を検証。
 - ✅ サーバーは McpServer + registerTool 方式（#102 対応完了）。低レベル Server + 手動 ListTools/CallTool ハンドラ + switch は廃止。各ツールの inputSchema は zod スキーマ（zod 4.x）。SDK が tools/list の JSON Schema を自動生成し、additionalProperties:false と required を自動付与する。`applyInputSchemaConstraints` は廃止（#106 対応完了）。
 - ⚠️ この SDK バージョンでは registerTool は入力パラメータの zod 検証を**自動実行しない**（count:99 が通った）。制約は tools/list の JSON Schema に反映されクライアントに提示されるが、サーバー側での強制はハンドラ内で行う（従来の低レベル Server と同じ挙動）。
@@ -228,4 +228,4 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
-過去の変更履歴は [CHANGELOG.md](./CHANGELOG.md) および [GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases) を参照してください（最新: v2.58.48）。
+過去の変更履歴は [CHANGELOG.md](./CHANGELOG.md) および [GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases) を参照してください（最新: v2.58.49）。

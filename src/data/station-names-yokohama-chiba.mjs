@@ -187,7 +187,7 @@ export const STATION_NAME_YOKOHAMA_CHIBA = {
   'Ofuna': '大船',
   'Totsuka': '戸塚',
   'Kurihama': '久里浜',
-  'Yokosuka': '横須賀中央',
+  'Yokosuka': '横須賀',
   'Yokohama': '横浜',
   'Higashi-Kanagawa': '東神奈川',
   'Shin-Koyasu': '新子安',

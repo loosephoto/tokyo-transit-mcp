@@ -4,6 +4,7 @@
  * 依存方向: route-format → route-graph / data / lib
  */
 import { COMMUNITY_BUS_STATION_ACCESS } from '../data/bus-routes.mjs';
+import { getMunicipalityDisplayName } from '../data/municipality-names.mjs';
 import { LIMITED_EXPRESS_STATION_GUIDE } from '../data/misc.mjs';
 import { getDisplayStationName, getCommunityBusDisplayName, getCommunityBusStopDisplayName } from '../lib/lang.mjs';
 import { normalizeStationName, findLimitedExpressStation, detectPrivateExpressOperator } from './route-graph.mjs';
@@ -95,7 +96,7 @@ export function buildCommunityBusAccessBlock(stationInput, userLang) {
     station: getDisplayStationName(hit.station, userLang),
     buses: hit.entries.map(e => ({
       bus: getCommunityBusDisplayName(e.bus, userLang),
-      municipality: e.municipality,
+      municipality: getMunicipalityDisplayName(e.municipality, userLang),
       stop: getCommunityBusStopDisplayName(e.stop, userLang),
       url: e.url,
       barrier_free_note: userLang === 'en'
@@ -200,7 +201,10 @@ export function buildDisplayText(payload, lang) {
         const nm = (st.name || st.port || st.station || '');
         const rawD = st.distance_m ?? st.distance;
         const d = typeof rawD === 'number' ? `${rawD}m` : (rawD || '');
-        add(`・${nm}${d ? ` (${d})` : ''}`);
+        const bikes = typeof st.bikes_available === 'number'
+          ? (L === 'en' ? `, ${st.bikes_available} bikes` : L === 'zh' ? `、可借${st.bikes_available}辆` : `・貸出可能${st.bikes_available}台`)
+          : '';
+        add(`・${nm}${d ? ` (${d}${bikes})` : (bikes ? ` (${bikes.replace(/^[、・,\s]+/, '')})` : '')}`);
       }
     }
     if (c.caution) add(c.caution);
@@ -236,7 +240,8 @@ export function buildDisplayText(payload, lang) {
       if (cb.station) add(cb.station);
       for (const b of cb.buses || []) {
         const parts = [b.bus, b.municipality, b.stop].filter(Boolean).join(' / ');
-        if (parts) add(`・${parts}`);
+        const link = b.url ? ` (${b.url})` : '';
+        if (parts) add(`・${parts}${link}`);
       }
       if (cb.timetable_note) add(cb.timetable_note);
     }

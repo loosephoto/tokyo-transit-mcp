@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import { openSqliteDb, resolveDefaultDbPath, toPlainRow } from './sqlite-store.mjs';
 import { getJstDateStr, validateFlightDate } from './time.mjs';
+import { isHolidayScheduleDate } from './jp-holidays.mjs';
 import { haversineM } from './geo.mjs';
 
 const SCHEMA_VERSION = 1;
@@ -74,8 +75,18 @@ export function resolveActiveServiceIds(calendarRows, calendarDatesMap, options 
       if (explicitCalendar === 'Weekday' && isWd) active.add(row.service_id);
       if (explicitCalendar === 'SaturdayHoliday' && isWe) active.add(row.service_id);
     }
-    if (!hasCalendar && hasCalendarDates) {
-      const exceptions = calendarDatesMap.get(compact) || [];
+    const exceptions = hasCalendarDates ? (calendarDatesMap.get(compact) || []) : [];
+    const dateIsHoliday = isHolidayScheduleDate(dateStr);
+    const dateMatchesExplicit = (explicitCalendar === 'SaturdayHoliday' && dateIsHoliday)
+      || (explicitCalendar === 'Weekday' && !dateIsHoliday);
+    if (hasCalendar) {
+      // calendar.txt がある場合も、指定日の calendar_dates.txt 運休除外（exception_type=2）を反映する
+      for (const ex of exceptions) {
+        if (ex.exception_type === '2') active.delete(ex.service_id);
+        else if (ex.exception_type === '1' && dateMatchesExplicit) active.add(ex.service_id);
+      }
+    } else if (hasCalendarDates && dateMatchesExplicit) {
+      // calendar_dates.txt 単独フィードでは要求カレンダー種別と指定日の種別が一致するときのみ採用する
       for (const ex of exceptions) {
         if (ex.exception_type === '1') active.add(ex.service_id);
       }
@@ -308,6 +319,8 @@ export class GtfsSqliteIndex {
     now = Date.now(),
   } = {}) {
     if (!this._handle || !feedId || !zipSha256) return false;
+    // 空・構造異常 ZIP（0 停留所かつ 0 レコード）は索引化せずエラー扱いとし「該当なし」固定化を防ぐ
+    if (stops.length === 0 && records.length === 0) return false;
     const db = this._handle.db;
     const effectiveStaleTtl = Number.isFinite(staleTtlMs) && staleTtlMs >= ttlMs
       ? staleTtlMs
@@ -421,7 +434,7 @@ export class GtfsSqliteIndex {
     }
   }
 
-  searchStops(query, { feedPrefix = 'bus:', limit = 30 } = {}) {
+  searchStops(query, { feedPrefix = 'bus:', limit = 30, now = Date.now() } = {}) {
     if (!this._handle) return [];
     const trimmed = String(query ?? '').trim();
     if (!trimmed) return [];
@@ -433,22 +446,24 @@ export class GtfsSqliteIndex {
           SELECT s.feed_id, s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
           FROM gtfs_stops_fts f
           JOIN gtfs_stops s ON s.feed_id = f.feed_id AND s.stop_id = f.stop_id
-          WHERE gtfs_stops_fts MATCH ? AND s.feed_id LIKE ? ESCAPE '\\'
+          JOIN gtfs_feeds fd ON fd.feed_id = s.feed_id
+          WHERE gtfs_stops_fts MATCH ? AND s.feed_id LIKE ? ESCAPE '\\' AND fd.stale_until > ?
           ORDER BY CASE WHEN s.stop_name = ? THEN 0 WHEN s.stop_name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,
                    LENGTH(s.stop_name) ASC
           LIMIT ?
-        `).all(escapeFtsPhrase(trimmed), likeFeed, trimmed, `${escapeLike(trimmed)}%`, maxRows);
+        `).all(escapeFtsPhrase(trimmed), likeFeed, now, trimmed, `${escapeLike(trimmed)}%`, maxRows);
         return rows.map(toPlainRow);
       }
       const esc = escapeLike(trimmed);
       const rows = this._handle.db.prepare(`
-        SELECT feed_id, stop_id, stop_name, stop_lat, stop_lon
-        FROM gtfs_stops
-        WHERE feed_id LIKE ? ESCAPE '\\' AND stop_name LIKE ? ESCAPE '\\'
-        ORDER BY CASE WHEN stop_name = ? THEN 0 WHEN stop_name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,
-                 LENGTH(stop_name) ASC
+        SELECT s.feed_id, s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
+        FROM gtfs_stops s
+        JOIN gtfs_feeds fd ON fd.feed_id = s.feed_id
+        WHERE s.feed_id LIKE ? ESCAPE '\\' AND fd.stale_until > ? AND s.stop_name LIKE ? ESCAPE '\\'
+        ORDER BY CASE WHEN s.stop_name = ? THEN 0 WHEN s.stop_name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,
+                 LENGTH(s.stop_name) ASC
         LIMIT ?
-      `).all(likeFeed, `%${esc}%`, trimmed, `${esc}%`, maxRows);
+      `).all(likeFeed, now, `%${esc}%`, trimmed, `${esc}%`, maxRows);
       return rows.map(toPlainRow);
     } catch (err) {
       console.warn(`[gtfs-index] searchStops failed (${err?.message || err})`);
@@ -456,7 +471,7 @@ export class GtfsSqliteIndex {
     }
   }
 
-  getRoutesForStop(stopName, { feedPrefix = 'bus:', limit = 30 } = {}) {
+  getRoutesForStop(stopName, { feedPrefix = 'bus:', limit = 30, now = Date.now() } = {}) {
     if (!this._handle) return [];
     const raw = String(stopName ?? '').trim();
     if (!raw) return [];
@@ -468,11 +483,12 @@ export class GtfsSqliteIndex {
         SELECT rs.feed_id, rs.route_id, r.short_name, r.long_name, r.origin_stop, r.dest_stop, rs.stop_sequence
         FROM gtfs_route_stops rs
         JOIN gtfs_routes r ON r.feed_id = rs.feed_id AND r.route_id = rs.route_id
-        WHERE rs.feed_id LIKE ? ESCAPE '\\'
+        JOIN gtfs_feeds fd ON fd.feed_id = rs.feed_id
+        WHERE rs.feed_id LIKE ? ESCAPE '\\' AND fd.stale_until > ?
           AND (rs.stop_name = ? OR REPLACE(REPLACE(rs.stop_name, ' ', ''), '　', '') = ?)
         ORDER BY rs.feed_id ASC, r.short_name ASC, rs.stop_sequence ASC
         LIMIT ?
-      `).all(likeFeed, raw, norm, maxRows);
+      `).all(likeFeed, now, raw, norm, maxRows);
       return rows.map(toPlainRow);
     } catch (err) {
       console.warn(`[gtfs-index] getRoutesForStop failed (${err?.message || err})`);
@@ -480,7 +496,7 @@ export class GtfsSqliteIndex {
     }
   }
 
-  findNearbyStops(lat, lon, radiusM = 1000, { feedPrefix = 'bus:', limit = 10 } = {}) {
+  findNearbyStops(lat, lon, radiusM = 1000, { feedPrefix = 'bus:', limit = 10, now = Date.now() } = {}) {
     if (!this._handle) return [];
     const latNum = Number(lat);
     const lonNum = Number(lon);
@@ -494,12 +510,13 @@ export class GtfsSqliteIndex {
     const maxRows = Math.max(1, Math.min(200, Number(limit) || 10));
     try {
       const candidates = this._handle.db.prepare(`
-        SELECT feed_id, stop_id, stop_name, stop_lat, stop_lon
-        FROM gtfs_stops
-        WHERE feed_id LIKE ? ESCAPE '\\'
-          AND stop_lat BETWEEN ? AND ?
-          AND stop_lon BETWEEN ? AND ?
-      `).all(likeFeed, latNum - dLat, latNum + dLat, lonNum - dLon, lonNum + dLon);
+        SELECT s.feed_id, s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
+        FROM gtfs_stops s
+        JOIN gtfs_feeds fd ON fd.feed_id = s.feed_id
+        WHERE s.feed_id LIKE ? ESCAPE '\\' AND fd.stale_until > ?
+          AND s.stop_lat BETWEEN ? AND ?
+          AND s.stop_lon BETWEEN ? AND ?
+      `).all(likeFeed, now, latNum - dLat, latNum + dLat, lonNum - dLon, lonNum + dLon);
       const scored = [];
       for (const raw of candidates) {
         const c = toPlainRow(raw);
@@ -542,6 +559,9 @@ export class GtfsSqliteIndex {
     const routeEntries = Object.entries(parsed.routeNames || {});
     const stopEntries = Object.entries(parsed.stopIdToName || {});
     const tripEntries = Object.entries(parsed.tripInfo || {});
+    const stopTimeEntries = Object.entries(parsed.stopTimesByStop || {});
+    // 空・構造異常 ZIP は索引化しない（6時間「該当なし」固定化を防ぐ）
+    if (stopEntries.length === 0 || stopTimeEntries.length === 0) return false;
     const calendarRows = parsed.calendar || [];
     const calendarDates = parsed.calendarDates instanceof Map ? parsed.calendarDates : new Map();
 

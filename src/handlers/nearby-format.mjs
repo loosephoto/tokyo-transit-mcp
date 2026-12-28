@@ -39,13 +39,14 @@ export function radiusLadder(baseM) {
 }
 
 // 内蔵駅座標マップ（本辞書優先・EXTRA は欠落のみ）。ODPT の生値があれば上書き・補完する。
+// STATION_TO_LINES に実在する鉄道駅のみを取り込み、フェリー港（大島（伊豆大島）・日の出桟橋等）や旧表記キーの混入を防ぐ。
 export function buildStationGeoMap(odptGeo) {
   const map = {};
   for (const [k, c] of Object.entries(STATION_COORDS)) {
-    if (c && typeof c.lat === 'number' && typeof c.lon === 'number') map[k] = { lat: c.lat, lon: c.lon };
+    if (STATION_TO_LINES[k] && c && typeof c.lat === 'number' && typeof c.lon === 'number') map[k] = { lat: c.lat, lon: c.lon };
   }
   for (const [k, c] of Object.entries(STATION_COORDS_EXTRA)) {
-    if (!map[k] && Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number') {
+    if (!map[k] && STATION_TO_LINES[k] && Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number') {
       map[k] = { lat: c[0], lon: c[1] };
     }
   }

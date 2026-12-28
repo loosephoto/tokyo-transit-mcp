@@ -122,5 +122,5 @@ export function redactApiSecrets(text) {
     .replace(/((?:acl(?::|%3A)consumerKey|access_key|api_key|apikey)=)([^&\s"']+)/gi, '$1[REDACTED]')
     .replace(/("(?:acl:consumerKey|access_key|api_key|apikey)"\s*:\s*")([^"]+)(")/gi, '$1[REDACTED]$3')
     .replace(/(x-api-key\s*:\s*)([^\s,"']+)/gi, '$1[REDACTED]')
-    .replace(/(Bearer\s+)[A-Za-z0-9._\-]{8,}/gi, '$1[REDACTED]');
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]');
 }

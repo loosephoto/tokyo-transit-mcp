@@ -11,6 +11,7 @@ import { getMunicipalityDisplayName } from '../data/municipality-names.mjs';
 import { getParams, jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getLineDisplayName, getDisplayLineName, getCommunityBusDisplayName } from '../lib/lang.mjs';
 import { normalizeStationName, getDestinationCulturalFacilities, STATION_TO_LINES } from './search-route.mjs';
+import { resolveStationQueryName } from './route-graph.mjs';
 import axios from 'axios';
 
 // 事業者ID→路線名プレフィックス（getOperatorRoutes の路線名→事業者逆引き・内蔵グラフ補完に使用）
@@ -128,7 +129,7 @@ function buildInternalOperatorFallback(opId, opKey, opMeta, userLang, degradedRe
 export async function getStationInfo(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const rawStation = args.station_name || '';
-  const stationName = normalizeStationName(rawStation);
+  const { stationName } = resolveStationQueryName(rawStation);
   const opResolved = resolveStationOperator(args.operator);
   const operator = opResolved.opId;
   const userLang = resolveLang(args) || detectLanguage(rawStation) || 'ja';
@@ -192,8 +193,19 @@ export async function getStationInfo(args, ctx = {}) {
       detected_language: userLang,
       station: displayStation,
       operator: opResolved.specified ? opResolved.key : undefined,
-      // 🔴 results[].name も表示言語に合わせる（station は翻訳されるが results は生値のままだった）
-      results: stations.map(s => ({ id: (s?.['@id'] || '').replace('odpt:Station:', ''), name: getDisplayStationName(s?.['dc:title'], userLang), code: s?.['odpt:stationCode'] })),
+      // 🔴 results[].name も表示言語に合わせ、owl:sameAs 由来 ID と路線・事業者を含める
+      results: stations.map(s => {
+        const rawId = s?.['owl:sameAs'] || s?.['@id'] || '';
+        const rwRaw = (s?.['odpt:railway'] || '').replace(/^odpt[.:]Railway:/, '');
+        const opRaw = (s?.['odpt:operator'] || '').replace(/^odpt[.:]Operator:/, '');
+        return {
+          id: rawId.replace(/^odpt[.:]Station:/, ''),
+          name: getDisplayStationName(s?.['dc:title'], userLang),
+          code: s?.['odpt:stationCode'],
+          ...(rwRaw ? { line: rwRaw } : {}),
+          ...(opRaw ? { operator: opRaw } : {})
+        };
+      }),
       // 駅周辺の文化施設（search_route と同じ自動選出ルーチン: LANDMARK_DEFS + 明示定義）
       cultural_facilities: getDestinationCulturalFacilities(stationName, userLang).length
         ? getDestinationCulturalFacilities(stationName, userLang)
@@ -202,7 +214,10 @@ export async function getStationInfo(args, ctx = {}) {
       gov_facility_search_support: buildGovFacilitySearchSupport(null, userLang, displayStation)
     });
   } catch (error) {
-    if (isAbortError(error, signal)) return cancelledResponse(userLang);
+    if (isAbortError(error, signal)) {
+      odptBreaker.releaseHalfOpenProbe();
+      return cancelledResponse(userLang);
+    }
     // ODPTが認証/API障害中でも、内蔵グラフにある駅（operator指定時は該当事業者のみ）は案内を継続する。
     const localFallback = buildInternalStationFallback(stationName, userLang, opResolved);
     if (localFallback) {
@@ -214,8 +229,9 @@ export async function getStationInfo(args, ctx = {}) {
   }
 }
 
-export async function listCommunityBuses(args) {
+export async function listCommunityBuses(args, ctx = {}) {
   const userLang = resolveLang(args) || 'ja';
+  if (isAbortError(null, ctx?.signal)) return cancelledResponse(userLang);
   const sorted = [...TOKYO_COMMUNITY_BUSES].sort((a, b) => a.municipality.localeCompare(b.municipality, 'ja'));
   return jsonResponse({
     status: "SUCCESS",
@@ -238,8 +254,9 @@ export async function listCommunityBuses(args) {
   });
 }
 
-export async function listTransitOperators(args) {
+export async function listTransitOperators(args, ctx = {}) {
   const userLang = resolveLang(args) || 'ja';
+  if (isAbortError(null, ctx?.signal)) return cancelledResponse(userLang);
   const typeFilter = args?.type_filter || 'all';
   const tl = { ja: { rail: '鉄道', agt: 'AGT', monorail: 'モノレール', tram: '路面電車', bus: '路線バス', ferry: '水上バス・フェリー' }, en: { rail: 'Railway', agt: 'AGT', monorail: 'Monorail', tram: 'Tram', bus: 'Bus', ferry: 'Water bus / Ferry' }, zh: { rail: '铁路', agt: 'AGT', monorail: '单轨电车', tram: '路面电车', bus: '路线巴士', ferry: '水上巴士、渡轮' } }[userLang] || {};
   const seenIds = new Set();
@@ -256,7 +273,10 @@ export async function listTransitOperators(args) {
 
 export async function getOperatorRoutes(args, ctx = {}) {
   const signal = ctx?.signal || null;
-  const userLang = resolveLang(args) || 'ja'; const opKey = args.operator_name;
+  const userLang = resolveLang(args) || 'ja';
+  const rawOpKey = String(args.operator_name || '').trim();
+  const opKey = rawOpKey;
+  const opKeyLower = rawOpKey.toLowerCase();
   if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const unknownOpMsg = (k) => userLang === 'en'
     ? `Unknown operator: ${k}. Check available keys with list_transit_operators.`
@@ -272,12 +292,14 @@ export async function getOperatorRoutes(args, ctx = {}) {
     return jsonResponse(buildErrorResponse('INVALID_INPUT', emptyMsg, { userLang }));
   }
   let opId, opMeta;
-  const normKey = RAILWAY_NAME_MAP[opKey] || opKey;
+  const normKey = RAILWAY_NAME_MAP[opKey] || RAILWAY_NAME_MAP[opKeyLower] || opKey;
   if (NON_RAIL_OPERATORS[opKey]) { opMeta = NON_RAIL_OPERATORS[opKey]; opId = opMeta.id; }
+  else if (NON_RAIL_OPERATORS[opKeyLower]) { opMeta = NON_RAIL_OPERATORS[opKeyLower]; opId = opMeta.id; }
   else if (OPERATOR_MAP[opKey]) { opId = OPERATOR_MAP[opKey]; opMeta = { type: 'rail' }; }
+  else if (OPERATOR_MAP[opKeyLower]) { opId = OPERATOR_MAP[opKeyLower]; opMeta = { type: 'rail' }; }
   else if (OPERATOR_MAP[normKey]) { opId = OPERATOR_MAP[normKey]; opMeta = { type: 'rail' }; }
-  else if (RAILWAY_NAME_MAP[opKey]) {
-    const nk = RAILWAY_NAME_MAP[opKey];
+  else if (RAILWAY_NAME_MAP[opKey] || RAILWAY_NAME_MAP[opKeyLower]) {
+    const nk = RAILWAY_NAME_MAP[opKey] || RAILWAY_NAME_MAP[opKeyLower];
     if (OPERATOR_MAP[nk]) { opId = OPERATOR_MAP[nk]; opMeta = { type: 'rail' }; }
     // 路線名（例: 東武伊勢崎線・東武野田線）から事業者を逆引き。
     // アーバンパークライン→東武野田線 のように RAILWAY_NAME_MAP の値が路線名の場合、
@@ -291,15 +313,30 @@ export async function getOperatorRoutes(args, ctx = {}) {
   }
   // list_transit_operators が表示する id（例: Toei, MIR, TWR, TokyoMonorail）でも解決可能に。
   // OPERATOR_MAP の id（Toei = 都営地下鉄）を NON_RAIL_OPERATORS（toden: id='Toei'）より先に照合する。
-  else if (Object.values(OPERATOR_MAP).some(id => (id || '').toLowerCase() === opKey.toLowerCase())) {
-    opId = Object.values(OPERATOR_MAP).find(id => (id || '').toLowerCase() === opKey.toLowerCase());
+  else if (Object.values(OPERATOR_MAP).some(id => (id || '').toLowerCase() === opKeyLower)) {
+    opId = Object.values(OPERATOR_MAP).find(id => (id || '').toLowerCase() === opKeyLower);
     opMeta = { type: 'rail' };
   }
-  else if (Object.values(NON_RAIL_OPERATORS).some(op => (op.id || '').toLowerCase() === opKey.toLowerCase())) {
-    opMeta = Object.values(NON_RAIL_OPERATORS).find(op => (op.id || '').toLowerCase() === opKey.toLowerCase());
+  else if (Object.values(NON_RAIL_OPERATORS).some(op => (op.id || '').toLowerCase() === opKeyLower)) {
+    opMeta = Object.values(NON_RAIL_OPERATORS).find(op => (op.id || '').toLowerCase() === opKeyLower);
     opId = opMeta.id;
   }
   else return jsonResponse(buildErrorResponse('INVALID_INPUT', unknownOpMsg(opKey), { userLang }));
+  // バス・フェリー事業者は get_operator_routes（odpt:Railway）対象外のため専用ツールへ誘導する
+  if (opMeta?.type === 'bus' || opMeta?.type === 'ferry') {
+    const redirectMsg = opMeta.type === 'bus'
+      ? (userLang === 'en'
+        ? `Operator "${opKey}" is a bus operator and not supported by get_operator_routes. Please use search_bus or list_community_buses instead.`
+        : userLang === 'zh'
+          ? `运营商「${opKey}」为公交运营商，get_operator_routes 不支持查询，请改用 search_bus 或 list_community_buses。`
+          : `事業者「${opKey}」はバス事業者のため get_operator_routes の対象外です。search_bus / list_community_buses をご利用ください。`)
+      : (userLang === 'en'
+        ? `Operator "${opKey}" is a ferry operator and not supported by get_operator_routes. Please use list_ferry_ports or search_ferry instead.`
+        : userLang === 'zh'
+          ? `运营商「${opKey}」为渡轮运营商，get_operator_routes 不支持查询，请改用 list_ferry_ports 或 search_ferry。`
+          : `事業者「${opKey}」はフェリー事業者のため get_operator_routes の対象外です。list_ferry_ports / search_ferry をご利用ください。`);
+    return jsonResponse(buildErrorResponse('INVALID_INPUT', redirectMsg, { userLang, operator: opKey }));
+  }
   if (!odptBreaker.canExecute()) {
     // 🔴 v2.58.41: ODPT ブレーカー OPEN 時は内蔵 RAILWAY_LINES から路線一覧を組み立てて返す
     return buildInternalOperatorFallback(opId, opKey, opMeta, userLang, 'ODPT_BREAKER_OPEN')
@@ -393,7 +430,10 @@ export async function getOperatorRoutes(args, ctx = {}) {
     });
     return jsonResponse({ status: "SUCCESS", detected_language: userLang, operator_name: opKey, type: opMeta.type, routes: cleanRoutes, total_routes: cleanRoutes.length, website: opMeta.website || null });
   } catch (error) {
-    if (isAbortError(error, signal)) return cancelledResponse(userLang);
+    if (isAbortError(error, signal)) {
+      odptBreaker.releaseHalfOpenProbe();
+      return cancelledResponse(userLang);
+    }
     // 🔴 #95: 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針との整合）。
     if (!isInternalError(error)) odptBreaker.onFailure(error);
     // 🔴 v2.58.10: ODPT が落ちても内蔵 RAILWAY_LINES から事業者の路線一覧を組み立てて返す。

@@ -11,6 +11,7 @@ import { normalizeOvernightTime, timeToSortMinutes, getJstDateStr, validateFligh
 import { isHolidayScheduleDate } from '../lib/jp-holidays.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getDisplayLineName, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { normalizeStationName, getStationRomanToJa } from './search-route.mjs';
+import { resolveStationQueryName } from './route-graph.mjs';
 import { getToeiGtfsStationTimetable } from '../lib/toei-gtfs-timetable.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
 import { isEarthquakeSimulation, buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
@@ -40,6 +41,32 @@ export function parseAfterMinutes(afterStr) {
   if (h < 0 || h > 27 || min < 0 || min > 59) return null;
   const effectiveHour = h < 4 ? h + 24 : h;
   return effectiveHour * 60 + min;
+}
+
+/**
+ * 都営 GTFS フォールバックの方面別行（departure_time がカンマ連結文字列）を
+ * 1便1要素へ展開し、after フィルタと深夜帯 24:xx 正規化を適用する。
+ */
+function expandToeiGtfsRows(rows, afterMinutes = null) {
+  const expanded = [];
+  for (const row of (rows || [])) {
+    const parts = String(row.departure_time || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const rawTime of parts) {
+      const mins = parseAfterMinutes(rawTime);
+      if (afterMinutes !== null && (mins === null || mins < afterMinutes)) continue;
+      expanded.push({
+        railway: row.railway,
+        destination: row.destination,
+        departure_time: normalizeOvernightTime(rawTime),
+        _sortMin: mins ?? Number.MAX_SAFE_INTEGER,
+      });
+    }
+  }
+  expanded.sort((a, b) => a._sortMin - b._sortMin || String(a.railway || '').localeCompare(String(b.railway || ''), 'ja'));
+  return expanded;
 }
 
 /**
@@ -226,8 +253,8 @@ export async function getTimetableRailways(signal = null) {
 export async function getTimetable(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const rawStation = args.station_name || '';
-  const stationName = normalizeStationName(rawStation);
-  const railwayFilter = args.railway || null;
+  const { stationName, lineHint } = resolveStationQueryName(rawStation);
+  const railwayFilter = args.railway || lineHint || null;
   // #82: calendar（Weekday / SaturdayHoliday）引数と検索日（YYYY-MM-DD）を追加。
   // 未指定時は当日の曜日で自動判定。
   const calendarArg = args.calendar || null;
@@ -514,19 +541,16 @@ export async function getTimetable(args, ctx = {}) {
       const gtfsTTFiltered = await getToeiGtfsStationTimetable(stationName, {
         date: serviceDate || getJstDateStr(),
         calendar: calendarArg ? targetCalendar : null,
-        gtfsData: ctx?._toeiGtfsData
+        gtfsData: ctx?._toeiGtfsData,
+        signal
       });
       if (gtfsTTFiltered) {
         const rfNorm = String(railwayFilter).replace(/[\s・]/g, '').replace(/線$/, '');
-        const matchedGtfs = gtfsTTFiltered.filter(l => {
+        const lineMatched = gtfsTTFiltered.filter(l => {
           const ln = String(l.railway || '').replace(/[\s・]/g, '').replace(/線$/, '');
-          if (!ln || !rfNorm || !(ln.includes(rfNorm) || rfNorm.includes(ln))) return false;
-          if (afterMinutes !== null) {
-            const lm = parseAfterMinutes(l.departure_time);
-            if (lm === null || lm < afterMinutes) return false;
-          }
-          return true;
+          return Boolean(ln && rfNorm && (ln.includes(rfNorm) || rfNorm.includes(ln)));
         });
+        const matchedGtfs = expandToeiGtfsRows(lineMatched, afterMinutes);
         if (matchedGtfs.length > 0) {
           const gtfsGrouped = {};
           for (const l of matchedGtfs) {
@@ -570,15 +594,11 @@ export async function getTimetable(args, ctx = {}) {
       const gtfsTT = await getToeiGtfsStationTimetable(stationName, {
         date: serviceDate || getJstDateStr(),
         calendar: calendarArg ? targetCalendar : null,
-        gtfsData: ctx?._toeiGtfsData
+        gtfsData: ctx?._toeiGtfsData,
+        signal
       });
       if (gtfsTT) {
-        const gtfsFiltered = afterMinutes !== null
-          ? gtfsTT.filter(l => {
-              const lm = parseAfterMinutes(l.departure_time);
-              return lm !== null && lm >= afterMinutes;
-            })
-          : gtfsTT;
+        const gtfsFiltered = expandToeiGtfsRows(gtfsTT, afterMinutes);
         if (gtfsFiltered.length > 0) {
           const gtfsGrouped = {};
           for (const l of gtfsFiltered) {

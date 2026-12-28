@@ -99,6 +99,7 @@ export async function fetchAllBuses(userLang, signal = undefined) {
     }
     return { merged, okCount: 0, failCount: BUS_OPERATORS.length, hcCount, degraded: true };
   }
+  const acquiredProbe = true;
   // 全バス事業者を並列取得してマージ（1社でも失敗しても他社は維持）
   const results = await Promise.allSettled(
     BUS_OPERATORS.map(op =>
@@ -139,7 +140,7 @@ export async function fetchAllBuses(userLang, signal = undefined) {
   // （odpt:Bus リアルタイム便のレコードは merged に残したまま、停名レコードを追加マージする）
   if (okCount > 0) {
     try {
-      const { patterns } = await fetchBusGraph(signal);
+      const { patterns } = await fetchBusGraph(signal, { skipBreakerCheck: true });
       const stopMap = new Map(); // stopName -> { operator, label }
       for (const p of patterns) {
         const opMeta = BUS_OPERATORS.find(o => o.id === p.operator);
@@ -167,7 +168,10 @@ export async function fetchAllBuses(userLang, signal = undefined) {
       }
       console.log(`[Bus] odpt:Bus empty — BusroutePattern fallback added ${stopMap.size} bus stops`);
     } catch (e) {
-      if (isAbortError(e, signal)) throw e;
+      if (isAbortError(e, signal)) {
+        if (acquiredProbe) odptBreaker.releaseHalfOpenProbe();
+        throw e;
+      }
       console.log(`[Bus] BusroutePattern fallback failed: ${e.message}`);
     }
   }
@@ -327,10 +331,10 @@ export function normalizeBusStop(name) {
   return trimmed;
 }
 
-export async function fetchBusGraph(signal) {
+export async function fetchBusGraph(signal, options = {}) {
   const cached = cache.get(cache.busGraph.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) {
+  if (!options?.skipBreakerCheck && !odptBreaker.canExecute()) {
     const stale = cache.getStale(cache.busGraph.key);
     if (stale?.data) return stale.data;
     throw new Error('ODPT API is currently offline (Circuit Breaker is OPEN)');
@@ -381,10 +385,10 @@ export async function fetchBusGraph(signal) {
   return data;
 }
 
-export async function fetchBusTimetable(signal) {
+export async function fetchBusTimetable(signal, options = {}) {
   const cached = cache.get(cache.busTimetable.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) {
+  if (!options?.skipBreakerCheck && !odptBreaker.canExecute()) {
     const stale = cache.getStale(cache.busTimetable.key);
     if (stale?.data) return stale.data;
     throw new Error('ODPT API is currently offline (Circuit Breaker is OPEN)');
@@ -495,10 +499,10 @@ export async function fetchBusstopPoleTimetables(signal) {
   return entries;
 }
 
-export async function fetchBusStopGeo(signal) {
+export async function fetchBusStopGeo(signal, options = {}) {
   const cached = cache.get(cache.busStopGeo.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) {
+  if (!options?.skipBreakerCheck && !odptBreaker.canExecute()) {
     const stale = cache.getStale(cache.busStopGeo.key);
     return stale?.data || {};
   }
@@ -569,10 +573,10 @@ export async function fetchBusStopGeo(signal) {
   return stale?.data || map;
 }
 
-export async function fetchStationGeo(signal) {
+export async function fetchStationGeo(signal, options = {}) {
   const cached = cache.get(cache.stationGeo.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) {
+  if (!options?.skipBreakerCheck && !odptBreaker.canExecute()) {
     const stale = cache.getStale(cache.stationGeo.key);
     return stale?.data || {};
   }

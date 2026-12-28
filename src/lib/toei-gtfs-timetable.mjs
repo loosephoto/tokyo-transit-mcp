@@ -6,6 +6,7 @@
  */
 import { fetchGtfsZipBuffer } from './gtfs.mjs';
 import { parseCsvRecords } from './csv.mjs';
+import { isAbortError } from './common.mjs';
 import { getJstDateStr, validateFlightDate } from './time.mjs';
 import { getGtfsSqliteIndex, sha256Hex, resolveActiveServiceIds, formatGtfsDepartureHHMM } from './gtfs-sqlite.mjs';
 
@@ -131,9 +132,9 @@ export function resolveActiveGtfsServiceIds(calendarRows = [], calendarDatesMap 
   return resolveActiveServiceIds(calendarRows, calendarDatesMap, options);
 }
 
-async function loadToeiTrainGtfs() {
+async function loadToeiTrainGtfs(signal = null) {
   if (cache.data && Date.now() - cache.ts < TOEI_GTFS_TTL) return cache.data;
-  const { data } = await fetchAndParseToeiTrainZip();
+  const { data } = await fetchAndParseToeiTrainZip(signal);
   cache = { data, ts: Date.now() };
   return data;
 }
@@ -194,9 +195,9 @@ function parseToeiZipBuffer(zipBuf, AdmZip) {
   });
 }
 
-async function fetchAndParseToeiTrainZip() {
+async function fetchAndParseToeiTrainZip(signal = null) {
   const AdmZip = (await import('adm-zip')).default;
-  const zipBuf = await fetchGtfsZipBuffer({ url: TOEI_TRAIN_GTFS_URL, noDate: true }, 30000);
+  const zipBuf = await fetchGtfsZipBuffer({ url: TOEI_TRAIN_GTFS_URL, noDate: true }, 30000, signal);
   return { zipBuf, data: parseToeiZipBuffer(zipBuf, AdmZip) };
 }
 
@@ -205,6 +206,12 @@ async function fetchAndParseToeiTrainZip() {
  * @returns {{ railway, destination, departure_time }[]} | null
  */
 export async function getToeiGtfsStationTimetable(stationName, options = {}) {
+  const signal = options?.signal || null;
+  if (isAbortError(null, signal)) {
+    const e = new Error('aborted');
+    e.name = 'AbortError';
+    throw e;
+  }
   const key = String(stationName || '').replace(/\s+/g, '');
   if (!key) return null;
   if (options?.gtfsData) {
@@ -224,7 +231,7 @@ export async function getToeiGtfsStationTimetable(stationName, options = {}) {
     const hit = gtfsIdx.queryToeiTrainTimetable(stationName, queryOpts);
     if (hit.hit) return hit.lines;
     try {
-      const zipBuf = await fetchGtfsZipBuffer({ url: TOEI_TRAIN_GTFS_URL, noDate: true }, 30000);
+      const zipBuf = await fetchGtfsZipBuffer({ url: TOEI_TRAIN_GTFS_URL, noDate: true }, 30000, signal);
       const zipSha256 = sha256Hex(zipBuf);
       if (gtfsIdx.touchFeedIfHashMatches(queryOpts.feedId, zipSha256, TOEI_GTFS_TTL)) {
         const refreshed = gtfsIdx.queryToeiTrainTimetable(stationName, queryOpts);
@@ -244,15 +251,17 @@ export async function getToeiGtfsStationTimetable(stationName, options = {}) {
       }
       // Fallback if indexing failed: return directly from parsed object without holding permanently in RAM
       return buildToeiGtfsStationTimetable(parsed, stationName, options);
-    } catch (_) {
+    } catch (e) {
+      if (isAbortError(e, signal)) throw e;
       const stale = gtfsIdx.queryToeiTrainTimetable(stationName, { ...queryOpts, allowStale: true });
       return stale.hit ? stale.lines : null;
     }
   }
   try {
-    const g = await loadToeiTrainGtfs();
+    const g = await loadToeiTrainGtfs(signal);
     return buildToeiGtfsStationTimetable(g, stationName, options);
-  } catch (_) {
+  } catch (e) {
+    if (isAbortError(e, signal)) throw e;
     return null; // GTFS取得・パース失敗時はフォールバックなし（従来通り NO_DATA）
   }
 }

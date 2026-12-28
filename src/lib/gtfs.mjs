@@ -158,6 +158,9 @@ export async function fetchGtfsZipBuffer(src, timeoutMs = 20000, signal = undefi
       return buf;
     } catch (e) {
       if (signal?.aborted || e?.name === 'AbortError' || e?.name === 'CanceledError') throw e;
+      const status = e?.response?.status ?? e?.cause?.response?.status;
+      // 認証エラー(401/403)や429総予算超過は別日付へフォールバックしても回復しないため即座に終了する
+      if (status === 401 || status === 403 || e?.code === 'RATE_LIMIT_BUDGET_EXCEEDED') throw e;
       lastError = e;
     }
   }

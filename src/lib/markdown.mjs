@@ -88,7 +88,7 @@ function renderTable(arr, keys, total, lang = 'ja') {
   const rows = arr.slice(0, MAX_TABLE_ROWS).map(item =>
     `| ${keys.map(k => {
       const cell = item[k];
-      if (Array.isArray(cell)) return cell.map(v => isPlainObject(v) ? JSON.stringify(v) : escapeCell(v)).join(' / ');
+      if (Array.isArray(cell)) return cell.map(v => isPlainObject(v) ? escapeCell(JSON.stringify(v)) : escapeCell(v)).join(' / ');
       if (isPlainObject(cell)) return escapeCell(JSON.stringify(cell));
       return isHttpUrl(cell) ? `<${String(cell).replace(/\|/g, '%7C').replace(/[>\r\n]/g, '')}>` : escapeCell(cell);
     }).join(' | ')} |`
@@ -217,7 +217,7 @@ export function toMarkdown(data, opts = {}) {
     .filter(([k, v]) => META_KEYS.has(k) && isScalar(v) && v !== undefined && v !== '')
     .map(([k, v]) => `${KEY_LABELS[k] || k}: ${fmtScalar(v)}`);
   const hasNoDataMsg = data.status === 'NO_DATA' && typeof data.message === 'string' && data.message.trim();
-  if (hasNoDataMsg) meta.push(data.message.trim());
+  if (hasNoDataMsg) meta.push(data.message.trim().replace(/\r?\n+/g, ' '));
   if (meta.length) out.push(`> ${meta.join(' · ')}`);
 
   // 🔴 留意メモ（ja/zh は【留意】、en は [Note] で始まる）は独立ブロックで先に出す（#94 / #122 の安全要件）

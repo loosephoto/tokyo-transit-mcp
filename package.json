@@ -1,6 +1,6 @@
 {
   "name": "tokyo-transit-mcp",
-  "version": "2.58.48",
+  "version": "2.58.49",
   "description": "Tokyo public transportation API MCP server - ODPT, Tokyo Metro, Toei, JR East",
   "type": "module",
   "main": "src/index.mjs",
@@ -12,6 +12,8 @@
   },
   "files": [
     "src/",
+    "docs/README.en.md",
+    "docs/README.zh.md",
     "LICENSE",
     "README.md"
   ],
@@ -65,7 +67,7 @@
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "adm-zip": "^0.6.0",
+    "adm-zip": "^0.6.3",
     "axios": "^1.23.0",
     "dotenv": "^17.4.2",
     "zod": "^4.6.7"

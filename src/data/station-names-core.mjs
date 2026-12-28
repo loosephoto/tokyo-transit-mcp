@@ -29,11 +29,11 @@ export const STATION_NAME_CORE = {
   'Tawaramachi': '田原町', 'Minowa': '三ノ輪', 'Yoyogi-Uehara': '代々木上原', 'Yoyogiuehara': '代々木上原',
   'Sasazuka': '笹塚', 'Omotesando': '表参道', 'Daikanyama': '代官山', 'Sendagaya': '千駄ヶ谷',
   'Tamachi': '田町', 'Mita': '三田', 'Shibakoen': '芝公園', 'Onarimon': '御成門', 'Daimon': '大門',
-  'Kamiyacho': '神谷町', 'Shirokanedai': '白金高輪', 'Shirokane-Takanawa': '白金高輪',
+  'Kamiyacho': '神谷町', 'Shirokanedai': '白金台', 'Shirokane-Takanawa': '白金高輪',
   'Tokyo Skytree': 'とうきょうスカイツリー', 'Skytree': 'とうきょうスカイツリー',
   'Tokyo Big Sight': '東京ビッグサイト', 'Big Sight': '東京ビッグサイト',
   'Otemachi': '大手町', 'Otodo': '大手町',
-  'Kasumigaseki': '霞ケ関', 'Tokyo Station': '東京',
+  'Kasumigaseki': '霞ヶ関', 'Tokyo Station': '東京',
   // 近接異名駅（連絡駅）の英字エイリアス
   'Ushida': '牛田', 'Yagiri': '矢切', 'Keisei-Sekiya': '京成関屋', 'KeiseiSekiya': '京成関屋',
   'Sekiya': '京成関屋', 'Awajicho': '淡路町', 'Iwamotocho': '岩本町', 'Takaracho': '宝町',

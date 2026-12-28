@@ -29,6 +29,7 @@ export async function fetchFerryData(signal = undefined) {
   // 🔴 v2.58.40: 従来は OPEN をログで出すだけで skip フラグが無く、実 GTFS ループが
   //   そのまま走り ODPT へ HTTP 4 回発火していた（実測）。OPEN 中は実ソースを continue する。
   const skipLive = !odptBreaker.canExecute();
+  const acquiredProbe = !skipLive;
   if (skipLive) {
     console.log('[Ferry] ODPT breaker OPEN — skip live GTFS, use hardcoded fallback');
   }
@@ -94,7 +95,10 @@ export async function fetchFerryData(signal = undefined) {
       if (src.name === '東海汽船') console.log(`[Ferry] 東海汽船: real GTFS recovered — merged with hardcoded fallback (stop_name dedupe)`);
       console.log(`[Ferry] ${src.name}: loaded`); odptBreaker.onSuccess();
     } catch (e) {
-      if (isAbortError(e, signal)) throw e;
+      if (isAbortError(e, signal)) {
+        if (acquiredProbe) odptBreaker.releaseHalfOpenProbe();
+        throw e;
+      }
       const is404 = /404|ENOTFOUND|ETIMEDOUT|getaddrinfo/i.test(e.message || '');
       console.warn(`[Ferry] ${src.name}: GTFS fetch failed (${redactApiSecrets(e.message)}) — ${is404 ? 'endpoint unavailable (404) ' : ''}using hardcoded fallback. Auto-retry on next cache refresh (TTL 1h).`);
       odptBreaker.onFailure(e);
@@ -154,9 +158,12 @@ export async function fetchFerryData(signal = undefined) {
   // （1時間TTLのキャッシュ更新時に自動再試行されるため、復旧すれば次回ロードで実データに切り替わる）
   if (tokaiRealOk) console.log('[Ferry] 東海汽船: real GTFS OK (hardcoded fallback merged, stop_name dedupe)');
   else console.warn('[Ferry] 東海汽船: real GTFS unavailable — hardcoded 19-port fallback in use. Auto-retry on next 1h cache refresh.');
-  // 全ライブソース失敗時は短いTTLで再試行を早める（1時間固定による復旧遅延を防ぐ）
-  const ferryTtl = tokaiRealOk ? cache.ferryGtfs.ttl : Math.min(cache.ferryGtfs.ttl, 300000);
-  cache.set(cache.ferryGtfs.key, data, ferryTtl);
+  // skipLive（ブレーカー OPEN または並列 HALF-OPEN 探査中）で実取得を省略した場合は、
+  // 座標なしハードコード結果で ferry_gtfs キャッシュを汚染しない。
+  if (!skipLive) {
+    const ferryTtl = tokaiRealOk ? cache.ferryGtfs.ttl : Math.min(cache.ferryGtfs.ttl, 300000);
+    cache.set(cache.ferryGtfs.key, data, ferryTtl);
+  }
   return data;
 }
 
@@ -361,15 +368,32 @@ export async function checkSevereWaterWeather(fromPort, toPort, userLang, signal
   // 🔴 #93: 島港（大島・八丈島・父島等）は PLACE_SUBAREA で一次細分区域を選択しないと、
   // 府県の先頭区域（東京地方）の天気を見てしまい島の強風・高波を検出できない（実測で波3mを検出漏れ）。
   const ports = [...new Set([fromPort, toPort])];
-  const results = await Promise.all(ports.map(p =>
-    getWeatherAdvice(userLang, stationToJmaArea(p), placeToSubarea(p), { signal }).catch((e) => {
-      if (isAbortError(e, signal)) throw e;
-      return null;
-    })
-  ));
+  const targets = ports.map((p) => ({
+    port: p,
+    areaCode: stationToJmaArea(p),
+    subArea: placeToSubarea(p),
+  }));
+  const needsFetch = targets.some((t) => !cache.get(`${cache.jmaWeather.key}:${t.areaCode}:${t.subArea || 'default'}`));
+  let acquiredProbe = false;
+  if (needsFetch) {
+    if (!jmaBreaker.canExecute()) {
+      return { available: false, isSevereWind: false, isHighWave: false, wind: '', wave: '' };
+    }
+    acquiredProbe = true;
+  }
+  let results;
+  try {
+    results = await Promise.all(targets.map((t) =>
+      getWeatherAdvice(userLang, t.areaCode, t.subArea, { signal, skipBreakerCheck: true }).catch((e) => {
+        if (isAbortError(e, signal)) throw e;
+        return null;
+      })
+    ));
+  } catch (e) {
+    if (acquiredProbe) jmaBreaker.releaseHalfOpenProbe();
+    throw e;
+  }
   const ok = results.filter(r => r && r.weather);
-  // 港の気象情報を全く取得できない場合は、警報なしではなく判定不能。
-  if (ok.length === 0) return { available: false, isSevereWind: false, isHighWave: false, wind: '', wave: '' };
   let isSevereWind = false, isHighWave = false, wind = '', wave = '';
   for (const r of ok) {
     isSevereWind = isSevereWind || r.isSevereWind;
@@ -377,7 +401,10 @@ export async function checkSevereWaterWeather(fromPort, toPort, userLang, signal
     if (r.isSevereWind && !wind) wind = r.windText || '';
     if (r.isHighWave && !wave) wave = r.waveText || '';
   }
-  if (!isSevereWind && !isHighWave) return { available: true, isSevereWind, isHighWave, wind, wave };
+  // 片方でも荒天（強風・高波）を検知した場合は即座に安全抑止へ倒す。
+  if (isSevereWind || isHighWave) return { available: true, isSevereWind, isHighWave, wind, wave };
+  // 対象港のうち1港でも気象取得に失敗した場合は、安全確認未了（fail-closed）として判定不能を返す。
+  if (ok.length < ports.length) return { available: false, isSevereWind: false, isHighWave: false, wind: '', wave: '' };
   return { available: true, isSevereWind, isHighWave, wind, wave };
 }
 

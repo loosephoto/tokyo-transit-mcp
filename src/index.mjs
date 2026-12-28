@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tokyo Transit MCP Server v2.58.48 (Production Ready)
+ * Tokyo Transit MCP Server v2.58.49 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -43,7 +43,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.48' },
+  { name: 'tokyo-transit-mcp', version: '2.58.49' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -85,16 +85,28 @@ const log = (level, message) => {
 };
 
 // 最上位エラー（未知ツール・未捕捉例外）の言語を解決する（#95）
+// 自然文フィールドを優先し、operator キーや IATA 3文字コードの ASCII による誤英語化を防ぐ。
 function resolveErrLang(args) {
   const rl = resolveLang(args);
   if (rl) return rl;
-  const candidates = [
+  const naturalCandidates = [
     args?.from, args?.to, args?.area_name, args?.from_port, args?.to_port,
-    args?.station_name, args?.busstop_name, args?.operator, args?.airport,
-    args?.port, args?.landmark, args?.municipality
+    args?.station_name, args?.busstop_name, args?.destination, args?.railway,
+    args?.operator_name, args?.port, args?.landmark, args?.municipality,
+    (args?.airport && !/^[A-Za-z]{3}$/.test(String(args.airport).trim()) ? args.airport : null)
   ];
-  for (const c of candidates) {
+  let sawAny = false;
+  for (const c of naturalCandidates) {
     if (c) {
+      sawAny = true;
+      const d = detectLanguage(c);
+      if (d !== 'ja') return d;
+    }
+  }
+  if (sawAny) return 'ja';
+  const fallbackCandidates = [args?.airport, args?.operator];
+  for (const c of fallbackCandidates) {
+    if (c && !/^[a-z0-9_-]+$/i.test(String(c).trim())) {
       const d = detectLanguage(c);
       if (d !== 'ja') return d;
     }
@@ -309,7 +321,7 @@ server.registerTool('search_flight', {
 // search_fare
 server.registerTool('search_fare', {
   title: 'Search Fare',
-  description: '🚃 運賃検索 - 2駅間の運賃をODPTデータから検索します（東京メトロ・都営・横浜市営・TWR・りんかい・ゆりかもめ・多摩モノレール対応）。サーバー内で運賃を直接返します。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '🚃 運賃検索 - 2駅間の運賃をODPTデータから検索します（東京メトロ・都営・横浜市営・TX・りんかい・ゆりかもめ・多摩モノレール対応）。サーバー内で運賃を直接返します。language（ja/en/zh）指定で応答言語を強制可能。',
   inputSchema: z.object({
     from: z.string().describe('出発駅'),
     to: z.string().describe('到着駅'),

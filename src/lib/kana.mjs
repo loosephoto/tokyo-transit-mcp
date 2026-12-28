@@ -48,7 +48,8 @@ const KATA_TO_HIRA = {};
 for (let c = 0x30a1; c <= 0x30f6; c++) {
   const k = String.fromCharCode(c);
   const h = String.fromCharCode(c - 0x60);
-  if (/[ぁ-ん]/.test(h)) KATA_TO_HIRA[k] = h;
+  // U+3094 (ゔ) を含めて変換する
+  if (/[ぁ-ゔ]/.test(h)) KATA_TO_HIRA[k] = h;
 }
 
 // カタカナ外来語 → 英語（ローマ字では復元できないため）。
@@ -195,25 +196,29 @@ export function buildKanaIndex(stationDisplayNames) {
   return idx;
 }
 
-const KANA_ONLY_RE = /^[ぁ-んァ-ヶー・、\s]+$/;
+const KANA_ONLY_RE = /^[ぁ-ゔァ-ヶー・、\s]+$/;
 // v2.58.42: カタカナの「エキ」系接尾辞（シブヤエキ等）にも対応する。
-const KANA_SUFFIX_RE = /(?:えき|えきまえ|えきえき|エキ|エキマエ|エキ前|エキ北|エキ南|エキ東|エキ西|駅|駅前|駅北|駅南|駅東|駅西)$/;
+const KANA_SUFFIX_RE = /(?:えきまえ|えきえき|えき|エキマエ|エキ前|エキ北|エキ南|エキ東|エキ西|エキ|駅前|駅北|駅南|駅東|駅西|駅)$/;
 
 /**
  * かな入力から駅名候補を返す。
- * - かなのみ（漢字・英字を含まない）の入力で、索引が命中したときだけ候補を返す
+ * - 半角カナを NFKC 正規化し、駅接尾辞（「しぶや駅前」「シブヤエキ前」等）を落としてからかな判定する
  * - 複数の駅に当たる場合は全候補を返す（呼び出し側で曖昧提示）
  * - かな入力でない／命中しない場合は null（従来の解決処理にフォールバック）
  */
 export function kanaToStationCandidates(input) {
-  const raw = String(input || '').trim();
-  if (!raw || !KANA_ONLY_RE.test(raw)) return null;
+  const raw = String(input || '').trim().normalize('NFKC');
+  if (!raw) return null;
+  const stripped = raw.replace(KANA_SUFFIX_RE, '').trim();
+  const rawIsKana = KANA_ONLY_RE.test(raw);
+  const strippedIsKana = Boolean(stripped && KANA_ONLY_RE.test(stripped));
+  if (!rawIsKana && !strippedIsKana) return null;
   const idx = _index;
   const ridx = getReadingIndex();
   if (!idx || !ridx) return null;
-  const variants = [raw];
-  const stripped = raw.replace(KANA_SUFFIX_RE, '');
-  if (stripped && stripped !== raw) variants.push(stripped);
+  const variants = [];
+  if (rawIsKana) variants.push(raw);
+  if (strippedIsKana && stripped !== raw) variants.push(stripped);
   const seen = new Set();
   const out = [];
   for (const v of variants) {

@@ -22,6 +22,10 @@ for (const [k, v] of Object.entries(STATION_COORDS_EXTRA)) {
   if (SHELTER_COORD_LOOKUP[k]) continue;
   SHELTER_COORD_LOOKUP[k] = Array.isArray(v) ? { lat: v[0], lon: v[1] } : v;
 }
+// 羽田空港（汎用キー）は第1・第2ターミナル座標を基準点として補完する
+if (!SHELTER_COORD_LOOKUP['羽田空港'] && SHELTER_COORD_LOOKUP['羽田空港第1・第2ターミナル']) {
+  SHELTER_COORD_LOOKUP['羽田空港'] = SHELTER_COORD_LOOKUP['羽田空港第1・第2ターミナル'];
+}
 
 export function buildEarthquakeTransportSafety(transport, userLang = 'ja') {
   const water = transport === 'water';
@@ -155,7 +159,7 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
     })
     .sort((a, b) => a.distance_m - b.distance_m)
     .slice(0, 5);
-  const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', landslide: '山体滑坡', fire: '火灾' };
+  const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', storm_surge: '风暴潮', inland_flood: '内涝', landslide: '山体滑坡', fire: '火灾' };
   const labelTable = {
     ja: { source: '国土地理院', hazard: hazardField, disclaimer: '国土地理院の公開データに基づく候補です。最新の指定状況、開設状況、避難経路は自治体の公式情報と現場の指示を必ず確認してください。' },
     en: { source: 'Geospatial Information Authority of Japan', hazard: hazardType, disclaimer: 'These are candidates from GSI public data. Always verify current designation, opening status, and evacuation routes through local-authority information and on-site instructions.' },

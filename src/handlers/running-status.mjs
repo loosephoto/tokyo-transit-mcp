@@ -8,7 +8,8 @@
 import axios from 'axios';
 import { jsonResponse, buildErrorResponse, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { getDisplayLineName, translateTrainInfoDetail, resolveLang } from '../lib/lang.mjs';
-import { API_KEY, API_BASE_URL, cache, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
+import { API_KEY, API_BASE_URL, cache, odptBreaker, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
+import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
 import { parseGtfsRtFeed } from '../lib/gtfs-realtime.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
@@ -159,12 +160,16 @@ async function getRailwayNameMap(signal = null) {
 // 指定事業者の ODPT TrainStatus を取得し路線別ステータスへ正規化。
 // ライセンス未付与（"There is no rdf:type"）やデータ無しは throw → 呼び出し元で unavailable に縮退。
 async function fetchODPTStatus(odptOperator, signal = null) {
+  if (odptBreaker.state === 'OPEN' && !odptBreaker.canExecute()) {
+    throw new Error('ODPT_BREAKER_OPEN');
+  }
   const res = await retryOnRateLimit(
     () => axios.get(`${API_BASE_URL}/odpt:TrainStatus`, {
       params: { 'acl:consumerKey': API_KEY, 'odpt:operator': `odpt.Operator:${odptOperator}` }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal
     }),
     { label: `running-status/odpt:TrainStatus:${odptOperator}`, signal }
   );
+  odptBreaker.onSuccess();
   const data = parseJsonResponse(res.data);
   if (!Array.isArray(data)) throw new Error('NO_TRAIN_STATUS'); // ライセンス未付与等
   if (data.length === 0) {
@@ -192,12 +197,16 @@ async function fetchODPTStatus(odptOperator, signal = null) {
 // odpt:TrainStatus がキー未付与でも、GTFS-RT alert は取得可能（メトロ・TX・りんかい・多摩モノレール）。
 // 依存なしの protobuf デコーダ（src/lib/gtfs-realtime.mjs）でパースする。
 async function fetchGtfsRtAlerts(feedName, signal = null) {
+  if (odptBreaker.state === 'OPEN' && !odptBreaker.canExecute()) {
+    throw new Error('ODPT_BREAKER_OPEN');
+  }
   const res = await retryOnRateLimit(
     () => axios.get(`${API_BASE_URL}/gtfs/realtime/${feedName}`, {
       params: { 'acl:consumerKey': API_KEY }, responseType: 'arraybuffer', timeout: 15000, headers: { 'User-Agent': DEFAULT_HTTP_HEADERS['User-Agent'] }, signal
     }),
     { label: `running-status/gtfs-rt:${feedName}`, signal }
   );
+  odptBreaker.onSuccess();
   const ct = String(res.headers?.['content-type'] || '').toLowerCase();
   if (ct.includes('text/html') || ct.includes('application/json')) {
     throw new Error(`GTFS-RT unexpected content-type: ${ct}`);
@@ -384,6 +393,44 @@ export async function getRunningStatus(args, ctx = {}) {
   const rawOp = String(args?.operator || 'all').trim().toLowerCase();
   const opKey = OPERATOR_ALIASES[rawOp] || rawOp;
   const wanted = opKey === 'all' || opKey === '' ? ORDER : [opKey];
+
+  // 単一事業者指定で REGISTRY 外の場合:
+  // - OPERATOR_MAP / NON_RAIL_OPERATORS に実在する事業者（yurikamome 等）は「リアルタイム非対応＋公式URL」として案内
+  // - 完全に未知の文字列は INVALID_INPUT (isError: true) を返す
+  if (wanted.length === 1 && !REGISTRY[wanted[0]]) {
+    const k = wanted[0];
+    const knownNonRail = NON_RAIL_OPERATORS[k];
+    const knownRail = OPERATOR_MAP[k];
+    if (!knownNonRail && !knownRail) {
+      const msg = userLang === 'en'
+        ? `Unknown operator "${rawOp}". Specify "all" or a valid operator key (e.g. jreast, tokyometro, toei, tobu).`
+        : userLang === 'zh'
+          ? `未知的运营商「${rawOp}」。请指定 "all" 或有效的运营商键名（如 jreast, tokyometro, toei, tobu）。`
+          : `不明な事業者「${rawOp}」です。all または対応事業者キー（jreast / tokyometro / toei / tobu 等）を指定してください。`;
+      return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, operator: rawOp }));
+    }
+    const opName = knownNonRail
+      ? (userLang === 'en' ? knownNonRail.labelEn : userLang === 'zh' ? knownNonRail.labelZh : knownNonRail.label)
+      : knownRail;
+    const unsupportedMsg = userLang === 'en'
+      ? 'Live running status is not directly available for this operator. Please check the official page.'
+      : userLang === 'zh'
+        ? '暂不支持直接获取该运营商的实时运行状况，请查看官网。'
+        : 'この事業者はリアルタイム運行状況の直接取得に非対応です。公式ページをご確認ください。';
+    return jsonResponse({
+      status: 'SUCCESS',
+      detected_language: userLang,
+      timestamp: new Date().toISOString(),
+      operators: [{
+        operator: k,
+        name: opName,
+        available: false,
+        error: 'unsupported_operator',
+        url: knownNonRail?.website || undefined,
+        message: unsupportedMsg
+      }]
+    });
+  }
 
   const result = { status: 'SUCCESS', detected_language: userLang, timestamp: new Date().toISOString(), operators: [] };
   const operatorResults = new Map();

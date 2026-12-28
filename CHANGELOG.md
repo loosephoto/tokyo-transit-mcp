@@ -2,6 +2,23 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.58.49（2026-12-29）— 全体精査に基づく安全性・ブレーカー・駅名解決・データ精度・多言語品質の一括改善
+
+v2.58.48 基準の 3 層精査（共通ロジック/SQLite・データ/多言語・MCP/全14ハンドラ）で実測確認した不具合・改良点を一括反映しました。
+
+- **安全性・サーキットブレーカー・SQLite / GTFS 基盤**:
+  - `src/handlers/ferry.mjs`: `checkSevereWaterWeather()` の `jmaBreaker` 探査枠取得を 1 回へ統一し、片港でも気象取得に失敗した場合は fail-closed（`available: false`）へ変更。`fetchFerryData()` で `skipLive` 時の座標なしハードコード結果キャッシュ汚染を防止し、キャンセル時に探査枠を解放。
+  - `src/config.mjs` / `src/advice/weather.mjs` / `src/handlers/bus.mjs` / `bus-fetch.mjs` / `search-route.mjs` / `station-info.mjs`: `CircuitBreaker.onFailure` からキャンセル例外・`RATE_LIMIT_BUDGET_EXCEEDED`・`cause` 経由の 401/403/404/410/429 を除外。新鮮キャッシュ先読み・探査枠取得元のみ `releaseHalfOpenProbe()`・並列フェッチでの `skipBreakerCheck` 伝播・SQLite 無効環境向け L1 stale フォールバックを追加。
+  - `src/lib/toei-gtfs-timetable.mjs` / `src/lib/gtfs-sqlite.mjs` / `src/handlers/timetable.mjs` / `src/lib/gtfs-realtime.mjs` / `src/lib/gtfs.mjs`: 都営鉄道 GTFS フォールバック時刻表を 1 便単位へ展開して `after` フィルタ・`24:xx` 正規化・`signal` 貫通に対応。`GtfsSqliteIndex` の `stale_until` 検査・空 ZIP 拒否・`calendar_dates` 例外日反映、`alertsToRunningLines` の未開始未来期間除外、`fetchGtfsZipBuffer` の 401/403/429 予算超過即時終了を追加。
+  - `package.json` / `package-lock.json` / `scripts/run-offline-tests.mjs`: npm 配布対象 `files` に `docs/README.{en,zh}.md` を追加、`adm-zip` を `^0.6.3` へ更新、`run-offline-tests.mjs` は既定で API キーを空固定してローカルでも完全オフライン実行化。
+- **駅名解決・データ正確性**:
+  - `src/lib/lang.mjs` / `src/handlers/route-graph.mjs` / `src/data/station-names*.mjs` / `src/handlers/station-info.mjs` / `timetable.mjs` / `fare.mjs`: 鉄道駅をバス停専用キーより優先逆引きし、`Shibuya Station` / `Ginza Station` / `横浜站` / `藏前站` / `しぶや駅` / 主要英中駅名の解決を修正。旧別名 4 件（`Shirokanedai`・`Hikifune`・`Yokosuka`・`国际展示场`）と英語名重複（`加茂宮`・`大山`）を解消。`Kasumigaseki`/`霞关` の曖昧候補誘導、かな曖昧候補の路線名付与、括弧付き駅名ラベルの他 3 ツール再入力に対応。
+  - `src/data/bus-routes.mjs` / `municipality-names.mjs` / `src/handlers/bus.mjs` / `bus-graph.mjs` / `nearby-format.mjs` / `ferry-ports.mjs` / `misc.mjs`: 台東区めぐりんの `'松が谷'`（32.9km ワープ）削除、`BUSSTOP_ROMAN_TO_JA` 4 件・自治体/バス誤認（あきる野市・ちぃばす・くにっこ・`TokyoCommunity`）修正、コミュニティバス異系統乗換のセグメント分割、`buildStationGeoMap` の非鉄道キー 11 件除外、`FERRY_PORT_MAP` 中国語 5 港と `JMA_AREA_MAP`（横浜・大さん橋 / 鳥取 / 島根）を追加。
+- **多言語品質・ハンドラ整合・細部硬化**:
+  - `detectLanguage` の簡体字対応強化（全日本語駅誤判定 0 件）、47 都道府県英中ラベルの天気エリア解決、`getWeather` 英語表記・全角数字半角化・`雨か雪` 翻訳、`getCommunityBusStopDisplayName` の辞書参照＆英語スペース、`CULTURAL_CATEGORY_NAMES` 4 種追加・旧豊洲注記更新、羽田空港避難所座標と `ZH_HAZARD_LABELS` 補完。
+  - `getStationInfo` の `owl:sameAs`/路線/事業者追加、`getOperatorRoutes` の正規化＆バス/フェリー誘導、`getRunningStatus` の `odptBreaker` 保護と未知/未対応事業者の区別、`index.mjs` の `search_fare` TX 誤記修正と `resolveErrLang` 改善、`parseTestMode`・`searchFlight`・`searchBus` の `-test` 修正、RFC 6750 Bearer マスク、半角カナ・接尾辞・`ヴ`行対応、Markdown 表 `|` エスケープ＆複数行 `NO_DATA` 整形、2019 年即位特例祝日、`CLAUDE.md` の Node 20.3+ 同期。
+- **回帰テスト**: `tests/v25849-regression.test.mjs` を新設（40/40 PASS）。
+
 ### v2.58.48（2026-12-28）— 全ツールキャンセル貫通・3言語統一・ブレーカー保護・運行状況短期キャッシュ
 
 v2.58.47 基準の再精査で抽出した、キャンセル処理の貫通・3言語統一・サーキットブレーカー誤カウント防止・破損ZIP防御・運行状況短期キャッシュ・バス出力整形を一括反映しました。

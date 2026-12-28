@@ -49,7 +49,7 @@ export const MUNICIPALITY_DISPLAY_NAMES = {
   '多摩市': { en: 'Tama City', zh: '多摩市' },
   '稲城市': { en: 'Inagi City', zh: '稻城市' },
   '羽村市': { en: 'Hamura City', zh: '羽村市' },
-  'あきる野市': { en: 'Akiruno City', zh: '秋川市' },
+  'あきる野市': { en: 'Akiruno City', zh: '秋留野市' },
   '西東京市': { en: 'Nishitokyo City', zh: '西东京市' },
   '狛江市': { en: 'Komae City', zh: '狛江市' },
   '町田市': { en: 'Machida City', zh: '町田市' },
