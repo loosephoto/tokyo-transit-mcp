@@ -125,7 +125,7 @@ await test('getTimetable: 都営GTFSフォールバックで after 指定と 24:
   cache._store.clear();
   // CI（ODPT_API_KEY=''・外部通信なし）でも 0 HTTP リクエストで都営 GTFS フォールバック経路へ入るようキャッシュを事前投入
   cache.set(`${cache.trainTimetable.key}:railways`, ['odpt.Railway:Toei.Oedo'], 60000);
-  cache.set(`${cache.trainTimetable.key}:merged:odpt.Railway:Toei.Oedo`, [], 60000);
+  cache.set(`${cache.trainTimetable.key}:merged:odpt.Railway:Toei.Oedo`, { merged: [], truncated: false }, 60000);
   const gtfsData = parseToeiGtfsRecords({
     stops: [['stop_id', 'stop_name'], ['S1', '都営テスト']],
     routes: [['route_id', 'route_long_name'], ['R1', '都営大江戸線']],
