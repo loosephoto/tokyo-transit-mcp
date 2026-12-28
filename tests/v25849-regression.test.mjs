@@ -123,6 +123,9 @@ await test('checkSevereWaterWeather: HALF-OPEN 2港チェックでも高波4mを
 
 await test('getTimetable: 都営GTFSフォールバックで after 指定と 24:xx 正規化が機能する', async () => {
   cache._store.clear();
+  // CI（ODPT_API_KEY=''・外部通信なし）でも 0 HTTP リクエストで都営 GTFS フォールバック経路へ入るようキャッシュを事前投入
+  cache.set(`${cache.trainTimetable.key}:railways`, ['odpt.Railway:Toei.Oedo'], 60000);
+  cache.set(`${cache.trainTimetable.key}:merged:odpt.Railway:Toei.Oedo`, [], 60000);
   const gtfsData = parseToeiGtfsRecords({
     stops: [['stop_id', 'stop_name'], ['S1', '都営テスト']],
     routes: [['route_id', 'route_long_name'], ['R1', '都営大江戸線']],
@@ -136,14 +139,18 @@ await test('getTimetable: 都営GTFSフォールバックで after 指定と 24:
     calendar: [['service_id', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date'], ['WK', '1', '1', '1', '1', '1', '0', '0', '20260101', '20271231']],
     calendarDates: []
   });
-  const res = await getTimetable(
-    { station_name: '都営テスト', railway: '都営大江戸線', calendar: 'Weekday', date: '2026-12-28', after: '09:00', language: 'ja' },
-    { _toeiGtfsData: gtfsData }
-  );
-  const sc = res.structuredContent;
-  assert.equal(sc.status, 'SUCCESS');
-  assert.equal(sc.total, 2);
-  assert.deepEqual(sc.timetable.map(r => r.departure_time), ['10:15', '00:15']);
+  try {
+    const res = await getTimetable(
+      { station_name: '都営テスト', railway: '都営大江戸線', calendar: 'Weekday', date: '2026-12-28', after: '09:00', language: 'ja' },
+      { _toeiGtfsData: gtfsData }
+    );
+    const sc = res.structuredContent;
+    assert.equal(sc.status, 'SUCCESS');
+    assert.equal(sc.total, 2);
+    assert.deepEqual(sc.timetable.map(r => r.departure_time), ['10:15', '00:15']);
+  } finally {
+    cache._store.clear();
+  }
 });
 
 await test('GtfsSqliteIndex & resolveActiveServiceIds: 空ZIP拒否・stale期限検査・特例日除外', () => {
