@@ -103,6 +103,10 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
     const res = await axios.get(url, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
     const parsed = parseJsonResponse(res.data);
     if (!parsed || typeof parsed !== 'object') {
+      const stale = cache.getStale(key);
+      if (stale?.data) {
+        return { ...stale.data, stale: true, cached_at: new Date(stale.fetchedAt).toISOString() };
+      }
       return { available: false, source_url: url, features: [], error: 'Invalid GeoJSON response' };
     }
     const features = Array.isArray(parsed.features) ? parsed.features : [];
@@ -110,6 +114,10 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
     cache.set(key, data, cache.gsiEmergencyShelters.ttl);
     return data;
   } catch (error) {
+    const stale = cache.getStale(key);
+    if (stale?.data) {
+      return { ...stale.data, stale: true, cached_at: new Date(stale.fetchedAt).toISOString() };
+    }
     return { available: false, source_url: url, features: [], error: error.message };
   }
 }

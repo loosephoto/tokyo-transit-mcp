@@ -134,6 +134,17 @@ export async function fetchFerryData(signal = undefined) {
     const seenNames = new Set();
     const dedupedStops = allStops.filter(s => { if (seenNames.has(s.stop_name)) return false; seenNames.add(s.stop_name); return true; });
     const data = { stops: dedupedStops, routes: allRoutes, trips: allTrips, stopTimes: allStopTimes };
+  // 全ライブソース失敗時は stale な実 GTFS スナップショットが残っていればそれを優先利用する
+  // （ブレーカー状態は変更せず、ハードコードのみのデータで正常キャッシュを上書きしない）。
+  if (!tokaiRealOk) {
+    const stale = cache.getStale(cache.ferryGtfs.key);
+    const hasRealStale = Array.isArray(stale?.data?.stops)
+      && stale.data.stops.some(s => !String(s.stop_id || '').includes('HC:'));
+    if (hasRealStale) {
+      console.warn('[Ferry] Using stale real GTFS snapshot from SQLite cache during outage/breaker OPEN');
+      return { ...stale.data, stale: true };
+    }
+  }
   // イシュー#76 復旧監視サマリ: 東海汽船の実GTFS状態を起動ログで確認可能にする
   // （1時間TTLのキャッシュ更新時に自動再試行されるため、復旧すれば次回ロードで実データに切り替わる）
   if (tokaiRealOk) console.log('[Ferry] 東海汽船: real GTFS OK (hardcoded fallback merged, stop_name dedupe)');
