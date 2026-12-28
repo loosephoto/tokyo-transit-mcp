@@ -64,9 +64,17 @@ console.log('-- CI 定義 --');
   if (!fs.existsSync(p)) fail(`${p} が無い`);
   else {
     const y = fs.readFileSync(p, 'utf8');
-    for (const s of ['npm ci', 'npm run build', 'check-railway-integrity', 'check-line-geometry', 'tests/v25810-regression.test.mjs', 'tests/v25812-regression.test.mjs', 'tests/v25814-regression.test.mjs', 'tests/v25815-regression.test.mjs', 'tests/v25816-regression.test.mjs', 'tests/v25818-regression.test.mjs', 'tests/v25819-regression.test.mjs', 'tests/v25820-regression.test.mjs', 'tests/v25821-regression.test.mjs', 'tests/v25824-regression.test.mjs', 'tests/v25832-regression.test.mjs', 'tests/v25833-regression.test.mjs', 'tests/v25834-regression.test.mjs', 'tests/v25835-regression.test.mjs', 'tests/nearby-stops.test.mjs']) {
+    for (const s of ['npm ci', 'npm run build', 'check-railway-integrity', 'check-line-geometry']) {
       if (y.includes(s)) ok(`CI が ${s} を実行する`);
       else fail(`CI に ${s} がない`);
+    }
+    const usesUnifiedRunner = /run:\s*npm test\b/.test(y) || y.includes('scripts/run-offline-tests.mjs');
+    if (usesUnifiedRunner) ok('CI が統一並列ランナー（npm test / run-offline-tests.mjs）を実行する');
+    else fail('CI が npm test / run-offline-tests.mjs を実行していない');
+    const expectedTests = ['tests/v25810-regression.test.mjs', 'tests/v25812-regression.test.mjs', 'tests/v25814-regression.test.mjs', 'tests/v25815-regression.test.mjs', 'tests/v25816-regression.test.mjs', 'tests/v25818-regression.test.mjs', 'tests/v25819-regression.test.mjs', 'tests/v25820-regression.test.mjs', 'tests/v25821-regression.test.mjs', 'tests/v25824-regression.test.mjs', 'tests/v25832-regression.test.mjs', 'tests/v25833-regression.test.mjs', 'tests/v25834-regression.test.mjs', 'tests/v25835-regression.test.mjs', 'tests/nearby-stops.test.mjs'];
+    for (const s of expectedTests) {
+      if (usesUnifiedRunner ? fs.existsSync(s) : y.includes(s)) ok(`${s} が CI 実行対象に含まれる`);
+      else fail(`${s} が CI 実行対象にない`);
     }
   }
 }

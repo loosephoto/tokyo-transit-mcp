@@ -1,5 +1,7 @@
 // かな → ローマ字（ヘボン式）変換。駅読み辞書（1,449 件）と駅名英字表記（504 件）で
-// 自己検証するための単体実装。外部ライブラリに依存しない。
+// 自己検証するための単体実装。
+import { katakanaToHiragana } from './kana.mjs';
+
 const TABLE = [
   ['きゃ', 'kya'], ['きゅ', 'kyu'], ['きょ', 'kyo'], ['しゃ', 'sha'], ['しゅ', 'shu'], ['しょ', 'sho'],
   ['ちゃ', 'cha'], ['ちゅ', 'chu'], ['ちょ', 'cho'], ['にゃ', 'nya'], ['にゅ', 'nyu'], ['にょ', 'nyo'],
@@ -27,34 +29,37 @@ const TABLE = [
   ['ー', ''], ['・', ' '],
 ];
 
-const katakanaToHiragana = (s) =>
-  s.replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+const TWO_CHAR_MAP = new Map();
+const ONE_CHAR_MAP = new Map();
+for (const [k, v] of TABLE) {
+  if (k.length === 2) TWO_CHAR_MAP.set(k, v);
+  else ONE_CHAR_MAP.set(k, v);
+}
 
 export function kanaToRomaji(input) {
   let s = katakanaToHiragana(String(input)).trim();
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const two = s.slice(i, i + 2);
-    const pair = TABLE.find(([k]) => k === two);
-    if (pair) { out += pair[1]; i++; continue; }
+    const pair = TWO_CHAR_MAP.get(two);
+    if (pair !== undefined) { out += pair; i++; continue; }
     const c = s[i];
     if (c === 'っ') {
       // 促音: 次の子音を重ねる
       const nextTwo = s.slice(i + 1, i + 3);
-      const nextPair = TABLE.find(([k]) => k === nextTwo);
-      const next = nextPair ? nextPair[1] : (TABLE.find(([k]) => k === s[i + 1])?.[1] || '');
+      const next = TWO_CHAR_MAP.get(nextTwo) ?? ONE_CHAR_MAP.get(s[i + 1]) ?? '';
       if (next && /^[a-z]/.test(next)) out += next[0] !== 'c' ? next[0] : 't';
       continue;
     }
     if (c === 'ん') {
+      // 撥音: 後続が母音または y 行（ya/yu/yo）ならアポストロフィで区切る
       const nextTwo = s.slice(i + 1, i + 3);
-      const nextPair = TABLE.find(([k]) => k === nextTwo);
-      const next = nextPair ? nextPair[1] : (TABLE.find(([k]) => k === s[i + 1])?.[1] || '');
-      out += /^[aiueo]/.test(next) || next === 'y' ? "n'" : 'n';
+      const next = TWO_CHAR_MAP.get(nextTwo) ?? ONE_CHAR_MAP.get(s[i + 1]) ?? '';
+      out += /^[aiueoy]/.test(next) ? "n'" : 'n';
       continue;
     }
-    const hit = TABLE.find(([k]) => k === c);
-    if (hit) { out += hit[1]; continue; }
+    const hit = ONE_CHAR_MAP.get(c);
+    if (hit !== undefined) { out += hit; continue; }
     out += c;
   }
   return out;

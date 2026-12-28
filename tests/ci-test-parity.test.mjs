@@ -1,10 +1,9 @@
-// テスト実行一覧の突合テスト（🔴 v2.58.38 / #126）
+// テスト実行一覧・ランナー統一の突合テスト（🔴 v2.58.38 / #126、並列ランナー化対応）
 // 実行: node tests/ci-test-parity.test.mjs
 //
-// 目的: package.json の `test` と CI の offline ジョブが別々にテストを列挙しているため、
-//       片方だけに追加されて CI で実行されないテストが生まれる（実例: tests/json-api-hardening.test.mjs）。
-//       tests/*.mjs の一覧を両方向で突き合わせ、乖離したら失敗させる。
-//       ライブ API を叩く scripts/probe-all-lang.mjs などは対象外（CI には入れない）。
+// 目的: package.json の `test` と CI の offline ジョブが共通の並列ランナー
+//       (`scripts/run-offline-tests.mjs`) を経由して `tests/*.test.mjs` を自動実行すること、
+//       および主要回帰テストファイルが実在することを保証する。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,46 +11,43 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+const runnerPath = path.join(root, 'scripts/run-offline-tests.mjs');
 
 let failures = 0;
 const ok = (m) => console.log(`  ✓ ${m}`);
 const fail = (m) => { failures++; console.error(`  ✗ ${m}`); };
 const eq = (cond, m, extra) => { if (cond) ok(m); else fail(extra ? `${m} — ${extra}` : m); };
 
-const filesIn = (text) => [...new Set([...text.matchAll(/node (tests\/[\w.-]+\.mjs)/g)].map((m) => m[1]))].sort();
+const pkgTest = pkg.scripts?.test || '';
+const ciUsesNpmTest = /run:\s*npm test\b/.test(ci);
+const ciUsesRunner = ci.includes('scripts/run-offline-tests.mjs');
+const pkgUsesRunner = pkgTest.includes('scripts/run-offline-tests.mjs');
 
-const inPackage = filesIn(pkg.scripts?.test || '');
-const inCi = filesIn(ci);
+console.log('=== テスト実行経路の突合（#126） ===');
+eq(fs.existsSync(runnerPath), 'scripts/run-offline-tests.mjs が実在する');
+eq(pkgUsesRunner, 'package.json の test が scripts/run-offline-tests.mjs を使用する', pkgTest);
+eq(ciUsesNpmTest || ciUsesRunner, 'CI の offline regression tests が npm test または run-offline-tests.mjs を使用する');
 
-console.log('=== テスト一覧の突合（#126） ===');
-eq(inPackage.length > 0, `package.json の test に ${inPackage.length} 本のテスト`, String(inPackage.length));
-eq(inCi.length > 0, `CI に ${inCi.length} 本のテスト`, String(inCi.length));
-
-const missingInCi = inPackage.filter((f) => !inCi.includes(f));
-eq(missingInCi.length === 0, 'package.json の全テストが CI で実行される', missingInCi.join(', '));
-
-const missingInPackage = inCi.filter((f) => !inPackage.includes(f));
-eq(missingInPackage.length === 0, 'CI の全テストが npm test に含まれる', missingInPackage.join(', '));
-
-eq(inCi.includes('tests/json-api-hardening.test.mjs'), 'json-api-hardening が CI に入っている（#126 の再発防止）');
-
-// 列挙されているファイルが実在すること（名前の取り違え・削除漏れの検出）
-const missingFiles = [...new Set([...inPackage, ...inCi])].filter((f) => !fs.existsSync(path.join(root, f)));
-eq(missingFiles.length === 0, '列挙されたテストファイルが実在する', missingFiles.join(', '));
-
-// tests/ 配下の実ファイルがすべて package.json と CI に登録されていること（新規追加時の登録漏れ防止）
 const onDisk = fs.readdirSync(path.join(root, 'tests'))
   .filter((f) => f.endsWith('.test.mjs'))
   .map((f) => `tests/${f}`)
   .sort();
-const unregisteredInPackage = onDisk.filter((f) => !inPackage.includes(f));
-const unregisteredInCi = onDisk.filter((f) => !inCi.includes(f));
-eq(unregisteredInPackage.length === 0, 'tests/ 配下の全テストが package.json に登録されている', unregisteredInPackage.join(', '));
-eq(unregisteredInCi.length === 0, 'tests/ 配下の全テストが CI に登録されている', unregisteredInCi.join(', '));
 
-// このテスト自身が両方に載っていること（自分が実行されない状態を検出）
-eq(inPackage.includes('tests/ci-test-parity.test.mjs') && inCi.includes('tests/ci-test-parity.test.mjs'),
-  'この突合テスト自身が両方に登録されている');
+eq(onDisk.length > 0, `tests/ 配下に ${onDisk.length} 本の .test.mjs がある`, String(onDisk.length));
+
+for (const required of [
+  'tests/json-api-hardening.test.mjs',
+  'tests/audit-fixes.test.mjs',
+  'tests/remaining-tasks.test.mjs',
+  'tests/ci-test-parity.test.mjs',
+]) {
+  eq(onDisk.includes(required), `${required} が tests/ に存在する`);
+}
+
+if (fs.existsSync(runnerPath)) {
+  const runnerSrc = fs.readFileSync(runnerPath, 'utf8');
+  eq(runnerSrc.includes(".endsWith('.test.mjs')"), 'run-offline-tests.mjs が tests/*.test.mjs を自動収集する');
+}
 
 console.log('');
 if (failures === 0) {

@@ -1,237 +1,30 @@
 /**
- * 最寄り駅・バス停検索ハンドラ（#121）— 位置情報（緯度経度）から距離順リストを返す。
+ * 最寄り駅・バス停検索ハンドラ（#121・責務分割済み）
+ * 位置情報（緯度経度）から距離順リストを返す。
+ * フォーマット・ランキング関数は nearby-format.mjs に分離し、dataSourceUnavailableError を再エクスポートする。
  *
- * 携帯電話のGPSなど「座標は分かるが名称は分からない」状況向けの入口。
- * 名称検索（search_bus / search_route）と入出力の性質が異なるため独立ツールとする。
- *
- * 依存方向: handlers/nearby → handlers/bus + handlers/search-route + handlers/ferry + data / lib（一方通行）
- *
- * データソース:
- *   駅:     odpt:Station（fetchStationGeo・既存キャッシュ）＋内蔵座標辞書
- *           （STATION_COORDS 本辞書優先 / STATION_COORDS_EXTRA は欠落のみ補完）。
- *           ODPT 障害時は内蔵辞書だけで縮退運転し、その旨を明示する（#115 の教訓: 無音にしない）。
- *   バス停: odpt:BusstopPole（fetchBusStopGeo・既存キャッシュ。都営・西武・横浜市営の3事業者）。
- *           取得不能時は「現在取得できません」を明示し、空結果と区別する。
- *   シェアサイクル（v2.58.31）: GBFS（docomo-cycle-tokyo + HELLOCYCLING・CC BY 4.0）。
- *           貸出可能（is_renting かつ num_bikes_available > 0）なポートのみ表示する。
- *   水上バス・フェリー港（v2.58.31）: フェリーGTFS の stop 座標（fetchFerryData・既存キャッシュ）。
- *           ハードコード代替港は座標を持たないため対象外（東京クルーズGTFS 取得時は全港に座標がある）。
- *
+ * 依存方向: handlers/nearby → nearby-format / bus / search-route / ferry / data / lib（一方通行）
  * プライバシー（#121）: 入力された緯度経度はこのリクエストの処理にしか使わない。
- *   キャッシュへの書き込み・ログ出力・ファイル保存を行わない
- *   （geo キャッシュは座標マップそのものであり、ユーザー位置とは無関係）。
  */
 import { BUS_OPERATORS } from '../data/bus-routes.mjs';
-import { STATION_COORDS } from '../data/railway-lines.mjs';
-import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { FERRY_PORT_NAMES } from '../data/ferry-ports.mjs';
 import { jsonResponse, buildErrorResponse, handleApiError, isInternalError } from '../lib/common.mjs';
 import { resolveLang, getDisplayStationName, getLineDisplayName } from '../lib/lang.mjs';
-import { kanaToRomaji, simplify, titleCase } from '../lib/kana-romaji.mjs';
-import { haversineM } from '../lib/geo.mjs';
 import { odptBreaker } from '../config.mjs';
 import { getGtfsSqliteIndex } from '../lib/gtfs-sqlite.mjs';
 import { fetchBusStopGeo, fetchStationGeo } from './bus.mjs';
-import { STATION_TO_LINES, fetchBikeShareData } from './search-route.mjs';
+import { fetchBikeShareData } from './search-route.mjs';
 import { fetchFerryData } from './ferry.mjs';
+import {
+  DEFAULT_RADIUS_M, DEFAULT_LIMIT, NEARBY_DATA_SOURCE, BIKE_NETWORK_LABELS,
+  clampInt, radiusLadder, buildStationGeoMap, linesForStation, rankNearby,
+  walkMinutes, fmtDistance, fmtWalk, fmtRadius, mapsUrl,
+  rankBikePorts, rankFerryPorts, portHasCoords, busStopDisplayName, operatorLabel,
+  dataSourceUnavailableError,
+} from './nearby-format.mjs';
 
-// 徒歩換算: 1分 ≈ 80m（#121 の表示仕様）
-const WALK_M_PER_MIN = 80;
-const DEFAULT_RADIUS_M = 1000;
-const DEFAULT_LIMIT = 5;
-// 半径拡大のラダー（#121: 0件のとき無言で空を返さず 1km→2km→5km）
-const RADIUS_LADDER_STEPS_M = [2000, 5000];
-// ODPT の長音記号（Ō など）は NFD 分解して結合文字を落とし ASCII へ戻す（§5 の既知手順）
-const asciiFold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+export { dataSourceUnavailableError };
 
-// データソースの表示（payload.data_source。GBFS の HELLOCYCLING は CC BY 4.0）
-const NEARBY_DATA_SOURCE = 'odpt:BusstopPole（都営・西武・横浜市営バス）+ odpt:Station + 内蔵駅座標辞書'
-  + ' + GBFS（docomo-cycle-tokyo / HELLOCYCLING, CC BY 4.0）+ フェリーGTFS（東海汽船・東京クルーズ）stop座標';
-
-const clampInt = (v, dflt, min, max) => {
-  if (v === null || v === undefined || v === '') return dflt;
-  const n = Math.round(Number(v));
-  if (!Number.isFinite(n)) return dflt;
-  return Math.min(max, Math.max(min, n));
-};
-
-// 半径ラダー: [基準半径, 2000, 5000]（基準半径を超える段のみ。基準が 5km 超なら拡大しない）
-function radiusLadder(baseM) {
-  const steps = [baseM];
-  for (const r of RADIUS_LADDER_STEPS_M) {
-    if (r > baseM) steps.push(r);
-  }
-  return steps;
-}
-
-// 内蔵駅座標マップ（本辞書優先・EXTRA は欠落のみ）。ODPT の生値があれば上書き・補完する。
-function buildStationGeoMap(odptGeo) {
-  const map = {};
-  for (const [k, c] of Object.entries(STATION_COORDS)) {
-    if (c && typeof c.lat === 'number' && typeof c.lon === 'number') map[k] = { lat: c.lat, lon: c.lon };
-  }
-  for (const [k, c] of Object.entries(STATION_COORDS_EXTRA)) {
-    if (!map[k] && Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number') {
-      map[k] = { lat: c[0], lon: c[1] };
-    }
-  }
-  for (const [k, c] of Object.entries(odptGeo || {})) {
-    if (c && typeof c.lat === 'number' && typeof c.lon === 'number') map[k] = { lat: c.lat, lon: c.lon };
-  }
-  return map;
-}
-
-// 駅名 → 乗り入れ路線名（ja）。識別子付きキー（赤坂（富士急行線）など）は
-// 括弧内の路線名をそのまま使う（STATION_TO_LINES は基本名キーのため衝突しない）。
-function linesForStation(name) {
-  const exact = STATION_TO_LINES[name];
-  if (exact && exact.length) return exact.map((e) => e.line);
-  const m = String(name).match(/[（(]([^）)]+)[）)]$/);
-  if (m) return [m[1]];
-  return [];
-}
-
-// 半径内を距離昇順で最大 limit 件（geo エントリの付加フィールドもそのまま持たせる）
-function rankNearby(lat, lon, geoMap, radiusM, limit) {
-  const out = [];
-  for (const [name, c] of Object.entries(geoMap)) {
-    const d = haversineM(lat, lon, c.lat, c.lon);
-    if (d <= radiusM) out.push({ name, ...c, distance_m: Math.round(d) });
-  }
-  out.sort((a, b) => a.distance_m - b.distance_m);
-  return out.slice(0, limit);
-}
-
-const walkMinutes = (distanceM) => Math.max(1, Math.round(distanceM / WALK_M_PER_MIN));
-
-// 距離のローカライズ表記（1km 以上は km 併記）
-function fmtDistance(m, lang) {
-  if (m >= 1000) {
-    const km = m / 1000;
-    const s = km >= 10 ? km.toFixed(0) : (Number.isInteger(km) ? km.toFixed(0) : km.toFixed(1));
-    return lang === 'en' ? `approx. ${s} km` : lang === 'zh' ? `约${s}公里` : `約${s}km`;
-  }
-  return lang === 'en' ? `approx. ${m} m` : lang === 'zh' ? `约${m}米` : `約${m}m`;
-}
-
-function fmtWalk(m, lang) {
-  const min = walkMinutes(m);
-  return lang === 'en' ? `about ${min} min walk` : lang === 'zh' ? `步行约${min}分钟` : `徒歩約${min}分`;
-}
-
-// 半径の表記用（要約行・拡大注記）
-function fmtRadius(m, lang) {
-  if (m >= 1000) {
-    const km = Number.isInteger(m / 1000) ? `${m / 1000}` : `${(m / 1000).toFixed(1)}`;
-    return lang === 'en' ? `${km} km` : lang === 'zh' ? `${km}公里` : `${km}km`;
-  }
-  return lang === 'en' ? `${m} m` : lang === 'zh' ? `${m}米` : `${m}m`;
-}
-
-// Google Maps リンク（既存ツールと同じ api=1 search 形式。名称＋実座標で確実にピン留め）
-function mapsUrl(jaName, kind, lat, lon) {
-  let label;
-  if (kind === 'station') {
-    label = /[（(]/.test(jaName) || jaName.endsWith('駅') ? jaName : `${jaName}駅`;
-  } else if (kind === 'busstop') {
-    label = `${jaName} バス停`;
-  } else if (kind === 'bike') {
-    label = `${jaName} シェアサイクル`;
-  } else if (kind === 'water_bus') {
-    label = `${jaName} 水上バス乗り場`;
-  } else {
-    label = `${jaName} フェリー乗り場`;
-  }
-  const query = `${label} @${lat},${lon}`;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
-}
-
-// 東京クルーズ（水上バス）の乗り場名。ferry.mjs の wbPorts（6港）と同一セット。
-// GTFS の stop には事業者ラベルが無いため、港名で水上バス/フェリーを分類する。
-const WATER_BUS_PORT_NAMES = new Set(['浅草', '浜離宮', '日の出桟橋', 'お台場海浜公園', '豊洲', '竹芝']);
-
-// シェアサイクル事業者の表示ラベル（GBFS network ID → 3言語）
-const BIKE_NETWORK_LABELS = {
-  'docomo-cycle-tokyo': { ja: 'docomoバイクシェア', en: 'docomo bike share', zh: 'docomo共享单车' },
-  'hellocycling': { ja: 'HELLO CYCLING', en: 'HELLO CYCLING', zh: 'HELLO CYCLING' }
-};
-
-// 貸出可能なシェアサイクルポートを半径内で距離昇順に（findNearestBikeStations と同じ判定:
-// is_renting かつ num_bikes_available > 0 のポートだけを表示する）
-function rankBikePorts(lat, lon, bikeData, radiusM, limit) {
-  const out = [];
-  const statuses = (bikeData && bikeData.statuses) || {};
-  for (const s of (bikeData && bikeData.stations) || []) {
-    if (typeof s.lat !== 'number' || typeof s.lon !== 'number') continue;
-    // ネットワーク名前空間キーを優先し、注入テスト等の従来フラットキーにも対応
-    const st = statuses[`${s.network}:${s.station_id}`] || statuses[s.station_id];
-    if (!st || !st.is_renting || !(st.num_bikes_available > 0)) continue;
-    const d = haversineM(lat, lon, s.lat, s.lon);
-    if (d <= radiusM) {
-      const name = typeof s.name === 'string' ? s.name : (s.name?.ja || s.name?.[0]?.text || '?');
-      out.push({
-        name, network: s.network, lat: s.lat, lon: s.lon, distance_m: Math.round(d),
-        bikes_available: st.num_bikes_available, docks_available: st.num_docks_available
-      });
-    }
-  }
-  out.sort((a, b) => a.distance_m - b.distance_m);
-  return out.slice(0, limit);
-}
-
-// 座標を持つ港を水上バス（東京クルーズ）とフェリー（東海汽船ほか）に分けて半径内で距離昇順に。
-// ハードコード代替港（stop_lat/lon = '0'）は座標が無いため除外する。
-function rankFerryPorts(lat, lon, stops, radiusM, limit) {
-  const out = [];
-  for (const s of stops || []) {
-    const plat = parseFloat(s.stop_lat), plon = parseFloat(s.stop_lon);
-    if (!Number.isFinite(plat) || !Number.isFinite(plon) || (plat === 0 && plon === 0)) continue;
-    const d = haversineM(lat, lon, plat, plon);
-    if (d <= radiusM) {
-      out.push({
-        name: s.stop_name,
-        kind: WATER_BUS_PORT_NAMES.has(s.stop_name) ? 'water_bus' : 'ferry',
-        lat: plat, lon: plon, distance_m: Math.round(d)
-      });
-    }
-  }
-  out.sort((a, b) => a.distance_m - b.distance_m);
-  return out.slice(0, limit);
-}
-
-// 港の座標を持つか（rankFerryPorts と同一の判定）
-function portHasCoords(s) {
-  const plat = parseFloat(s.stop_lat), plon = parseFloat(s.stop_lon);
-  return Number.isFinite(plat) && Number.isFinite(plon) && !(plat === 0 && plon === 0);
-}
-
-// バス停の表示名（en は ODPT 公式英語名 → 読みの自前ローマ字化 → 日本語のまま、の順）
-function busStopDisplayName(entry, lang) {
-  if (lang === 'en') {
-    if (entry.titleEn) return asciiFold(entry.titleEn);
-    if (entry.kana) {
-      const romaji = titleCase(simplify(kanaToRomaji(entry.kana), { ouAtEndOnly: true }));
-      if (romaji && /^[A-Za-z]/.test(romaji)) return romaji;
-    }
-  }
-  return entry.name;
-}
-
-// 事業者ラベル（BUS_OPERATORS の3言語ラベル）
-function operatorLabel(opId, lang) {
-  const o = BUS_OPERATORS.find((x) => x.id === opId);
-  if (!o) return opId || '';
-  return lang === 'en' ? o.labelEn : lang === 'zh' ? o.labelZh : o.label;
-}
-
-/**
- * 最寄り駅・バス停検索（#121）。
- * 入力: lat / lon（必須）・type（station|busstop|bike|ferry|all・既定 all）・radius_m（既定 1000）
- *       limit（種別ごとの最大件数・既定 5）・language（ja/en/zh・既定は自動＝座標のみなら ja）。
- * 出力: 構造化 JSON（status SUCCESS / NO_DATA / ERROR）＋携帯向け整形テキスト（displayText）。
- * ctx._busStopGeo / ctx._stationGeo / ctx._bikeShareData / ctx._ferryStops は
- * テスト用のデータ注入フック（本番は各ハンドラのキャッシュ付き fetcher を使う）。
- */
 export async function findNearbyStops(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const userLang = resolveLang(args) || 'ja';
@@ -819,27 +612,3 @@ export async function findNearbyStops(args, ctx = {}) {
 
 // 単一 type 指定でそのデータだけが取得不能のときのエラー語彙。
 // 「データ無し（NO_DATA）」ではなく「提供不能」であることが利用者に伝わるよう独立型とする。
-const DATA_UNAVAILABLE_KINDS = {
-  busstop: {
-    ja: 'バス停情報は現在取得できません（データ提供元の通信障害）。しばらく待ってから再試行してください。',
-    en: 'Bus stop data is currently unavailable (upstream outage). Please retry later.',
-    zh: '公交站数据当前无法获取（上游故障）。请稍后重试。'
-  },
-  bike: {
-    ja: 'シェアサイクル情報は現在取得できません（GBFS通信障害）。しばらく待ってから再試行してください。',
-    en: 'Bike share data is currently unavailable (GBFS outage). Please retry later.',
-    zh: '共享单车数据当前无法获取（GBFS 故障）。请稍后重试。'
-  },
-  ferry: {
-    ja: '水上バス・フェリー港の座標は現在取得できません（GTFS取得不可）。しばらく待ってから再試行してください。',
-    en: 'Water bus / ferry port coordinates are currently unavailable (GTFS outage). Please retry later.',
-    zh: '水上巴士/轮渡港口坐标当前无法获取（GTFS 故障）。请稍后重试。'
-  }
-};
-export function dataSourceUnavailableError(kind, lang) {
-  const k = DATA_UNAVAILABLE_KINDS[kind] || DATA_UNAVAILABLE_KINDS.busstop;
-  return buildErrorResponse('DATA_UNAVAILABLE', k[lang] || k.ja, {
-    userLang: lang,
-    msgLocale: { ja: k.ja, en: k.en, zh: k.zh }
-  });
-}

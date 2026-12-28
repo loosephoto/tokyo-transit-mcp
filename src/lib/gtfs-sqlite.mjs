@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import { openSqliteDb, resolveDefaultDbPath, toPlainRow } from './sqlite-store.mjs';
 import { getJstDateStr, validateFlightDate } from './time.mjs';
+import { haversineM } from './geo.mjs';
 
 const SCHEMA_VERSION = 1;
 const DAY_MS = 86_400_000;
@@ -39,16 +40,6 @@ function escapeFtsPhrase(query) {
 
 function escapeLike(str) {
   return String(str).replace(/[\\%_]/g, '\\$&');
-}
-
-function haversineMeters(lat1, lon1, lat2, lon2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const R = 6_371_000;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat / 2) ** 2
-    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }
 
 export function formatGtfsDepartureHHMM(dep) {
@@ -513,7 +504,7 @@ export class GtfsSqliteIndex {
       for (const raw of candidates) {
         const c = toPlainRow(raw);
         if (!c || c.stop_lat === null || c.stop_lon === null) continue;
-        const d = haversineMeters(latNum, lonNum, Number(c.stop_lat), Number(c.stop_lon));
+        const d = haversineM(latNum, lonNum, Number(c.stop_lat), Number(c.stop_lon));
         if (d <= radNum) {
           scored.push({
             feed_id: c.feed_id,

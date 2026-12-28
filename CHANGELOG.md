@@ -2,6 +2,33 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.58.47（2026-12-28）— 共通ユーティリティ統合・巨大ハンドラ責務分割・時刻表祝日/時刻/方面改良・README分割・並列テストランナー導入
+
+保守性・テスト速度・時刻表の使い勝手・多言語ドキュメント構成を底上げするリファクタリングおよび機能改良を一括反映しました。
+
+- **共通ユーティリティ統合**:
+  - `src/lib/heap.mjs` を新設（汎用 `MinHeap`: `.size()` / `.length` 互換・比較関数引数対応）し、`bus.mjs`（`bus-graph.mjs` 経由）と `search-route.mjs`（`route-graph.mjs` 経由）の二重実装を解消。
+  - `src/lib/gtfs-sqlite.mjs` の重複 `haversineMeters` を削除し、`src/lib/geo.mjs` の `haversineM` を再利用。
+  - `src/lib/kana-romaji.mjs` を `Map` ベースの O(1) ルックアップへ変更し、`katakanaToHiragana` を `src/lib/kana.mjs` から再利用。撥音「ん」の `y` 行後続判定バグ（`しんゆりがおか` → `shin'yurigaoka`）を修正。
+- **巨大ハンドラの責務分割（既存 export 100% 互換・循環依存なし）**:
+  - `src/handlers/bus.mjs`（1,800 行 → 816 行）＋ `bus-fetch.mjs`（625 行）＋ `bus-graph.mjs`（370 行）（全 26 export 再エクスポート）。
+  - `src/handlers/search-route.mjs`（1,727 行 → 707 行）＋ `route-graph.mjs`（711 行）＋ `route-format.mjs`（318 行）（全 24 export 再エクスポート）。
+  - `src/handlers/nearby.mjs`（845 行 → 615 行）＋ `nearby-format.mjs`（234 行）（`dataSourceUnavailableError` 再エクスポート）。
+- **時刻表の日本の祝日対応・`after` フィルタ・方面均等化**:
+  - `src/lib/jp-holidays.mjs` を新設（固定祝日・ハッピーマンデー・春分/秋分の日・2020/2021 五輪特例・国民の休日・振替休日・年末年始 12/30〜1/3）。
+  - `get_timetable` の入力スキーマ（`src/index.mjs`）に任意引数 `after`（`HH:MM`）を追加。
+  - `src/handlers/timetable.mjs`: `resolveTimetableCalendar` の祝日・年末年始対応、`parseAfterMinutes`（00:00〜03:59 は深夜 24:00〜27:59 扱い、不正時刻は `INVALID_INPUT`）、`selectBalancedTimetable`（方面ラウンドロビン均等配分）、種別（通勤快速・通勤急行・準特急・快速急行・Fライナー等）と駅名ベース方面の多言語訳拡充、都営 GTFS フォールバック時にも `after` フィルタ・均等配分を適用。
+- **README 言語別分割・数値同期**:
+  - `README.md`（137,520 B → 52,174 B・760 行、日本語メイン）、`docs/README.en.md`（44,648 B・732 行）、`docs/README.zh.md`（43,508 B・731 行）へ分割。
+  - 全 3 ファイルで `126路線・1,476駅`、Node.js `20.3+`（`node:sqlite` は `22.13+`）、最新プロジェクト構成ツリー、Issue #103 / #109 対応済み表記へ同期。
+- **並列テストランナー導入・`scripts/` 整理・回帰テスト追加**:
+  - `scripts/run-offline-tests.mjs` を新設し、`tests/*.test.mjs` を自動収集して並列実行（既定 `min(CPU数, 6)`、`--concurrency=N` / `TOKYO_TRANSIT_TEST_CONCURRENCY` 対応）。
+  - `package.json` の `test` と `.github/workflows/ci.yml` の `offline regression tests` を `npm test` に統一し、`tests/ci-test-parity.test.mjs` / `tests/v25812-regression.test.mjs` を更新。
+  - 未参照スクリプト 51 本を `scripts/archive/` に退避し（直下は参照済み 30 本）、`scripts/README.md` を作成。
+  - `tests/remaining-tasks.test.mjs` を追加。
+
+検証: `npm run build`（57 ファイル OK）／`npm test`（オフライン 38/38 PASS・約 7.3 秒・並列度 6）／データ整合性ゲート 5/5 PASS／徒歩連絡テスト PASS／車両優先モックプローブ PASS。
+
 ### v2.58.46（2026-12-28）— 全体精査に基づくバグ修正・安全性強化・SQLite 活用・起動軽量化
 
 コードベース全体（`src/` 全モジュール・`tests/`・`scripts/`・データ辞書・ドキュメント）の精査で抽出した不具合修正・安全判定強化・SQLite キャッシュ/索引改善・起動メモリ削減・テスト/配布整備を一括反映しました。
