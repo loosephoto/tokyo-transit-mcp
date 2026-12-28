@@ -26,7 +26,24 @@ const LOCAL_LINE_PREFIX = {
   'ShonanMonorail': '湘南モノレール', 'ChibaUrbanMonorail': '千葉都市モノレール',
   'SaitamaNewUrbanTransit': '埼玉新都市交通', 'OdakyuHakone': '箱根登山線',
   'Hokuso': '北総鉄道', 'Shibayama': '芝山鉄道',
-  'KantoRailway': '関東鉄道', 'SaitamaRailway': '埼玉高速鉄道', 'ToyoRapid': '東葉高速鉄道'
+  'KantoRailway': '関東鉄道', 'SaitamaRailway': '埼玉高速鉄道', 'ToyoRapid': '東葉高速鉄道',
+  // 関東全域への拡張
+  'JR-Central': 'JR御殿場線',
+  'Yagan': '野岩鉄道',
+  'Jomo': '上毛電気鉄道',
+  'Joshin': '上信電鉄',
+  'WataraseKeikoku': 'わたらせ渓谷鐵道',
+  'Moka': '真岡鐵道',
+  'Hitachinaka': 'ひたちなか海浜鉄道',
+  'KashimaRinkai': '鹿島臨海鉄道',
+  'Ryutetsu': '流鉄',
+  'Choshi': '銚子電気鉄道',
+  'Kominato': '小湊鐵道',
+  'Isumi': 'いすみ鉄道',
+  'IzuHakone': '伊豆箱根鉄道',
+  'UtsunomiyaLightRail': '宇都宮ライトレール',
+  'YokohamaSeaside': '横浜シーサイドライン',
+  'Yamaman': '山万ユーカリが丘線'
 };
 
 /**
@@ -62,7 +79,7 @@ export function lineBelongsToStationOperator(lineName, opResolved) {
   }
   const opId = opResolved.opId;
   if (!opId) return false;
-  if (opId === 'JR-East') return lineName.startsWith('JR') || lineName === '京浜東北線';
+  if (opId === 'JR-East') return (lineName.startsWith('JR') && lineName !== 'JR御殿場線') || lineName === '京浜東北線';
   if (opId === 'TokyoMetro') return lineName.startsWith('東京メトロ') || lineName === '丸ノ内線支線';
   if (opId === 'Toei') return lineName.startsWith('都営') || lineName === '都電荒川線' || lineName === '日暮里舎人ライナー';
   if (opId === 'Keisei') return lineName.startsWith('京成') || lineName === '東成田線';

@@ -37,9 +37,9 @@ assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:KantoRailway.Joso'), ['
 assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:Hokuso.Hokuso'), ['北総鉄道']);
 assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:SaitamaRailway.SaitamaRailway'), ['埼玉高速鉄道']);
 assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:TokyoMonorail.HanedaAirport'), ['東京モノレール']);
-// グラフ非対応（新幹線・競馬場線）は []（正しい）
+// グラフ非対応（新幹線）は []（正しい）
 assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:JR-East.TohokuShinkansen'), [], '新幹線はグラフ非対応');
-assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:Keio.Keibajo'), [], '競馬場線はグラフ非対応');
+assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:Keio.Keibajo'), ['京王競馬場線'], '競馬場線');
 
 // 未知ID・空は [] を返す（サイレント）
 assert.deepEqual(resolveSuspendedLineNames('odpt.Railway:Unknown.X'), []);

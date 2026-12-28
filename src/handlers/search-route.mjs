@@ -6,7 +6,8 @@
  */
 import { cache, jmaBreaker, odptBreaker, API_BASE_URL, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { RAILWAY_LINES, WALK_TRANSFERS, LIGHT_TRANSFER_EDGES, CIRCULAR_LINES,
-         AMBIGUOUS_STATION_NAMES, AMBIGUOUS_STATION_LINES, STATION_COORDS } from '../data/railway-lines.mjs';
+         AMBIGUOUS_STATION_NAMES, AMBIGUOUS_STATION_LINES, STATION_COORDS,
+         DISTANCE_TIMED_LINES, LONG_TERM_SUSPENSIONS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { STATION_NAME_MAP, STATION_DISPLAY_NAMES, RAILWAY_NAME_MAP, LINE_DISPLAY_NAMES, ODPT_RAILWAY_NAME_MAP } from '../data/station-names.mjs';
 import { LANDMARK_DEFS, LANDMARK_LOOKUP, DESTINATION_CULTURAL_FACILITIES,
@@ -14,14 +15,14 @@ import { LANDMARK_DEFS, LANDMARK_LOOKUP, DESTINATION_CULTURAL_FACILITIES,
 import { COMMUNITY_BUS_STATION_ACCESS } from '../data/bus-routes.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING,
-         LIMITED_EXPRESS_KEYWORDS, LIMITED_EXPRESS_STATION_GUIDE, PRIVATE_EXPRESS_GUIDE, JMA_AREA_LABELS } from '../data/misc.mjs';
+         LIMITED_EXPRESS_KEYWORDS, LIMITED_EXPRESS_STATION_GUIDE, PRIVATE_EXPRESS_GUIDE, JMA_AREA_LABELS, JMA_AREA_MAP } from '../data/misc.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, getCommunityBusDisplayName,
          getCommunityBusStopDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail,
          reverseStationName } from '../lib/lang.mjs';
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { haversineDistance } from '../lib/geo.mjs';
 import { parseTestMode, detectFailureType } from '../advice/transit-advice.mjs';
-import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
+import { getWeatherAdvice, stationToJmaArea, stationToSubarea, formatAreaLabel } from '../advice/weather.mjs';
 import { buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
 import { buildKanaIndex, kanaToStationCandidates } from '../lib/kana.mjs';
 import axios from 'axios';
@@ -143,10 +144,49 @@ function addEdge(a, b, w) {
   GRAPH[a][b] = w;
   GRAPH[b][a] = w;
 }
+// STATION_COORDS（主要駅）と STATION_COORDS_EXTRA（ODPT geo + JR検証済み）を統合（weather.mjs と同一パターン）。
+const BIKE_COORD_LOOKUP = {};
+for (const [k, v] of Object.entries(STATION_COORDS)) BIKE_COORD_LOOKUP[k] = v;
+for (const [k, v] of Object.entries(STATION_COORDS_EXTRA)) {
+  const [lat, lon] = Array.isArray(v) ? v : [v.lat, v.lon];
+  if (!BIKE_COORD_LOOKUP[k]) BIKE_COORD_LOOKUP[k] = { lat, lon };
+}
+
+// 1駅間の所要時間（分）。既定は 2.5分/駅。DISTANCE_TIMED_LINES の路線は駅間距離から概算する。
+// 係数は「停車時間 + 走行時間」で、直線距離を 1.15 倍して線路長に近づけている。
+const HOP_TIME = { trunk: { stop: 0.8, kmh: 65 }, local: { stop: 1.0, kmh: 45 } };
+const DEFAULT_HOP_MINUTES = 2.5;
+const CORE_RADIUS_M = 40000;
+const isCoreArea = (c) => haversineDistance(c.lat, c.lon, STATION_COORDS['東京'].lat, STATION_COORDS['東京'].lon) <= CORE_RADIUS_M;
+function hopMinutes(a, b, line) {
+  const t = HOP_TIME[DISTANCE_TIMED_LINES[line]];
+  const ca = BIKE_COORD_LOOKUP[a], cb = BIKE_COORD_LOOKUP[b];
+  if (!t || !ca || !cb || (isCoreArea(ca) && isCoreArea(cb))) return DEFAULT_HOP_MINUTES;
+  const km = haversineDistance(ca.lat, ca.lon, cb.lat, cb.lon) / 1000 * 1.15;
+  return t.stop + km / t.kmh * 60;
+}
+
 // 同一路線内の隣接駅を結ぶ（乗車エッジ）。重みは駅数ベース（隣接駅1駅=1）。
 // 実距離ベースは座標未登録駅で不均一になるため使用しない。
-function stationEdgeWeight(a, b) {
-  return 1; // 均等重み（駅数ベース）。距離ベースは座標未登録駅で不均一になるため使用しない
+// 例外: DISTANCE_TIMED_LINES（郊外路線・全駅の座標あり）は所要時間に比例させる。駅数だけで比べると、
+// 駅間の長いローカル線が都心経由より近道と誤認されるため（八王子→高崎 が八高線経由になる等）。
+// 乗換判定（>= TRANSFER_PENALTY）に掛からないよう上限を設ける。
+function stationEdgeWeight(a, b, line) {
+  if (!DISTANCE_TIMED_LINES[line]) return 1; // 均等重み（駅数ベース）
+  return Math.min(TRANSFER_PENALTY - 1, Math.max(1, hopMinutes(a, b, line) / DEFAULT_HOP_MINUTES));
+}
+// 長期運休区間（LONG_TERM_SUSPENSIONS）の隣接駅ペア → 運休情報。
+// 重みは乗換判定（>= TRANSFER_PENALTY）に掛からない範囲で大きくする。
+const SUSPENDED_EDGE_WEIGHT = TRANSFER_PENALTY - 1;
+const SUSPENDED_EDGES = new Map();
+for (const info of LONG_TERM_SUSPENSIONS) {
+  const sts = RAILWAY_LINES[info.line] || [];
+  const [lo, hi] = [sts.indexOf(info.from), sts.indexOf(info.to)].sort((x, y) => x - y);
+  if (lo < 0) throw new Error(`LONG_TERM_SUSPENSIONS の駅が路線に無い: ${info.line}`);
+  for (let i = lo; i < hi; i++) {
+    SUSPENDED_EDGES.set(`${sts[i]}|${sts[i + 1]}@${info.line}`, info);
+    SUSPENDED_EDGES.set(`${sts[i + 1]}|${sts[i]}@${info.line}`, info);
+  }
 }
 // 周回路線（リング状に運行する路線）: 末尾駅と先頭駅も隣接エッジで結ぶ。
 // 2026-08 v2.26.0: ディズニーリゾートライン（4駅を周回・1周約13分）で初適用。
@@ -154,13 +194,15 @@ for (const [lineName, stations] of Object.entries(RAILWAY_LINES)) {
   for (let i = 0; i < stations.length - 1; i++) {
     const a = `${stations[i]}@${lineName}`;
     const b = `${stations[i + 1]}@${lineName}`;
-    addEdge(a, b, stationEdgeWeight(stations[i], stations[i + 1]));
+    // 長期運休区間は、他に経路があれば避け、無い場合だけ注意付きで通す
+    const suspended = SUSPENDED_EDGES.has(`${stations[i]}|${stations[i + 1]}@${lineName}`);
+    addEdge(a, b, suspended ? SUSPENDED_EDGE_WEIGHT : stationEdgeWeight(stations[i], stations[i + 1], lineName));
   }
   // 周回: 最終駅 → 先頭駅 も隣接エッジ（例: 東京ディズニーシー・ステーション ⇔ リゾートゲートウェイ・ステーション）
   if (CIRCULAR_LINES.has(lineName) && stations.length >= 3) {
     const last = `${stations[stations.length - 1]}@${lineName}`;
     const first = `${stations[0]}@${lineName}`;
-    addEdge(last, first, stationEdgeWeight(stations[stations.length - 1], stations[0]));
+    addEdge(last, first, stationEdgeWeight(stations[stations.length - 1], stations[0], lineName));
   }
 }
 // 同一駅での路線間を結ぶ（乗換エッジ）
@@ -315,6 +357,15 @@ export function extractRailwayHint(rawName) {
   return { line: null, stationName: input };
 }
 
+// かな候補のうちグラフに実在する駅。識別子付きの同名駅は、代表駅も候補にあり曖昧駅に指定していなければ除く
+// （なかの → 中野。漢字入力と同じ扱い）
+function kanaCandidatesInGraph(cands) {
+  return cands.filter((c) => STATION_TO_LINES[c]).filter((c, _, all) => {
+    const base = c.replace(/（[^）]*）$/, '');
+    return base === c || !all.includes(base) || AMBIGUOUS_STATION_NAMES[base];
+  });
+}
+
 export function resolveStation(rawName) {
   if (!rawName) return { station: null, candidates: [], ambiguous: false, exact: false, landmark: null };
   const hint = extractRailwayHint(rawName);
@@ -331,7 +382,7 @@ export function resolveStation(rawName) {
   // サイレント推測せずグラフに実在する候補を提示する。
   const kanaCands = kanaToStationCandidates(key);
   if (kanaCands) {
-    const inGraph = kanaCands.filter((c) => STATION_TO_LINES[c]);
+    const inGraph = kanaCandidatesInGraph(kanaCands);
     if (inGraph.length > 1) {
       return { station: null, candidates: inGraph, ambiguous: true, exact: false, landmark: null };
     }
@@ -374,6 +425,18 @@ export function resolveStation(rawName) {
     }
   }
 
+  // 代表駅を既定とする同名駅（中野・大和・平和台など）は曖昧提示の対象外のため、
+  // 「中野 わたらせ渓谷線」「大和（水戸線）」のような路線指定をここで解決する。
+  const lineSpec = parenParts ? [parenParts[1], parenParts[2]]
+    : spaceParts.length >= 2 ? [spaceParts[0], spaceParts.slice(1).join(' ')] : null;
+  if (lineSpec) {
+    const base = lineSpec[0].trim().replace(/駅$/, '');
+    const want = normalizeLineHint(lineSpec[1]);
+    const hits = want ? Object.keys(STATION_TO_LINES).filter((st) => (st === base || st.startsWith(`${base}（`))
+      && STATION_TO_LINES[st].some((e) => normalizeLineHint(e.line).includes(want))) : [];
+    if (hits.length === 1) return { station: hits[0], candidates: hits, ambiguous: false, exact: true, landmark: null };
+  }
+
   // ランドマーク完全一致を駅名エイリアス正規化より先に評価する。
   // 例: Yomiuriland は「読売ランド前」ではなく「京王よみうりランド」を優先。
   // ※ exactOnly: 部分一致まで先に評価すると旧駅名エイリアス（例「成田空港(旧)」→東成田）が
@@ -411,6 +474,10 @@ export function resolveStation(rawName) {
       if (s === k) { if (!prefixMatches.includes(s)) prefixMatches.push(s); }
       else if (s.startsWith(k)) { if (!prefixMatches.includes(s)) prefixMatches.push(s); }
     }
+  }
+  // 関東圏外の都市名が、前方一致で関東の別の駅へ無言で解決されるのを防ぐ（長野 → 長野原草津口、神戸 → わたらせ渓谷線の神戸）
+  if (prefixMatches.length === 1 && JMA_AREA_MAP[key] && JMA_AREA_MAP[key] !== stationToJmaArea(prefixMatches[0])) {
+    return { station: null, candidates: prefixMatches, ambiguous: true, exact: false, landmark: null };
   }
   if (prefixMatches.length === 1) {
     return { station: prefixMatches[0], candidates: prefixMatches, ambiguous: false, exact: false, landmark: null };
@@ -644,7 +711,15 @@ export function computeRoutes(fromRaw, toRaw, options = {}) {
   const walkMinutes = walkSegs.reduce((sum, s) => sum + (s.minutes || 0), 0);
   const rideStops = segments.reduce((sum, s) => sum + (s.walk ? 0 : s.count), 0);
   const totalStops = rideStops;
-  const estimatedMinutes = Math.round(rideStops * 2.5 + transfers * 4 + walkMinutes);
+  let rideMinutes = 0;
+  const suspensions = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (walkEdges[i] || path[i] === path[i + 1]) continue;
+    rideMinutes += hopMinutes(path[i], path[i + 1], lines[i]);
+    const info = SUSPENDED_EDGES.get(`${path[i]}|${path[i + 1]}@${lines[i]}`);
+    if (info) suspensions.add(info);
+  }
+  const estimatedMinutes = Math.round(rideMinutes + transfers * 4 + walkMinutes);
   const cleanPath = path.filter((st, idx) => idx === 0 || st !== path[idx - 1]);
 
   const routes = [{
@@ -666,18 +741,12 @@ export function computeRoutes(fromRaw, toRaw, options = {}) {
       // 近接異名駅（徒歩連絡）セグメントは walk フラグと徒歩時間を保持する
       ...(seg.walk ? { walk: true, minutes: seg.minutes } : {})
     })),
-    path: cleanPath
+    path: cleanPath,
+    ...(suspensions.size ? { suspensions: [...suspensions] } : {})
   }];
   return { routes, from, to, fromLandmark: fromRes.landmark, toLandmark: toRes.landmark, fromLandmarkNote: fromRes.landmarkNote, toLandmarkNote: toRes.landmarkNote };
 }
 
-// STATION_COORDS（主要駅）と STATION_COORDS_EXTRA（ODPT geo + JR検証済み）を統合（weather.mjs と同一パターン）。
-const BIKE_COORD_LOOKUP = {};
-for (const [k, v] of Object.entries(STATION_COORDS)) BIKE_COORD_LOOKUP[k] = v;
-for (const [k, v] of Object.entries(STATION_COORDS_EXTRA)) {
-  const [lat, lon] = Array.isArray(v) ? v : [v.lat, v.lon];
-  if (!BIKE_COORD_LOOKUP[k]) BIKE_COORD_LOOKUP[k] = { lat, lon };
-}
 
 export async function findNearestBikeStations(stationName, userLocation = null, maxResults = 5, maxDistance = 2000, signal = null) {
   try {
@@ -792,7 +861,7 @@ export function normalizeStationName(name) {
   const kanaCands = kanaToStationCandidates(trimmed);
   if (kanaCands) {
     if (kanaCands.length === 1) return kanaCands[0];
-    const inGraph = kanaCands.filter((c) => STATION_TO_LINES[c]);
+    const inGraph = kanaCandidatesInGraph(kanaCands);
     if (inGraph.length === 1) return inGraph[0];
   }
   const lower = trimmed.toLowerCase();
@@ -1053,17 +1122,20 @@ async function searchRouteInner(args, ctx = {}) {
         if (!jmaBreaker.canExecute()) return { error: 'CIRCUIT_OPEN' };
         try {
           // #88/#89: 出発・到着駅の県から地域コードを解決（従来の 130000 固定を廃止）
-          const areas = [...new Set([stationToJmaArea(fromName), stationToJmaArea(toName)])];
+          // 同じ県でも北部と南部で予報が違うため、区域が分かる駅は一次細分区域まで指定する
+          const areas = [...new Set([fromName, toName].map(n => `${stationToJmaArea(n)}:${stationToSubarea(n) || ''}`))]
+            .map(k => { const [code, sub] = k.split(':'); return { code, sub: sub || null }; });
           const results = await Promise.all(areas.map(a =>
             // 🔴 v2.58.40: 上で探査枠を取得済みなので skipBreakerCheck を渡す（HALF-OPEN 二重取得の修正）
-            getWeatherAdvice(userLang, a, null, { skipBreakerCheck: true }).then(w => ({ code: a, ...w })).catch(() => null)
+            getWeatherAdvice(userLang, a.code, a.sub, { skipBreakerCheck: true }).then(w => ({ code: a.code, sub: a.sub, ...w })).catch(() => null)
           ));
           const ok = results.filter(r => r && r.weather);
           if (ok.length === 0) return { error: 'WEATHER_FETCH_FAILED' };
           let text = '', isRainy = false, isSevere = false, isSpecial = false,
             isSevereWind = false, isHighWave = false, isHot = false;
           for (const r of ok) {
-            const lbl = (JMA_AREA_LABELS[r.code] && JMA_AREA_LABELS[r.code][userLang]) || r.code;
+            const pref = (JMA_AREA_LABELS[r.code] && JMA_AREA_LABELS[r.code][userLang]) || r.code;
+            const lbl = r.sub ? formatAreaLabel(pref, r.areaRegionName, userLang) : pref;
             text += (text ? ' ／ ' : '') + `${lbl}: ${r.weather}`;
             isRainy = isRainy || r.isRainy;
             isSevere = isSevere || r.isSevere;
@@ -1332,6 +1404,8 @@ async function searchRouteInner(args, ctx = {}) {
     degraded_mode: apiDegraded ? true : undefined,
     // 実ルート（自己完結型経路エンジンで算出）
     routes: routesPayload,
+    // 長期運休区間を通る経路の注意（運休中でも他に鉄道経路が無い場合に付く）
+    long_term_suspensions: buildSuspensionNotices(routeResult?.routes?.[0]?.suspensions, userLang),
     // LLM向けの留意（実ルートの直後に配置）
     ai_transit_advice: aiAdvice,
     route_operational: routeOperational && (!isTrainSuspended || suspendedLineNames.size > 0),
@@ -1514,6 +1588,19 @@ export function buildCommunityBusAccessBlock(stationInput, userLang) {
 // 「表示済みマークダウンの単一テキスト」を組み立てる。安全優先の順序で各ブロックを
 // 既存の note/label/hint をそのまま用いて並べる。見出しはサーバー定義のものを流用し、
 // LLMに再構成させない。①実ルート→②留意メモ→③緊急アラート→④代替手段→…の順。
+// 長期運休区間の注意を応答言語で組み立てる。該当なしは undefined
+export function buildSuspensionNotices(suspensions, userLang) {
+  if (!suspensions || !suspensions.length) return undefined;
+  return suspensions.map(s => ({
+    line: getDisplayLineName(s.line, userLang),
+    from: getDisplayStationName(s.from, userLang),
+    to: getDisplayStationName(s.to, userLang),
+    note: s.note[userLang] || s.note.ja,
+    as_of: s.as_of,
+    url: s.url
+  }));
+}
+
 export function buildDisplayText(payload, lang) {
   const L = lang || 'ja';
   const lines = [];
@@ -1547,6 +1634,13 @@ export function buildDisplayText(payload, lang) {
         add(`${seg.line}: ${seg.from} → ${seg.to}${seg.stops ? stopsText : ''}`);
       }
     }
+    lines.push('');
+  }
+  // ①-2 長期運休区間（列車が走っていないため経路の直後に必ず出す）
+  for (const n of payload.long_term_suspensions || []) {
+    add(L === 'en' ? `⛔ No trains: ${n.line} ${n.from} - ${n.to}. ${n.note} (as of ${n.as_of}) [Official site](${n.url})`
+      : L === 'zh' ? `⛔ 列车停运：${n.line} ${n.from}～${n.to}。${n.note}（截至${n.as_of}）[官方网站](${n.url})`
+      : `⛔ 列車運休中：${n.line} ${n.from}〜${n.to}。${n.note}（${n.as_of}時点）[公式サイト](${n.url})`);
     lines.push('');
   }
   // ② 留意メモ（LLM向け。ja/zh は【留意】、en は [Note] で始まる。回答に織り込ませる）

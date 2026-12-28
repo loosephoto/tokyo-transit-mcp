@@ -273,7 +273,8 @@ export function translateTrainInfoDetail(text, userLang) {
 
 export function detectLanguage(text) {
   if (!text) return 'ja';
-  const str = text.trim();
+  // 中国語の語彙（天津・後台）を含む日本の駅名は判定から外す（JR外房線 安房天津 / JR水郡線 後台）
+  const str = text.trim().replace(/安房天津/g, '安房').replace(/^後台(?=駅?$)/, '');
   if (!str) return 'ja';
   // かな（ひらがな・カタカナ・半角カナ）を含む → 日本語
   if (/[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F]/.test(str)) return 'ja';
