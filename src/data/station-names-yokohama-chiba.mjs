@@ -392,8 +392,8 @@ export const STATION_NAME_YOKOHAMA_CHIBA = {
   'NishiNobuto': '西登戸',
   'Shin-Chiba': '新千葉',
   'ShinChiba': '新千葉',
-  'Keisei-Chiba': '千葉中央', // 京成千葉は1991年改称（#26）
-  'KeiseiChiba': '千葉中央',
+  'Keisei-Chiba': '京成千葉', // 京成千葉は1991年改称（#26）
+  'KeiseiChiba': '京成千葉',
   'Chiba-Chuo': '千葉中央',
   'ChibaChuo': '千葉中央',
   'Chibadera': '千葉寺',

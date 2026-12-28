@@ -256,6 +256,19 @@ export const OPERATOR_MAP = {
   saitamarailway: 'SaitamaRailway', toyorapid: 'ToyoRapid',
   shibayama: 'Shibayama', jrcentral: 'JR-Central',
   kantetsu: 'KantoRailway', // #55: 関東鉄道（常総線・竜ヶ崎線）
+  // 関東全域への拡張
+  yagan: 'Yagan',
+  jomo: 'Jomo',
+  joshin: 'Joshin',
+  watarase: 'WataraseKeikoku',
+  moka: 'Moka',
+  hitachinaka: 'Hitachinaka',
+  kashimarinkai: 'KashimaRinkai',
+  ryutetsu: 'Ryutetsu',
+  choshi: 'Choshi',
+  kominato: 'Kominato',
+  isumi: 'Isumi',
+  izuhakone: 'IzuHakone',
   tsukuba: 'MIR' // つくばエクスプレスの ODPT 事業者ID（首都圏新都市鉄道）
 };
 
@@ -282,9 +295,24 @@ export const RAIL_OPERATOR_LABELS = {
   Shibayama: { ja: '芝山鉄道', en: 'Shibayama Railway', zh: '芝山铁道' },
   'JR-Central': { ja: 'JR東海', en: 'JR Central', zh: 'JR东海' },
   KantoRailway: { ja: '関東鉄道', en: 'Kanto Railway', zh: '关东铁道' },
+  Yagan: { ja: '野岩鉄道', en: 'Yagan Railway', zh: '野岩铁道' },
+  Jomo: { ja: '上毛電気鉄道', en: 'Jomo Electric Railway', zh: '上毛电气铁道' },
+  Joshin: { ja: '上信電鉄', en: 'Joshin Electric Railway', zh: '上信电铁' },
+  WataraseKeikoku: { ja: 'わたらせ渓谷鐵道', en: 'Watarase Keikoku Railway', zh: '渡良濑溪谷铁道' },
+  Moka: { ja: '真岡鐵道', en: 'Moka Railway', zh: '真冈铁道' },
+  Hitachinaka: { ja: 'ひたちなか海浜鉄道', en: 'Hitachinaka Seaside Railway', zh: '常陆那珂海滨铁道' },
+  KashimaRinkai: { ja: '鹿島臨海鉄道', en: 'Kashima Rinkai Railway', zh: '鹿岛临海铁道' },
+  Ryutetsu: { ja: '流鉄', en: 'Ryutetsu', zh: '流铁' },
+  Choshi: { ja: '銚子電気鉄道', en: 'Choshi Electric Railway', zh: '铫子电气铁道' },
+  Kominato: { ja: '小湊鐵道', en: 'Kominato Railway', zh: '小凑铁道' },
+  Isumi: { ja: 'いすみ鉄道', en: 'Isumi Railway', zh: '夷隅铁道' },
+  IzuHakone: { ja: '伊豆箱根鉄道', en: 'Izuhakone Railway', zh: '伊豆箱根铁道' },
 };
 
 export const NON_RAIL_OPERATORS = {
+  utsunomiyalrt: { id: 'UtsunomiyaLightRail', type: 'tram', railwayId: 'UtsunomiyaLightRail.UtsunomiyaLightRail', label: '宇都宮ライトレール（ライトライン）', labelEn: 'Utsunomiya Light Rail (Lightline)', labelZh: '宇都宫轻轨', description: '路面電車（LRT）- 宇都宮駅東口～芳賀・高根沢工業団地', descEn: 'Light rail - Utsunomiya Station East to Haga-Takanezawa Industrial Park', descZh: '轻轨 - 宇都宫站东口～芳贺・高根泽工业团地', website: 'https://www.miyarail.co.jp/' },
+  seasideline: { id: 'YokohamaSeaside', type: 'agt', railwayId: 'YokohamaSeaside.KanazawaSeaside', label: '横浜シーサイドライン', labelEn: 'Yokohama Seaside Line', labelZh: '横滨海滨线', description: '新交通システム（AGT）- 新杉田～金沢八景', descEn: 'New transit system (AGT) - Shin-Sugita to Kanazawa-Hakkei', descZh: '新交通系统（AGT） - 新杉田～金泽八景', website: 'https://www.seasideline.co.jp/' },
+  yukarigaoka: { id: 'Yamaman', type: 'agt', railwayId: 'Yamaman.Yukarigaoka', label: '山万ユーカリが丘線', labelEn: 'Yamaman Yukarigaoka Line', labelZh: '山万优加利丘线', description: '新交通システム（AGT）- 佐倉市ユーカリが丘', descEn: 'New transit system (AGT) - Yukarigaoka, Sakura City', descZh: '新交通系统（AGT） - 佐仓市优加利丘', website: 'https://town.yukarigaoka.jp/' },
   yurikamome: { id: 'Yurikamome', type: 'agt', label: 'ゆりかもめ', labelEn: 'Yurikamome', labelZh: '百合海鸥线', description: '新交通システム（AGT）- 東京臨海部', descEn: 'New transit system (AGT) - Tokyo waterfront', descZh: '新交通系统（AGT）- 东京临海地区', website: 'https://www.yurikamome.co.jp/' },
   tokyomonorail: { id: 'TokyoMonorail', type: 'monorail', label: '東京モノレール', labelEn: 'Tokyo Monorail', labelZh: '东京单轨电车', description: 'モノレール - 浜松町～羽田空港', descEn: 'Monorail - Hamamatsucho to Haneda Airport', descZh: '单轨电车 - 滨松町至羽田机场', website: 'https://www.tokyo-monorail.co.jp/' },
   tamamonorail: { id: 'TamaMonorail', type: 'monorail', label: '多摩モノレール', labelEn: 'Tama Monorail', labelZh: '多摩单轨电车', description: 'モノレール - 上北台～多摩センター～立川北', descEn: 'Monorail - Kamikitadai to Tama-Center to Tachikawa-Kita', descZh: '单轨电车 - 上北台至多摩中心至立川北', website: 'https://www.tama-monorail.co.jp/' },
@@ -364,7 +392,7 @@ export const JMA_AREA_MAP = {
   '佐賀': '410000', '佐賀県': '410000', '長崎': '420000', '長崎県': '420000',
   '熊本': '430000', '熊本県': '430000', '大分': '440000', '大分県': '440000',
   '宮崎': '450000', '宮崎県': '450000', '鹿児島': '460000', '鹿児島県': '460000',
-  '沖縄': '470000', '沖縄県': '470000', '那覇': '470000'
+  '沖縄': '470000', '沖縄県': '470000', '那覇': '470000', '大津': '250000'
 };
 
 export const JMA_AREA_LABELS = {
@@ -486,7 +514,21 @@ export const TEMP_AREA_BY_SUBAREA = {
   // 千葉（120000）: 北西部→千葉, 北東部→銚子, 南部→館山
   '120010': '千葉', '120020': '銚子', '120030': '館山',
   // 神奈川（140000）: 東部→横浜, 西部→小田原
-  '140010': '横浜', '140020': '小田原'
+  '140010': '横浜', '140020': '小田原',
+  // 茨城（080000）: 北部→水戸, 南部→土浦
+  '080010': '水戸', '080020': '土浦',
+  // 栃木（090000）: 南部→宇都宮, 北部→大田原
+  '090010': '宇都宮', '090020': '大田原',
+  // 群馬（100000）: 南部→前橋, 北部→みなかみ
+  '100010': '前橋', '100020': 'みなかみ'
+};
+
+// 一次細分区域名の3言語表記（関東）
+export const SUBAREA_REGION_LABELS = {
+  '北部': { en: 'North', zh: '北部' }, '南部': { en: 'South', zh: '南部' },
+  '東部': { en: 'East', zh: '东部' }, '西部': { en: 'West', zh: '西部' },
+  '北西部': { en: 'Northwest', zh: '西北部' }, '北東部': { en: 'Northeast', zh: '东北部' },
+  '秩父地方': { en: 'Chichibu', zh: '秩父地区' }, '東京地方': { en: 'Tokyo Region', zh: '东京地区' }
 };
 
 export const GOV_FACILITY_SEARCH_URL = "https://www.google.com/maps/search/?api=1&query=%E5%BD%B9%E6%89%80+%E5%87%BA%E5%BC%B5%E6%89%80+%E5%85%AC%E6%B0%91%E9%A4%A8+%E5%B8%82%E6%B0%91%E3%82%BB%E3%83%B3%E3%82%BF%E3%83%BC";

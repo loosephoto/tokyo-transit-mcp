@@ -3,10 +3,11 @@
  * 依存: config / data/misc / lib/lang / lib/common
  */
 import { jmaBreaker, cache, DEFAULT_HTTP_HEADERS } from '../config.mjs';
-import { MULTILINGUAL_ADVICE, JMA_AREA_MAP, JMA_AREA_LABELS, PLACE_MUNICIPALITY, PLACE_SUBAREA, TEMP_AREA_BY_SUBAREA } from '../data/misc.mjs';
+import { MULTILINGUAL_ADVICE, JMA_AREA_MAP, JMA_AREA_LABELS, PLACE_MUNICIPALITY, PLACE_SUBAREA, TEMP_AREA_BY_SUBAREA, SUBAREA_REGION_LABELS } from '../data/misc.mjs';
 import { STATION_COORDS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
+import { KANTO_SUBAREA } from '../data/kanto-stations.mjs';
 import { PREFECTURE_BOUNDS } from '../data/prefecture-bounds.mjs';
 import { resolveLang, detectLanguage, translateWeather, toJapaneseStationName } from '../lib/lang.mjs';
 import { jsonResponse, buildErrorResponse, parseJsonResponse } from '../lib/common.mjs';
@@ -199,6 +200,9 @@ export function stationToJmaArea(name) {
     const muniKey = muniEntry.ja.replace(/区$/, '');
     if (JMA_AREA_MAP[muniKey]) return JMA_AREA_MAP[muniKey];
   }
+  // 区域を割り当て済みの駅はそこから県コードを決める（八景島のように県境データの外側に落ちる埋立地・島の対策）
+  const kantoSub = stationToSubarea(raw);
+  if (kantoSub) return `${kantoSub.slice(0, 2)}0000`;
   // 🔴 #96: 手動辞書に無い駅名は座標→point-in-polygonで府県を自動解決（東京縮退を防止）。
   const coordCode = jmaCodeFromStationCoords(raw) || jmaCodeFromStationCoords(norm)
     || jmaCodeFromStationCoords(jaName) || jmaCodeFromStationCoords(jaName?.replace(/駅$/, ''));
@@ -263,11 +267,33 @@ export function placeToMunicipality(name) {
 // 島嶼の一次細分区域（鉄道駅を持たない離島）。駅サフィックス付き入力には当てない（#137）
 const ISLAND_SUBAREAS = new Set(['130020', '130030', '130040']);
 
+// 駅名 → JMA 一次細分区域コード（関東全域への拡張で追加した駅のみ）。該当なしは null。
+// 離島の区域（PLACE_SUBAREA）は同名の鉄道駅（大島など）と衝突するため、駅名の解決には使わない。
+export function stationToSubarea(name) {
+  const raw = (name || '').trim();
+  if (!raw) return null;
+  for (const n of [raw, zhJaName(raw), toJapaneseStationName(raw)]) {
+    if (!n) continue;
+    const hit = KANTO_SUBAREA[n] || KANTO_SUBAREA[n.replace(/(?:駅|站)$/u, '')];
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// 県名＋一次細分区域名（例: 千葉（南部） / Chiba (South)）
+export function formatAreaLabel(prefLabel, regionName, userLang) {
+  if (!regionName) return prefLabel;
+  const region = userLang === 'ja' ? regionName : (SUBAREA_REGION_LABELS[regionName]?.[userLang] || regionName);
+  return userLang === 'en' ? `${prefLabel} (${region})` : `${prefLabel}（${region}）`;
+}
+
 // #93: 駅名・場所 → JMA 一次細分区域コード（伊豆諸島・小笠原の島）。該当なしは null
 export function placeToSubarea(name) {
   const raw = (name || '').trim();
   if (!raw) return null;
   if (PLACE_SUBAREA[raw]) return PLACE_SUBAREA[raw];
+  const kanto = stationToSubarea(raw);
+  if (kanto) return kanto;
   const stripped = raw.replace(/(?:駅|站|\s*station)$/iu, '').trim();
   if (stripped && stripped !== raw) {
     const sub = PLACE_SUBAREA[stripped];
@@ -323,7 +349,9 @@ export async function getWeather(args, ctx = {}) {
       // 🔴 #93: 島（PLACE_SUBAREA 指定）は区域名（伊豆諸島北部等）を表示。それ以外は県ラベルを表示し、区域名は region フィールドで提供。
       const areaLabel = JMA_AREA_LABELS[areaCode];
       const label = (areaLabel && areaLabel[userLang]) || areaName;
-      displayArea = subArea ? (areaRegionName || label) : label;
+      displayArea = !subArea ? label
+        : ISLAND_SUBAREAS.has(subArea) ? (areaRegionName || label)
+          : formatAreaLabel(label, areaRegionName, userLang);
     }
     // #137: 「大島」単独は伊豆諸島北部（伊豆大島）として扱いつつ、江東区の大島駅との区別を案内する
     const disambiguationNote = rawArea.trim() === '大島'

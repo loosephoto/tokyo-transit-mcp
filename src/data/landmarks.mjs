@@ -454,8 +454,92 @@ export const LANDMARK_DEFS = {
     names: { ja: ['横浜ベイクォーター', 'ベイクォーター', '臨港パーク'], en: ['Yokohama Bay Quarter', 'Bay Quarter', 'Rinko Park'], zh: ['横滨Bay Quarter', 'Bay Quarter', '临港公园'] }
   },
   // ===== 千葉県のテーマパーク・遊園地・レジャー =====
-  // ※ マザー牧場（最寄り: 君津駅）・東京ドイツ村（姉ケ崎駅）・市原ぞうの国（五井駅）は
-  //    JR内房線が路線グラフに未収録のため保留（グラフ拡張時に追加）
+  // ===== 関東全域への拡張（北関東・房総の主要観光地） =====
+  mother_farm: {
+    station: '君津', by_bus: true,
+    note: { ja: '最寄りは君津駅。駅からはバス等の利用を推奨（マザー牧場。運行は公式情報を確認）', en: 'Nearest station: Kimitsu. Take a bus or taxi from the station (Mother Farm; check the operator for services)', zh: '最近车站为君津站，建议从车站换乘巴士或出租车（母亲牧场，班次请查询官方信息）' },
+    names: { ja: ['マザー牧場'], en: ['Mother Farm'], zh: ['母亲牧场'] }
+  },
+  tokyo_german_village: {
+    station: '袖ケ浦', by_bus: true,
+    note: { ja: '最寄りは袖ケ浦駅。駅からはバス等の利用を推奨（東京ドイツ村。運行は公式情報を確認）', en: 'Nearest station: Sodegaura. Take a bus or taxi from the station (Tokyo German Village; check the operator for services)', zh: '最近车站为袖浦站，建议从车站换乘巴士或出租车（东京德国村，班次请查询官方信息）' },
+    names: { ja: ['東京ドイツ村'], en: ['Tokyo German Village'], zh: ['东京德国村'] }
+  },
+  ichihara_elephant: {
+    station: '高滝', by_bus: true,
+    note: { ja: '最寄りは高滝駅。駅からはバス等の利用を推奨（市原ぞうの国。運行は公式情報を確認）', en: 'Nearest station: Takataki. Take a bus or taxi from the station (Ichihara Elephant Kingdom; check the operator for services)', zh: '最近车站为高泷站，建议从车站换乘巴士或出租车（市原大象王国，班次请查询官方信息）' },
+    names: { ja: ['市原ぞうの国', '市原ゾウの国'], en: ['Ichihara Elephant Kingdom'], zh: ['市原大象王国'] }
+  },
+  kamogawa_seaworld: {
+    station: '安房鴨川', by_bus: true,
+    note: { ja: '最寄りは安房鴨川駅。駅からはバス等の利用を推奨（鴨川シーワールド。運行は公式情報を確認）', en: 'Nearest station: Awa-Kamogawa. Take a bus or taxi from the station (Kamogawa Sea World; check the operator for services)', zh: '最近车站为安房鸭川站，建议从车站换乘巴士或出租车（鸭川海洋世界，班次请查询官方信息）' },
+    names: { ja: ['鴨川シーワールド'], en: ['Kamogawa Sea World'], zh: ['鸭川海洋世界'] }
+  },
+  nokogiriyama: {
+    station: '浜金谷', walk_min: 10,
+    note: { ja: '浜金谷駅から徒歩約10分（鋸山）', en: 'About 10 min walk from Hama-Kanaya Stn (Mount Nokogiri)', zh: '从滨金谷站步行约10分钟（锯山）' },
+    names: { ja: ['鋸山', '鋸山ロープウェー'], en: ['Mount Nokogiri', 'Nokogiriyama'], zh: ['锯山'] }
+  },
+  inubosaki: {
+    station: '犬吠', walk_min: 10,
+    note: { ja: '犬吠駅から徒歩約10分（犬吠埼）', en: 'About 10 min walk from Inuboh Stn (Cape Inubo)', zh: '从犬吠站步行约10分钟（犬吠埼）' },
+    names: { ja: ['犬吠埼', '犬吠埼灯台'], en: ['Cape Inubo', 'Inubosaki Lighthouse'], zh: ['犬吠埼'] }
+  },
+  hitachi_seaside_park: {
+    station: '勝田', by_bus: true,
+    note: { ja: '最寄りは勝田駅。駅からはバス等の利用を推奨（国営ひたち海浜公園。運行は公式情報を確認）', en: 'Nearest station: Katsuta. Take a bus or taxi from the station (Hitachi Seaside Park; check the operator for services)', zh: '最近车站为胜田站，建议从车站换乘巴士或出租车（日立海滨公园，班次请查询官方信息）' },
+    names: { ja: ['国営ひたち海浜公園', 'ひたち海浜公園'], en: ['Hitachi Seaside Park'], zh: ['日立海滨公园', '国营常陆海滨公园'] }
+  },
+  aqua_world_oarai: {
+    station: '大洗', by_bus: true,
+    note: { ja: '最寄りは大洗駅。駅からはバス等の利用を推奨（アクアワールド茨城県大洗水族館。運行は公式情報を確認）', en: 'Nearest station: Oarai. Take a bus or taxi from the station (Aqua World Oarai; check the operator for services)', zh: '最近车站为大洗站，建议从车站换乘巴士或出租车（大洗水族馆，班次请查询官方信息）' },
+    names: { ja: ['アクアワールド茨城県大洗水族館', 'アクアワールド大洗', '大洗水族館'], en: ['Aqua World Oarai'], zh: ['大洗水族馆'] }
+  },
+  kairakuen: {
+    station: '水戸', by_bus: true,
+    note: { ja: '最寄りは水戸駅。駅からはバス等の利用を推奨（偕楽園。運行は公式情報を確認）', en: 'Nearest station: Mito. Take a bus or taxi from the station (Kairakuen; check the operator for services)', zh: '最近车站为水户站，建议从车站换乘巴士或出租车（偕乐园，班次请查询官方信息）' },
+    names: { ja: ['偕楽園'], en: ['Kairakuen', 'Kairakuen Garden'], zh: ['偕乐园'] }
+  },
+  fukuroda_falls: {
+    station: '袋田', by_bus: true,
+    note: { ja: '最寄りは袋田駅。駅からはバス等の利用を推奨（袋田の滝。運行は公式情報を確認）', en: 'Nearest station: Fukuroda. Take a bus or taxi from the station (Fukuroda Falls; check the operator for services)', zh: '最近车站为袋田站，建议从车站换乘巴士或出租车（袋田瀑布，班次请查询官方信息）' },
+    names: { ja: ['袋田の滝'], en: ['Fukuroda Falls'], zh: ['袋田瀑布'] }
+  },
+  kasama_inari: {
+    station: '笠間', by_bus: true,
+    note: { ja: '最寄りは笠間駅。駅からはバス等の利用を推奨（笠間稲荷神社。運行は公式情報を確認）', en: 'Nearest station: Kasama. Take a bus or taxi from the station (Kasama Inari Shrine; check the operator for services)', zh: '最近车站为笠间站，建议从车站换乘巴士或出租车（笠间稻荷神社，班次请查询官方信息）' },
+    names: { ja: ['笠間稲荷神社', '笠間稲荷'], en: ['Kasama Inari Shrine'], zh: ['笠间稻荷神社'] }
+  },
+  nikko_toshogu: {
+    station: '東武日光', by_bus: true,
+    note: { ja: '最寄りは東武日光駅。駅からはバス等の利用を推奨（日光東照宮。運行は公式情報を確認）', en: 'Nearest station: Tobu-Nikko. Take a bus or taxi from the station (Nikko Toshogu; check the operator for services)', zh: '最近车站为东武日光站，建议从车站换乘巴士或出租车（日光东照宫，班次请查询官方信息）' },
+    names: { ja: ['日光東照宮', '東照宮（日光）'], en: ['Nikko Toshogu', 'Nikko Toshogu Shrine'], zh: ['日光东照宫'] }
+  },
+  kegon_falls: {
+    station: '東武日光', by_bus: true,
+    note: { ja: '最寄りは東武日光駅。駅からはバス等の利用を推奨（華厳の滝。運行は公式情報を確認）', en: 'Nearest station: Tobu-Nikko. Take a bus or taxi from the station (Kegon Falls; check the operator for services)', zh: '最近车站为东武日光站，建议从车站换乘巴士或出租车（华严瀑布，班次请查询官方信息）' },
+    names: { ja: ['華厳の滝', '中禅寺湖'], en: ['Kegon Falls', 'Lake Chuzenji'], zh: ['华严瀑布', '中禅寺湖'] }
+  },
+  kusatsu_onsen: {
+    station: '長野原草津口', by_bus: true,
+    note: { ja: '最寄りは長野原草津口駅。駅からはバス等の利用を推奨（草津温泉。運行は公式情報を確認）', en: 'Nearest station: Naganohara-Kusatsuguchi. Take a bus or taxi from the station (Kusatsu Onsen; check the operator for services)', zh: '最近车站为长野原草津口站，建议从车站换乘巴士或出租车（草津温泉，班次请查询官方信息）' },
+    names: { ja: ['草津温泉'], en: ['Kusatsu Onsen'], zh: ['草津温泉'] }
+  },
+  ikaho_onsen: {
+    station: '渋川', by_bus: true,
+    note: { ja: '最寄りは渋川駅。駅からはバス等の利用を推奨（伊香保温泉。運行は公式情報を確認）', en: 'Nearest station: Shibukawa. Take a bus or taxi from the station (Ikaho Onsen; check the operator for services)', zh: '最近车站为涩川站，建议从车站换乘巴士或出租车（伊香保温泉，班次请查询官方信息）' },
+    names: { ja: ['伊香保温泉'], en: ['Ikaho Onsen'], zh: ['伊香保温泉'] }
+  },
+  tomioka_silk_mill: {
+    station: '上州富岡', walk_min: 15,
+    note: { ja: '上州富岡駅から徒歩約15分（富岡製糸場）', en: 'About 15 min walk from Joshu-Tomioka Stn (Tomioka Silk Mill)', zh: '从上州富冈站步行约15分钟（富冈制丝场）' },
+    names: { ja: ['富岡製糸場'], en: ['Tomioka Silk Mill'], zh: ['富冈制丝场'] }
+  },
+  tanigawadake: {
+    station: '土合', by_bus: true,
+    note: { ja: '最寄りは土合駅。駅からはバス等の利用を推奨（谷川岳。運行は公式情報を確認）', en: 'Nearest station: Doai. Take a bus or taxi from the station (Mount Tanigawa; check the operator for services)', zh: '最近车站为土合站，建议从车站换乘巴士或出租车（谷川岳，班次请查询官方信息）' },
+    names: { ja: ['谷川岳', '谷川岳ロープウェイ', '谷川岳ロープウェイ駅'], en: ['Mount Tanigawa', 'Tanigawadake'], zh: ['谷川岳'] }
+  },
   narita_yume_farm: {
     station: '京成成田', walk_min: 30,
     note: { ja: '京成成田駅からバス約15分（成田ゆめ牧場）', en: 'About 15 min by bus from Keisei-Narita Stn (Narita Yume Farm)', zh: '从京成成田站乘坐巴士约15分钟（成田梦牧场）' },
@@ -916,5 +1000,7 @@ for (const def of Object.values(LANDMARK_DEFS)) {
   const en = (def.names?.en?.[0]) || ja;
   const zh = (def.names?.zh?.[0]) || ja;
   const category = def.category || '文化施設';
+  // by_bus の施設は徒歩圏ではないため「目的地周辺」には出さない（駅名解決と案内文だけに使う）
+  if (def.by_bus) continue;
   (DERIVED_CULTURAL_FACILITIES[def.station] ||= []).push([ja, en, zh, category, def.walk_min || 5]);
 }
