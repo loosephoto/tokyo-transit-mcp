@@ -15,6 +15,7 @@ import { getDisplayStationName, getCommunityBusDisplayName, getCommunityBusStopD
          resolveLang, detectLanguage, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { haversineDistance, haversineM } from '../lib/geo.mjs';
 import { fetchGtfsZipBuffer } from '../lib/gtfs.mjs';
+import { getGtfsSqliteIndex, sha256Hex } from '../lib/gtfs-sqlite.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
 import { isEarthquakeSimulation, buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
 import { getWeatherAdvice } from '../advice/weather.mjs';
@@ -94,6 +95,17 @@ export async function fetchAllBuses(userLang, signal = undefined) {
       if (!src.hardCoded) continue;
       for (const r of buildHardCodedBusRecords(src)) merged.push(r);
       hcCount++;
+    }
+    const gtfsIdx = getGtfsSqliteIndex();
+    if (gtfsIdx.enabled) {
+      for (const src of BUS_GTFS_SOURCES) {
+        if (src.hardCoded) continue;
+        const stale = gtfsIdx.getBusFeedRecords(`bus:${src.operatorId}`, { allowStale: true });
+        if (stale?.records?.length) {
+          for (const r of stale.records) merged.push(r);
+          hcCount++;
+        }
+      }
     }
     return { merged, okCount: 0, failCount: BUS_OPERATORS.length, hcCount, degraded: true };
   }
@@ -177,18 +189,49 @@ export async function fetchAllBuses(userLang, signal = undefined) {
   //   search_bus 1回の呼出が 80秒超に達していた（実測: probe-all-lang の search_bus[en] が 81.7秒）。
   //   → Promise.all で全ソースを並列に取得＋ワーカーパースする。
   //   マージ順が安定するよう、operatorId でソートしてから merged に積む。
+  const gtfsIdx = getGtfsSqliteIndex();
   const _Worker = (await import('node:worker_threads')).Worker;
   const _parseOneGtfs = async (src) => {
+    const feedId = `bus:${src.operatorId}`;
+    // Fast path 1: fresh SQLite index hit (zero ZIP download / unzip / Worker spawn)
+    if (gtfsIdx.enabled) {
+      const hit = gtfsIdx.getBusFeedRecords(feedId);
+      if (hit) {
+        console.log(`[Bus] ${src.name}: GTFS SQLite cache hit (${hit.records.length} 停名・系統)`);
+        return { src, records: hit.records, ok: true };
+      }
+    }
     try {
       const zipBuf = await fetchGtfsZipBuffer(src, 20000, signal);
-      // #93: GTFS ZIP 解凍＋CSV パース（stop_times.txt は最大95万行）は専用ワーカースレッドで実行し、
-      // メインスレッド（イベントループ）のブロックを回避する。従来は同期パースの間、
-      // 他の MCP リクエストに応答できない状態だった。
+      const zipSha256 = gtfsIdx.enabled ? sha256Hex(zipBuf) : null;
+      // Fast path 2: TTL expired but ZIP SHA-256 unchanged — extend TTL without re-parsing
+      if (gtfsIdx.enabled && zipSha256 && gtfsIdx.touchFeedIfHashMatches(feedId, zipSha256, cache.gtfsZip.ttl)) {
+        const refreshed = gtfsIdx.getBusFeedRecords(feedId);
+        if (refreshed) {
+          console.log(`[Bus] ${src.name}: GTFS unchanged (SHA-256 match, ${refreshed.records.length} 停名・系統)`);
+          odptBreaker.onSuccess();
+          return { src, records: refreshed.records, ok: true };
+        }
+      }
+      // #93: GTFS ZIP 解凍＋CSV パース＋SQLite 索引化（stop_times.txt は最大95万行）は専用ワーカースレッドで実行し、
+      // メインスレッド（イベントループ）のブロックを回避する。
       const workerRecords = await new Promise((resolve, reject) => {
         const worker = new _Worker(new URL('../lib/gtfs-bus-worker.mjs', import.meta.url), {
           workerData: {
             zipBuf,
-            src: { operatorId: src.operatorId, label: src.label, labelEn: src.labelEn, labelZh: src.labelZh, website: src.website, name: src.name }
+            src: {
+              operatorId: src.operatorId,
+              label: src.label,
+              labelEn: src.labelEn,
+              labelZh: src.labelZh,
+              website: src.website,
+              name: src.name,
+              url: src.url || '',
+            },
+            dbPath: gtfsIdx.filePath,
+            feedId,
+            zipSha256,
+            ttlMs: cache.gtfsZip.ttl,
           }
         });
         worker.once('message', (m) => {
@@ -203,8 +246,15 @@ export async function fetchAllBuses(userLang, signal = undefined) {
       return { src, records: workerRecords, ok: true };
     } catch (e) {
       const httpStatus = e?.response?.status ?? (e?.code || '');
-      console.log(`[Bus] ${src.name}: GTFS skip (${e.message})${httpStatus ? ` [HTTP ${httpStatus}]` : ''}`);
       odptBreaker.onFailure(e);
+      if (gtfsIdx.enabled) {
+        const stale = gtfsIdx.getBusFeedRecords(feedId, { allowStale: true });
+        if (stale?.records?.length) {
+          console.warn(`[Bus] ${src.name}: GTFS fetch failed (${e.message}) — using stale SQLite index (${stale.records.length} 停名・系統)`);
+          return { src, records: stale.records, ok: true, stale: true };
+        }
+      }
+      console.log(`[Bus] ${src.name}: GTFS skip (${e.message})${httpStatus ? ` [HTTP ${httpStatus}]` : ''}`);
       return { src, records: [], ok: false };
     }
   };
@@ -262,7 +312,11 @@ export function normalizeBusStop(name) {
 export async function fetchBusGraph(signal) {
   const cached = cache.get(cache.busGraph.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) throw new Error('ODPT API is currently offline (Circuit Breaker is OPEN)');
+  if (!odptBreaker.canExecute()) {
+    const stale = cache.getStale(cache.busGraph.key);
+    if (stale?.data) return stale.data;
+    throw new Error('ODPT API is currently offline (Circuit Breaker is OPEN)');
+  }
   const patterns = []; // { operator, patternId, stops: [{name, poleId}] }
   const results = await Promise.allSettled(
     BUS_OPERATORS.map(op =>
@@ -294,6 +348,8 @@ export async function fetchBusGraph(signal) {
   });
   // 🔴 全事業者の取得に失敗した場合は空グラフをキャッシュしない（TTL中NOT_FOUND固定化を防ぐ）
   if (results.every(r => r.status === 'rejected')) {
+    const stale = cache.getStale(cache.busGraph.key);
+    if (stale?.data) return stale.data;
     throw (results[0]?.reason || new Error('All BusroutePattern requests failed'));
   }
   const data = { patterns };
@@ -304,7 +360,11 @@ export async function fetchBusGraph(signal) {
 export async function fetchBusTimetable(signal) {
   const cached = cache.get(cache.busTimetable.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) throw new Error('ODPT API is currently offline (Circuit Breaker is OPEN)');
+  if (!odptBreaker.canExecute()) {
+    const stale = cache.getStale(cache.busTimetable.key);
+    if (stale?.data) return stale.data;
+    throw new Error('ODPT API is currently offline (Circuit Breaker is OPEN)');
+  }
   const nonStepByPattern = {}; // patternId -> { stopName: bool }
   const nonStepByStop = {};     // stopName -> bool（patternId 不一致のフォールバック）
   const results = await Promise.allSettled(
@@ -342,6 +402,8 @@ export async function fetchBusTimetable(signal) {
   });
   // 🔴 全事業者の取得に失敗した場合は空データをキャッシュしない
   if (results.every(r => r.status === 'rejected')) {
+    const stale = cache.getStale(cache.busTimetable.key);
+    if (stale?.data) return stale.data;
     throw (results[0]?.reason || new Error('All BusTimetable requests failed'));
   }
   const data = { nonStepByPattern, nonStepByStop };
@@ -415,12 +477,11 @@ export function buildTrainNameGraph() {
 }
 
 // ---------- 標柱時刻表（odpt:BusstopPoleTimetable） ----------
-// バス停(標柱)ごとの発車時刻・ノンステップ有無を ODPT から取得・索引化（10分キャッシュ）。
-// 取得失敗時は空配列を返し、searchBus の stop検索モードで `stop_timetable` を補足する。
-let poleTimetableCache = { data: null, ts: 0 };
-const POLE_TT_TTL = 10 * 60 * 1000;
+// バス停(標柱)ごとの発車時刻・ノンステップ有無を ODPT から取得・索引化（統一キャッシュ L1/L2・10分TTL）。
+// 取得失敗時は stale キャッシュ、無ければ空配列を返し、searchBus の stop検索モードで `stop_timetable` を補足する。
 export async function fetchBusstopPoleTimetables(signal) {
-  if (poleTimetableCache.data && Date.now() - poleTimetableCache.ts < POLE_TT_TTL) return poleTimetableCache.data;
+  const cached = cache.get(cache.busPoleTimetable.key);
+  if (cached) return cached;
   const ops = BUS_OPERATORS.filter((o) => o && o.id);
   const results = await Promise.allSettled(ops.map((o) =>
     retryOnRateLimit(
@@ -453,14 +514,22 @@ export async function fetchBusstopPoleTimetables(signal) {
       });
     }
   });
-  poleTimetableCache = { data: entries, ts: Date.now() };
+  if (results.every((r) => r.status === 'rejected')) {
+    const stale = cache.getStale(cache.busPoleTimetable.key);
+    if (stale?.data) return stale.data;
+    return [];
+  }
+  cache.set(cache.busPoleTimetable.key, entries, cache.busPoleTimetable.ttl);
   return entries;
 }
 
 export async function fetchBusStopGeo(signal) {
   const cached = cache.get(cache.busStopGeo.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) return {};
+  if (!odptBreaker.canExecute()) {
+    const stale = cache.getStale(cache.busStopGeo.key);
+    return stale?.data || {};
+  }
   const map = {};
   // 🔴 v2.58.30 (#121): find_nearby_stops 用に停留所名ごとの系統数を集計する。
   //   poles（同名ポール数）・titleEn（公式英語名）と併せ、既存消費者は
@@ -515,14 +584,19 @@ export async function fetchBusStopGeo(signal) {
   // 🔴 全滅時は空mapを返すがキャッシュはしない（TTL中の縮退固定化を防ぐ）
   if (!results.every(r => r.status === 'rejected')) {
     cache.set(cache.busStopGeo.key, map, cache.busStopGeo.ttl);
+    return map;
   }
-  return map;
+  const stale = cache.getStale(cache.busStopGeo.key);
+  return stale?.data || map;
 }
 
 export async function fetchStationGeo(signal) {
   const cached = cache.get(cache.stationGeo.key);
   if (cached) return cached;
-  if (!odptBreaker.canExecute()) return {};
+  if (!odptBreaker.canExecute()) {
+    const stale = cache.getStale(cache.stationGeo.key);
+    return stale?.data || {};
+  }
   const map = {};
   const ops = ['TokyoMetro', 'Toei', 'JR-East', 'YokohamaMunicipal', 'Keio', 'Keikyu', 'Odakyu', 'Seibu', 'Tobu', 'TWR', 'MIR', 'Minatomirai'];
   const results = await Promise.allSettled(
@@ -548,8 +622,10 @@ export async function fetchStationGeo(signal) {
   // 🔴 全滅時は空mapを返すがキャッシュはしない（TTL中の縮退固定化を防ぐ）
   if (!results.every(r => r.status === 'rejected')) {
     cache.set(cache.stationGeo.key, map, cache.stationGeo.ttl);
+    return map;
   }
-  return map;
+  const stale = cache.getStale(cache.stationGeo.key);
+  return stale?.data || map;
 }
 
 export async function fetchBusStopStationLinks(thresholdM = 500, signal = undefined) {

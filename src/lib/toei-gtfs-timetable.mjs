@@ -7,6 +7,7 @@
 import { fetchGtfsZipBuffer } from './gtfs.mjs';
 import { parseCsvRecords } from './csv.mjs';
 import { getJstDateStr, validateFlightDate } from './time.mjs';
+import { getGtfsSqliteIndex, sha256Hex } from './gtfs-sqlite.mjs';
 
 const TOEI_TRAIN_GTFS_URL = 'https://api.odpt.org/api/v4/files/Toei/data/Toei-Train-GTFS.zip';
 const TOEI_GTFS_TTL = 6 * 60 * 60 * 1000; // 6時間キャッシュ
@@ -163,22 +164,7 @@ export function resolveActiveGtfsServiceIds(calendarRows = [], calendarDatesMap 
 
 async function loadToeiTrainGtfs() {
   if (cache.data && Date.now() - cache.ts < TOEI_GTFS_TTL) return cache.data;
-  const AdmZip = (await import('adm-zip')).default;
-  const zipBuf = await fetchGtfsZipBuffer({ url: TOEI_TRAIN_GTFS_URL, noDate: true }, 30000);
-  const zip = new AdmZip(Buffer.from(zipBuf));
-  const readCsv = (name) => {
-    const entry = zip.getEntry(name);
-    return entry ? parseCsvRecords(entry.getData().toString('utf-8')) : [];
-  };
-
-  const data = parseToeiGtfsRecords({
-    stops: readCsv('stops.txt'),
-    routes: readCsv('routes.txt'),
-    trips: readCsv('trips.txt'),
-    stopTimes: readCsv('stop_times.txt'),
-    calendar: readCsv('calendar.txt'),
-    calendarDates: readCsv('calendar_dates.txt')
-  });
+  const { data } = await fetchAndParseToeiTrainZip();
   cache = { data, ts: Date.now() };
   return data;
 }
@@ -215,6 +201,28 @@ export function buildToeiGtfsStationTimetable(g, stationName, options = {}) {
   return lines.length ? lines : null;
 }
 
+function parseToeiZipBuffer(zipBuf, AdmZip) {
+  const zip = new AdmZip(Buffer.from(zipBuf));
+  const readCsv = (name) => {
+    const entry = zip.getEntry(name);
+    return entry ? parseCsvRecords(entry.getData().toString('utf-8')) : [];
+  };
+  return parseToeiGtfsRecords({
+    stops: readCsv('stops.txt'),
+    routes: readCsv('routes.txt'),
+    trips: readCsv('trips.txt'),
+    stopTimes: readCsv('stop_times.txt'),
+    calendar: readCsv('calendar.txt'),
+    calendarDates: readCsv('calendar_dates.txt')
+  });
+}
+
+async function fetchAndParseToeiTrainZip() {
+  const AdmZip = (await import('adm-zip')).default;
+  const zipBuf = await fetchGtfsZipBuffer({ url: TOEI_TRAIN_GTFS_URL, noDate: true }, 30000);
+  return { zipBuf, data: parseToeiZipBuffer(zipBuf, AdmZip) };
+}
+
 /**
  * 指定駅の都営鉄道時刻表（GTFSベース）を返す。該当なし・有効ダイヤ未確定は null。
  * @returns {{ railway, destination, departure_time }[]} | null
@@ -222,8 +230,50 @@ export function buildToeiGtfsStationTimetable(g, stationName, options = {}) {
 export async function getToeiGtfsStationTimetable(stationName, options = {}) {
   const key = String(stationName || '').replace(/\s+/g, '');
   if (!key) return null;
+  if (options?.gtfsData) {
+    try {
+      return buildToeiGtfsStationTimetable(options.gtfsData, stationName, options);
+    } catch (_) {
+      return null;
+    }
+  }
+  const gtfsIdx = options?.gtfsIndex || getGtfsSqliteIndex();
+  if (gtfsIdx && gtfsIdx.enabled) {
+    const queryOpts = {
+      feedId: options?.feedId || 'train:Toei',
+      date: options?.date,
+      calendar: options?.calendar,
+    };
+    const hit = gtfsIdx.queryToeiTrainTimetable(stationName, queryOpts);
+    if (hit.hit) return hit.lines;
+    try {
+      const zipBuf = await fetchGtfsZipBuffer({ url: TOEI_TRAIN_GTFS_URL, noDate: true }, 30000);
+      const zipSha256 = sha256Hex(zipBuf);
+      if (gtfsIdx.touchFeedIfHashMatches(queryOpts.feedId, zipSha256, TOEI_GTFS_TTL)) {
+        const refreshed = gtfsIdx.queryToeiTrainTimetable(stationName, queryOpts);
+        if (refreshed.hit) return refreshed.lines;
+      }
+      const AdmZip = (await import('adm-zip')).default;
+      const parsed = parseToeiZipBuffer(zipBuf, AdmZip);
+      const indexed = gtfsIdx.indexToeiTrainGtfs({
+        feedId: queryOpts.feedId,
+        sourceUrl: TOEI_TRAIN_GTFS_URL,
+        zipSha256,
+        parsed,
+        ttlMs: TOEI_GTFS_TTL,
+      });
+      if (indexed) {
+        return gtfsIdx.queryToeiTrainTimetable(stationName, queryOpts).lines;
+      }
+      // Fallback if indexing failed: return directly from parsed object without holding permanently in RAM
+      return buildToeiGtfsStationTimetable(parsed, stationName, options);
+    } catch (_) {
+      const stale = gtfsIdx.queryToeiTrainTimetable(stationName, { ...queryOpts, allowStale: true });
+      return stale.hit ? stale.lines : null;
+    }
+  }
   try {
-    const g = options?.gtfsData || await loadToeiTrainGtfs();
+    const g = await loadToeiTrainGtfs();
     return buildToeiGtfsStationTimetable(g, stationName, options);
   } catch (_) {
     return null; // GTFS取得・パース失敗時はフォールバックなし（従来通り NO_DATA）

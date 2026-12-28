@@ -9,6 +9,8 @@
  */
 import { config as loadDotenv } from 'dotenv';
 import { fileURLToPath } from 'node:url';
+import { resolveDefaultDbPath } from './lib/sqlite-store.mjs';
+import { SqliteKvCache } from './lib/kv-cache-sqlite.mjs';
 
 // MCP stdio プロトコル保護: stdout は JSON-RPC 専用（console.log は stderr へ）
 // 他モジュールより先に評価されるよう、index.mjs から最初に import する。
@@ -297,25 +299,73 @@ export async function retryOnRateLimit(fn, { maxRetries = 5, label = 'ODPT', tot
 // 📦 統一キャッシュ管理
 // ==========================================
 const CACHE_MAX_ENTRIES = 2000; // メモリリーク防止: 上限を超えたら最も古いエントリを削除
+const _sqliteKv = new SqliteKvCache({
+  dbPath: resolveDefaultDbPath('transit-cache.sqlite', 'TOKYO_TRANSIT_CACHE_DB'),
+});
+
+class SyncedCacheMap extends Map {
+  deleteMemoryOnly(key) {
+    return super.delete(key);
+  }
+  delete(key) {
+    _sqliteKv.delete(key);
+    return super.delete(key);
+  }
+  clear() {
+    _sqliteKv.clear();
+    super.clear();
+  }
+}
+
 const cache = {
-  _store: new Map(),
+  _store: new SyncedCacheMap(),
+  _sqlite: _sqliteKv,
   get(key) {
+    const now = Date.now();
     const c = this._store.get(key);
-    if (c === undefined) return null;
-    if (Date.now() - c.ts >= c.ttl) { this._store.delete(key); return null; }
-    // 参照されたエントリを末尾へ移動し、容量超過時に真のLRUとして扱う。
-    this._store.delete(key);
-    this._store.set(key, c);
-    return c.data;
+    if (c !== undefined) {
+      if (now - c.ts < c.ttl) {
+        // 参照されたエントリを末尾へ移動し、容量超過時に真のLRUとして扱う。
+        this._store.deleteMemoryOnly(key);
+        this._store.set(key, c);
+        return c.data;
+      }
+      // L1 のみ削除し、L2 の stale フォールバック用スナップショットは保持する。
+      this._store.deleteMemoryOnly(key);
+    }
+    const l2 = this._sqlite.get(key, now);
+    if (l2) {
+      if (!this._store.has(key) && this._store.size >= CACHE_MAX_ENTRIES) {
+        const oldestKey = this._store.keys().next().value;
+        if (oldestKey !== undefined) this._store.deleteMemoryOnly(oldestKey);
+      }
+      this._store.set(key, { data: l2.data, ts: l2.fetchedAt, ttl: l2.expiresAt - l2.fetchedAt });
+      return l2.data;
+    }
+    return null;
+  },
+  getStale(key) {
+    return this._sqlite.getStale(key);
   },
   set(key, data, ttlMs) {
     // #93: 上限超過時は最古エントリ（挿入順の先頭）を O(1) で逐出（LRU近似）。
     // 従来は Object.entries の O(N) 全走査で最古を探していた。
     if (!this._store.has(key) && this._store.size >= CACHE_MAX_ENTRIES) {
       const oldestKey = this._store.keys().next().value;
-      if (oldestKey !== undefined) this._store.delete(oldestKey);
+      if (oldestKey !== undefined) this._store.deleteMemoryOnly(oldestKey);
     }
-    this._store.set(key, { data, ts: Date.now(), ttl: ttlMs });
+    const now = Date.now();
+    this._store.set(key, { data, ts: now, ttl: ttlMs });
+    this._sqlite.set(key, data, ttlMs, { now });
+  },
+  clear() {
+    this._store.clear();
+  },
+  stats() {
+    return {
+      memoryEntries: this._store.size,
+      ...this._sqlite.stats(),
+    };
   },
   // 個別キャッシュ定義
   bikeShare: { key: 'bike_share', ttl: 30000 },
@@ -334,6 +384,7 @@ const cache = {
   //   短時間に再取得するとレート制限（429）で breaker が OPEN になる（実測）。
   //   ノンステップ車両情報の変化は緩やかなため 1時間 TTL で問題ない。
   busTimetable: { key: 'bus_timetable', ttl: 3600000 },
+  busPoleTimetable: { key: 'bus_pole_timetable', ttl: 600000 },
   busGraph: { key: 'bus_graph', ttl: 600000 },
   busStopGeo: { key: 'bus_stop_geo', ttl: 600000 },
   stationGeo: { key: 'station_geo', ttl: 600000 },
