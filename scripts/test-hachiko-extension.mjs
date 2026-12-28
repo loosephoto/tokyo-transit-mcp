@@ -10,13 +10,13 @@ function assert(cond, msg) {
   else console.log('✅ OK:', msg);
 }
 
-// 1. JR八高線が公式16駅（八王子→寄居、index順）
+// 1. JR八高線が全24駅（八王子→高崎、index順）
 const hkStations = Object.keys(STATION_TO_LINES)
   .filter(s => STATION_TO_LINES[s].some(e => e.line === 'JR八高線'))
   .sort((a, b) => STATION_TO_LINES[a].find(e => e.line === 'JR八高線').index
     - STATION_TO_LINES[b].find(e => e.line === 'JR八高線').index);
 const expectHk = ['八王子','北八王子','小宮','拝島','東福生','箱根ケ崎','金子','東飯能','高麗川','毛呂','越生','明覚','小川町（JR八高線）','竹沢','折原','寄居'];
-assert(hkStations.length === 16, `JR八高線は16駅（現在 ${hkStations.length}駅）`);
+assert(hkStations.length === 24, `JR八高線は24駅（現在 ${hkStations.length}駅）`);
 for (const [i, st] of expectHk.entries()) {
   assert(hkStations[i] === st, `八高線 ${i + 1}駅目は「${st}」（現在「${hkStations[i]}」）`);
 }

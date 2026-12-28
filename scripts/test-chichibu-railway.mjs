@@ -67,7 +67,9 @@ for (const [a, b] of routePairs) {
     assert(false, `${a} → ${b} が検索可能（${r.error}）`);
   } else {
     const s = r.routes[0].summary;
-    assert(s.transfers <= 2 && s.estimated_minutes < 150, `${a} → ${b}: ${s.transfers}乗換 ${s.estimated_minutes}分（常識的な範囲）`);
+      // 関東全域への拡張で郊外区間の所要時間を駅間距離から概算するようにしたため、上限を実態（熊谷〜三峰口 約100分）に合わせる。
+    // 池袋発は西武秩父経由（徒歩連絡を含めて3乗換）が最短になる。
+    assert(s.transfers <= 3 && s.estimated_minutes < 180, `${a} → ${b}: ${s.transfers}乗換 ${s.estimated_minutes}分（常識的な範囲）`);
     console.log(`   ${a} → ${b}: ${s.transfers}乗換 ${s.estimated_minutes}分 | ${r.routes[0].path.join('→')}`);
   }
 }

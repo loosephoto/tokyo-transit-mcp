@@ -3,11 +3,11 @@
 ---
 
 <a id="japanese"></a>
-# 🚃 Tokyo Transit MCP Server
+# 🚃 Kanto Transit MCP Server
 
-**ODPT API + 気象庁 API を統合した東京圏総合交通情報MCPサーバー**
+**ODPT API + 気象庁 API を統合した関東圏総合交通情報MCPサーバー**
 
-鉄道・モノレール・AGT・路面電車・水上バス・フェリー・バス・シェアサイクルまで、**東京圏の移動手段を1つのMCPサーバーで横断検索**できます。天候や運行情報を加味した**留意メモ（LLM 向け）**を、日本語・英語・中国語で生成します。
+鉄道・モノレール・AGT・路面電車・水上バス・フェリー・バス・シェアサイクルまで、**関東1都6県の移動手段を1つのMCPサーバーで横断検索**できます。天候や運行情報を加味した**留意メモ（LLM 向け）**を、日本語・英語・中国語で生成します。
 
 **Hermes Agentが正式リリースに伴いtokyo-transit-mcpも正式リリース版になりました。**
 
@@ -22,11 +22,12 @@
 
 ### 🚉 全交通機関を統合
 
-**計126路線・1,472駅を網羅**（経路探索はAPIキー不要の内蔵グラフで動作）：
+**計169路線・1,980駅を網羅**（経路探索はAPIキー不要の内蔵グラフで動作）：
 
 | 種別 | 対応事業者（対応路線） |
 |:---|:---|
 | 🚃 鉄道 | **JR東日本**: 山手線、京浜東北線、中央線快速、中央総武線各停、総武線各停、総武線快速、埼京線、京葉線、武蔵野線・大宮支線、常磐線快速、常磐線各停、南武線、南武支線、東海道線、横須賀線、湘南新宿ライン、横浜線、青梅線、五日市線、鶴見線（本線・海芝浦支線・大川支線）、相模線、八高線、川越線、高崎線、宇都宮線、成田線<br>**東京メトロ**: 銀座線、丸ノ内線（支線含む）、日比谷線、東西線、千代田線、半蔵門線、有楽町線、副都心線、南北線<br>**都営地下鉄**: 浅草線、三田線、新宿線、大江戸線<br>**私鉄・第三セクター**: 小田急（小田原線・多摩線・江ノ島線）、京王（本線・高尾線・相模原線・動物園線・井の頭線）、西武（池袋線・新宿線・拝島線・秩父線・狭山線・有楽町線・多摩湖線・西武園線・多摩川線・国分寺線・豊島線）、東武（東上線・伊勢崎線・日光線・越生線・大師線・亀戸線・野田線・宇都宮線）、京急（本線・空港線・大師線・逗子線・久里浜線）、京成（本線・押上線・東成田線・金町線・千葉線・千原線・成田空港線）、**秩父鉄道（秩父本線）**、**関東鉄道（常総線・竜ヶ崎線）**、京成松戸線（旧新京成線）、東急（東横線・田園都市線・目黒線・新横浜線・大井町線・池上線・多摩川線）、相鉄（本線・いずみ野線・新横浜線）、北総鉄道、埼玉高速鉄道、東葉高速鉄道、芝山鉄道、つくばエクスプレス、りんかい線、みなとみらい線、箱根登山線、富士急行線、江ノ島電鉄<br>**横浜市営地下鉄**: ブルーライン、グリーンライン |
+| 🗾 関東全域（北関東・房総・神奈川西部） | JR上越線、JR両毛線、JR吾妻線、JR信越線、JR水戸線、JR水郡線、JR水郡線（常陸太田支線）、JR日光線、JR烏山線、JR宇都宮線（宇都宮以北）、JR東北本線（黒磯以北）、JR総武本線、JR成田線（銚子方面）、JR成田線（我孫子支線）、JR内房線、JR外房線、JR東金線、JR久留里線、JR鹿島線、JR中央本線（高尾以西）、JR御殿場線、東武佐野線、東武小泉線、東武小泉線（太田方面）、東武桐生線、東武鬼怒川線、京王競馬場線、東急こどもの国線、野岩鉄道会津鬼怒川線、上毛電気鉄道上毛線、上信電鉄上信線、わたらせ渓谷鐵道わたらせ渓谷線、真岡鐵道真岡線、宇都宮ライトレール、ひたちなか海浜鉄道湊線、鹿島臨海鉄道大洗鹿島線、流鉄流山線、銚子電気鉄道線、小湊鐵道線、いすみ鉄道いすみ線、山万ユーカリが丘線、横浜シーサイドライン、伊豆箱根鉄道大雄山線。このほか常磐線を大津港、八高線を高崎、京浜東北・根岸線を大船まで収録<br>※ 新幹線・特急・ケーブルカーは対象外。長期運休区間（いすみ鉄道全線、小湊鐵道 高滝〜上総中野。2026年12月5日時点）は可能な限り避け、通る場合は注意を表示します |
 | 🚌 バス | 都営バス・西武バス・横浜市営バス（ODPT 並列取得）＋ JRバス関東・都内コミュニティバス41自治体・**千葉/埼玉/神奈川ローカルバス8社**（ちばフラワーバス・さいたま市営・東武バス（埼玉）・西武観光バス（秩父）・江ノ電バス・千葉中央バス・丸建つばさ交通・川越観光自動車）（GTFS-JP個別取得）。バス停検索・乗り継ぎ探索・**バス⇔電車⇔バス横断乗り継ぎ**・ノンステップバス表示に対応 |
 | 🚡 AGT | ゆりかもめ・日暮里舎人ライナー・埼玉新都市交通（ニューシャトル）・西武山口線（おとぎ線） |
 | 🚝 モノレール | 東京モノレール・多摩モノレール・湘南モノレール・千葉都市モノレール・**ディズニーリゾートライン（舞浜リゾートライン・4駅周回）** |
@@ -150,7 +151,7 @@
 
 | やりたいこと | できること | 注意点 |
 |---|---|---|
-| 東京圏の経路を調べる | 鉄道・地下鉄・私鉄・モノレール・AGT・路面電車に加え、バス・フェリー・水上バスをまたぐ経路検索。天気・運行情報を加味した留意メモ付き | 経路・所要時間・運賃は参考情報です。提供元データや時刻表の遅延・欠損の影響を受けます |
+| 関東1都6県の経路を調べる | 鉄道・地下鉄・私鉄・モノレール・AGT・路面電車に加え、バス・フェリー・水上バスをまたぐ経路検索。天気・運行情報を加味した留意メモ付き | 経路・所要時間・運賃は参考情報です。提供元データや時刻表の遅延・欠損の影響を受けます |
 | 駅名・地名を解決する | 駅名・バス停・港・ランドマークを、部分一致・旧称・略称・多言語・かな入力から解決 | 候補が複数あるときは自動で決めず、候補を提示します |
 | 天気・運行情報・シェアサイクル | 気象庁・ODPT・GBFS のデータと、それらを踏まえた LLM 向け留意メモ（日/英/中） | API 障害時は一部データのみのデグレードになります。安全判断は公式情報を確認してください |
 | 運賃・時刻表を調べる | 2 駅間の運賃検索、駅の時刻表検索 | 運賃は対象事業者が限られます。時刻表は ODPT の提供データに依存します |
@@ -616,7 +617,7 @@ MCPクライアントからのコンテキストリクエストを受け取り�
 └──────────────────┬──────────────────────┘
                    │ stdio
 ┌──────────────────▼──────────────────────┐
-│       Tokyo Transit MCP Server         │
+│       Kanto Transit MCP Server         │
 │────────────────────────────────────────┤
 │  search_route   get_weather            │
 │  search_fare    get_timetable          │
@@ -766,7 +767,7 @@ MIT License
 ---
 
 <a id="english"></a>
-# 🚃 Tokyo Transit MCP Server
+# 🚃 Kanto Transit MCP Server
 
 **Integrated Tokyo Metropolitan Area Public Transit Information MCP Server powered by ODPT API + Japan Meteorological Agency API**
 
@@ -785,11 +786,12 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 🚉 Integrated Transit Agencies
 
-**Covers 126 lines / 1,472 stations** (route search runs on the built-in graph without an API key):
+**Covers 169 lines / 1,980 stations** (route search runs on the built-in graph without an API key):
 
 | Type | Supported Operators (Lines) |
 |:---|:---|
 | 🚃 Railways | **JR East**: Yamanote, Keihin-Tohoku, Chuo (Rapid), Chuo-Sobu (Local), Sobu (Local), Sobu (Rapid), Saikyo, Keiyo, Musashino (incl. Osaki Branch), Joban (Rapid), Joban (Local), Nambu, Nambu Branch, Tokaido, Yokosuka, Shonan-Shinjuku, Yokohama, Ome, Itsukaichi, Tsurumi (Main / Umishibaura Branch / Okawa Branch), Sagami, Hachiko, Kawagoe, Takasaki, Utsunomiya, Narita<br>**Tokyo Metro**: Ginza, Marunouchi (incl. branch), Hibiya, Tozai, Chiyoda, Hanzomon, Yurakucho, Fukutoshin, Namboku<br>**Toei Subway**: Asakusa, Mita, Shinjuku, Oedo<br>**Private / third-sector**: Odakyu (Odawara, Tama, Enoshima), Keio (Main, Takao, Sagamihara, Dobutsuen, Inokashira), Seibu (Ikebukuro, Shinjuku, Haijima, Chichibu, Sayama, Yurakucho, Tamako, Seibuen, Tamagawa, Kokubunji, Toshima), Tobu (Tojo, Isesaki, Nikko, Ogose, Daishi, Kameido, Noda, Utsunomiya), Keikyu (Main, Airport, Daishi, Zushi, Kurihama), Keisei (Main, Oshiage, Higashi-Narita, Kanamachi, Chiba, Chihara, Narita Sky Access), **Chichibu Railway (Chichibu Main Line)**, **Kanto Railway (Joso, Ryugasaki)**, Keisei Matsudo Line (formerly Shin-Keisei), Tokyu (Toyoko, Den-en-toshi, Meguro, Shin-Yokohama, Oimachi, Ikegami, Tamagawa), Sotetsu (Main, Izumino, Shin-Yokohama), Hokuso, Saitama Rapid, Toyo Rapid, Shibayama, Tsukuba Express, Rinkai, Minatomirai, Hakone Tozan, Fujikyu, Enoshima Electric Railway<br>**Yokohama Municipal Subway**: Blue Line, Green Line |
+| 🗾 Wider Kanto | JR Joetsu Line, JR Ryomo Line, JR Agatsuma Line, JR Shinetsu Line, JR Mito Line, JR Suigun Line, JR Suigun Line (Hitachi-Ota Branch), JR Nikko Line, JR Karasuyama Line, JR Utsunomiya Line (Utsunomiya-Kuroiso), JR Tohoku Main Line (north of Kuroiso), JR Sobu Main Line, JR Narita Line (Choshi), JR Narita Line (Abiko Branch), JR Uchibo Line, JR Sotobo Line, JR Togane Line, JR Kururi Line, JR Kashima Line, JR Chuo Main Line (west of Takao), JR Gotemba Line, Tobu Sano Line, Tobu Koizumi Line, Tobu Koizumi Line (Ota), Tobu Kiryu Line, Tobu Kinugawa Line, Keio Keibajo Line, Tokyu Kodomonokuni Line, Yagan Railway Aizu Kinugawa Line, Jomo Electric Railway Jomo Line, Joshin Electric Railway Joshin Line, Watarase Keikoku Railway, Moka Railway Moka Line, Utsunomiya Light Rail, Hitachinaka Seaside Railway Minato Line, Kashima Rinkai Railway Oarai-Kashima Line, Ryutetsu Nagareyama Line, Choshi Electric Railway, Kominato Railway, Isumi Railway Isumi Line, Yamaman Yukarigaoka Line, Yokohama Seaside Line, Izuhakone Railway Daiyuzan Line. The Joban Line now reaches Otsuko, the Hachiko Line Takasaki, and the Keihin-Tohoku/Negishi Line Ofuna.<br>Shinkansen, limited expresses and cable cars are not covered. Long-term suspended sections (Isumi Railway; Kominato Railway Takataki - Kazusa-Nakano, as of 2026-12-05) are avoided where possible and flagged when used |
 | 🚌 Buses | Toei / Seibu / Yokohama City Bus (parallel ODPT merge) + JR Bus Kanto & 41 Tokyo community buses & **8 local bus operators in Chiba/Saitama/Kanagawa** (Chiba Flower Bus, Saitama City Bus, Tobu Bus (Saitama), Seibu Kanko Bus (Chichibu), Enoden Bus, Chiba Chuo Bus, Maruken Tsubasa Kotsu, Kawagoe Kanko Bus) (individual GTFS-JP feeds). Stop search, transfer search, **bus⇔train⇔bus cross-modal transfers**, and non-step bus display supported |
 | 🚡 AGT | Yurikamome, Nippori-Toneri Liner, Saitama New Urban Transit (New Shuttle), Seibu Yamaguchi Line (Otogi Line) |
 | 🚝 Monorails | Tokyo Monorail, Tama Monorail, Shonan Monorail, Chiba Urban Monorail, **Disney Resort Line (Maihama Resort Line, 4-station loop)** |
@@ -877,7 +879,7 @@ This server uses **MCP (a way to give an AI external tools)**. The AI handling t
 
 | What you want | What it can do | Caveats |
 |---|---|---|
-| Look up routes in Greater Tokyo | Route search across railways, subways, private lines, monorails, AGT, trams, buses, ferries and water buses, with a weather/service-aware note for the LLM | Routes, durations and fares are reference information. They depend on provider data and timetable delays or gaps |
+| Look up routes across the Kanto region | Route search across railways, subways, private lines, monorails, AGT, trams, buses, ferries and water buses, with a weather/service-aware note for the LLM | Routes, durations and fares are reference information. They depend on provider data and timetable delays or gaps |
 | Resolve station and place names | Resolve stations, bus stops, ports and landmarks from partial names, old names, abbreviations, other languages and kana input | When several candidates match, it does not guess silently; it lists candidates for you to choose |
 | Weather, service status, bike sharing | Japan Meteorological Agency (JMA), ODPT and GBFS data plus a concise LLM-oriented note in Japanese, English or Chinese | On API failures it degrades to partial data. Check official sources for safety decisions |
 | Fares and timetables | Fare search between two stations and station timetable lookup | Fare coverage is limited to certain operators. Timetables depend on ODPT data |
@@ -1335,7 +1337,7 @@ Architecture overview showing context requests from MCP clients routed to open A
 └──────────────────┬──────────────────────┘
                    │ stdio
 ┌──────────────────▼──────────────────────┐
-│       Tokyo Transit MCP Server         │
+│       Kanto Transit MCP Server         │
 │────────────────────────────────────────┤
 │  search_route   get_weather            │
 │  search_fare    get_timetable          │
@@ -1485,7 +1487,7 @@ MIT License
 ---
 
 <a id="chinese"></a>
-# 🚃 Tokyo Transit MCP Server
+# 🚃 Kanto Transit MCP Server
 
 **整合 ODPT API + 日本气象厅 API 的东京圈综合交通信息 MCP 服务器**
 
@@ -1504,11 +1506,12 @@ MIT License
 
 ### 🚉 整合所有公共交通工具
 
-**共覆盖126条线路/1,472站**（路线搜索由无需 API 密钥的内置图执行）：
+**共覆盖169条线路/1,980站**（路线搜索由无需 API 密钥的内置图执行）：
 
 | 类别 | 支持的运营商（线路） |
 |:---|:---|
 | 🚃 铁路 | **JR东日本**：山手线、京滨东北线、中央线快速、中央总武线各站停车、总武线各站停车、总武线快速、埼京线、京叶线、武藏野线（含大崎支线）、常磐线快速、常磐线各站停车、南武线、南武支线、东海道线、横须贺线、湘南新宿线、横滨线、青梅线、五日市线、鹤见线（本线・海芝浦支线・大川支线）、相模线、八高线、川越线、高崎线、宇都宫线、成田线<br>**东京地铁**：银座线、丸之内线（含支线）、日比谷线、东西线、千代田线、半藏门线、有乐町线、副都心线、南北线<br>**都营地铁**：浅草线、三田线、新宿线、大江户线<br>**私铁・第三部门**：小田急（小田原线・多摩线・江之岛线）、京王（本线・高尾线・相模原线・动物园线・井之头线）、西武（池袋线・新宿线・拜岛线・秩父线・狭山线・有乐町线・多摩湖线・西武园线・多摩川线・国分寺线・丰岛线）、东武（东上线・伊势崎线・日光线・越生线・大师线・龟户线・野田线・宇都宫线）、京急（本线・机场线・大师线・逗子线・久里浜线）、京成（本线・押上线・东成田线・金町线・千叶线・千原线・成田机场线）、**秩父铁道（秩父本线）**、**关东铁道（常总线・龙崎线）**、京成松户线（原新京成线）、东急（东横线・田园都市线・目黑线・新横滨线・大井町线・池上线・多摩川线）、相铁（本线・泉野线・新横滨线）、北总铁道、埼玉高速铁道、东叶高速铁道、芝山铁道、筑波快线、临海线、港未来线、箱根登山线、富士急行线、江之岛电铁<br>**横滨市营地铁**：蓝线、绿线 |
+| 🗾 关东全域 | JR上越线、JR两毛线、JR吾妻线、JR信越线、JR水户线、JR水郡线、JR水郡线（常陆太田支线）、JR日光线、JR乌山线、JR宇都宫线（宇都宫以北）、JR东北本线（黑矶以北）、JR总武本线、JR成田线（铫子方向）、JR成田线（我孙子支线）、JR内房线、JR外房线、JR东金线、JR久留里线、JR鹿岛线、JR中央本线（高尾以西）、JR御殿场线、东武佐野线、东武小泉线、东武小泉线（太田方向）、东武桐生线、东武鬼怒川线、京王赛马场线、东急儿童国线、野岩铁道会津鬼怒川线、上毛电气铁道上毛线、上信电铁上信线、渡良濑溪谷铁道、真冈铁道真冈线、宇都宫轻轨、常陆那珂海滨铁道凑线、鹿岛临海铁道大洗鹿岛线、流铁流山线、铫子电气铁道线、小凑铁道线、夷隅铁道夷隅线、山万优加利丘线、横滨海滨线、伊豆箱根铁道大雄山线。另外常磐线延伸至大津港，八高线至高崎，京滨东北・根岸线至大船<br>不含新干线、特急和缆车。长期停运区间（夷隅铁道全线、小凑铁道 高泷～上总中野，截至2026年12月5日）会尽量避开，经过时会显示提示 |
 | 🚌 公交 | 都营/西武/横滨市营公交（ODPT 并行获取）+ JR巴士关东及东京 41 个自治体的社区公交（GTFS-JP 单独数据源）+ **千叶/埼玉/神奈川8家地方公交**（千叶花巴士・埼玉市营・东武巴士（埼玉）・西武观光巴士（秩父）・江之电巴士・千叶中央巴士・丸建翼交通・川越观光汽车）。支持公交站查询、换乘搜索、**公交⇔电车⇔公交跨方式换乘**及无障碍公交显示 |
 | 🚡 AGT | 百合海鸥号（Yurikamome）、日暮里-舍人线、埼玉新都市交通（新交通系统）、西武山口线（御伽线） |
 | 🚝 单轨铁路 | 东京单轨电车、多摩单轨电车、湘南单轨电车、千叶都市单轨电车、**迪士尼度假区线（舞浜度假区线・4站环线）** |
@@ -2053,7 +2056,7 @@ MCP 客户端的请求通过 stdio 传递给服务器，服务器安全高效地
 └──────────────────┬──────────────────────┘
                    │ stdio
 ┌──────────────────▼──────────────────────┐
-│       Tokyo Transit MCP Server         │
+│       Kanto Transit MCP Server         │
 │────────────────────────────────────────┤
 │  search_route   get_weather            │
 │  search_fare    get_timetable          │
