@@ -8,7 +8,7 @@
  */
 import { BUS_OPERATORS } from '../data/bus-routes.mjs';
 import { FERRY_PORT_NAMES } from '../data/ferry-ports.mjs';
-import { jsonResponse, buildErrorResponse, handleApiError, isInternalError } from '../lib/common.mjs';
+import { jsonResponse, buildErrorResponse, handleApiError, isInternalError, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { resolveLang, getDisplayStationName, getLineDisplayName } from '../lib/lang.mjs';
 import { odptBreaker } from '../config.mjs';
 import { getGtfsSqliteIndex } from '../lib/gtfs-sqlite.mjs';
@@ -599,10 +599,8 @@ export async function findNearbyStops(args, ctx = {}) {
     return jsonResponse(payload, { displayText: textLines.join('\n').trimEnd() + '\n' });
   } catch (error) {
     // キャンセルは API エラーにしない（v2.58.16 の CANCELLED 統一方針）
-    if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError') {
-      const cancelMsg = userLang === 'en' ? 'Request cancelled.'
-        : userLang === 'zh' ? '请求已取消。' : 'リクエストがキャンセルされました。';
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
+    if (isAbortError(error, signal)) {
+      return cancelledResponse(userLang);
     }
     // 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針）
     if (!isInternalError(error)) odptBreaker.onFailure(error);

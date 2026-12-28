@@ -5,7 +5,7 @@
 import { cache, odptBreaker, API_KEY, API_BASE_URL, FLIGHT_API_KEY, FLIGHT_API_BASE, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { AIRPORT_IATA, AIRPORT_WEATHER_AREA, IATA_TO_TERMINAL_STATION, DEFAULT_ACCESS_DESTINATIONS,
          ODPT_FLIGHT_STATUS_MAP, ODPT_AIRLINE_NAMES, ODPT_AIRLINE_IATA_MAP, MULTILINGUAL_ADVICE } from '../data/misc.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError, parseJsonResponse, redactApiSecrets } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, parseJsonResponse, redactApiSecrets, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { validateFlightDate, getJstDateStr } from '../lib/time.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getLineDisplayName, getDisplayLineName, translateWeather } from '../lib/lang.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
@@ -323,6 +323,7 @@ export async function searchFlight(args, ctx = {}) {
   const airlineIata = args?.airline || null;
   const destination = args?.destination || null; // 到着時の連携先（例: 東京駅）
   const userLang = resolveLang(args) || detectLanguage(airportRaw) || detectLanguage(flightNumber) || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const parsedTest = parseTestMode({ from: airportRaw, to: destination || '', '-test': args['-test'], test: args.test, test_mode: args.test_mode });
   const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
 
@@ -364,7 +365,7 @@ export async function searchFlight(args, ctx = {}) {
     const weatherArea = iata ? (AIRPORT_WEATHER_AREA[iata] || '130000') : '130000';
     if (!aiAdvice) {
       try {
-        const wa = await getWeatherAdvice(userLang, weatherArea);
+        const wa = await getWeatherAdvice(userLang, weatherArea, null, { signal });
         aiAdvice = wa.advice || null;
       } catch (_) { aiAdvice = null; }
     }
@@ -583,8 +584,8 @@ export async function searchFlight(args, ctx = {}) {
     });
   } catch (error) {
     // 🔴 v2.58.16: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
-    if (signal?.aborted || error?.name === 'CanceledError' || error?.name === 'AbortError') {
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+    if (isAbortError(error, signal)) {
+      return cancelledResponse(userLang);
     }
     return handleApiError(error, { userLang });
   }

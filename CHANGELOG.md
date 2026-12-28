@@ -2,6 +2,22 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.58.48（2026-12-28）— 全ツールキャンセル貫通・3言語統一・ブレーカー保護・運行状況短期キャッシュ
+
+v2.58.47 基準の再精査で抽出した、キャンセル処理の貫通・3言語統一・サーキットブレーカー誤カウント防止・破損ZIP防御・運行状況短期キャッシュ・バス出力整形を一括反映しました。
+
+- **共通キャンセル判定・3言語応答ヘルパー（`src/lib/common.mjs`）**: `isAbortError(error, signal)` と `cancelledResponse(userLang)`（ja/en/zh 統一文言・`isError: true`）を追加し、主要ハンドラ全体で再利用。
+- **全ツールへの `AbortSignal` 貫通・キャンセル時ブレーカー保護**:
+  - `src/handlers/station-info.mjs`: `getStationInfo`・`getOperatorRoutes(args, ctx)` へ `signal` 貫通。キャンセル時に内蔵フォールバックで `SUCCESS` に化けないよう修正し、内蔵フォールバック構築を `buildInternalOperatorFallback()` へ共通化。
+  - `src/advice/weather.mjs`: `getWeatherAdvice()` に `options.signal` を追加してキャンセル時は `jmaBreaker.onFailure()` を回避。`getWeather()` 入口/catch も統一し、`placeToMunicipality()` に `zhJaName()`・`toJapaneseStationName()` フォールバックを追加（英語・中国語の自治体解決を改善）。
+  - `src/handlers/fare.mjs` / `src/handlers/timetable.mjs` / `src/handlers/flight.mjs` / `src/handlers/nearby.mjs` / `src/handlers/search-route.mjs`: 入口/catch のキャンセル応答を `cancelledResponse(userLang)` に統一し、`search-route` / `flight` から `getWeatherAdvice()` への `signal` 貫通と `fare` の `resolveFareStations()` 即時中断を追加。
+  - `src/handlers/ferry.mjs`: `fetchFerryData` / `fetchJmaTsunamiSafety` / `checkSevereWaterWeather` / `listFerryPorts` / `searchFerry` へ `signal` 貫通、キャンセル時のブレーカー失敗加算回避、エラー・ログ出力への `redactApiSecrets()` 適用。
+  - `src/handlers/bus-fetch.mjs` / `src/handlers/bus.mjs`: 取得系関数で全滅かつキャンセル時は stale 返却・ブレーカー失敗加算をせず `AbortError` を再送出。乗り継ぎ・バス停検索の両モードでキャンセル応答を統一。
+- **バス応答の3言語化・構造統一（`src/handlers/bus.mjs`）**: 乗り継ぎモード・`betterAlternativeBlock`・バス停検索モードのコミュニティバス `operator` / `municipality` を `getCommunityBusDisplayName` / `getMunicipalityDisplayName` で 3 言語化。バス停検索モードの `AMBIGUOUS_BUS_STOP` を `buildErrorResponse` 経由に統一。
+- **運行状況短期キャッシュ・防御強化（`src/handlers/running-status.mjs`）**: `fetchJREast()` に `typeof html !== 'string'` 防御を追加し、`getRunningStatus()` に 60 秒 TTL の L1 メモリキャッシュ（`running_status_op:` プレフィックス、SQLite 非永続）を導入。
+- **破損 ZIP ディスクキャッシュ防御（`src/lib/gtfs.mjs`）**: `readDiskCache()` に `isZipBuffer(buf)` 検証を追加し、破損・非 ZIP キャッシュは自動削除して再取得へフォールバック。
+- **回帰テスト**: `tests/v25848-regression.test.mjs` を新設し、`tests/v25824-regression.test.mjs` の配線検査を `cancelledResponse(` 互換に更新。
+
 ### v2.58.47（2026-12-28）— 共通ユーティリティ統合・巨大ハンドラ責務分割・時刻表祝日/時刻/方面改良・README分割・並列テストランナー導入
 
 保守性・テスト速度・時刻表の使い勝手・多言語ドキュメント構成を底上げするリファクタリングおよび機能改良を一括反映しました。

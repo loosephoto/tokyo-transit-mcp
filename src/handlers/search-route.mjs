@@ -11,7 +11,7 @@ import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS } from '../data/misc.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
-import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse } from '../lib/common.mjs';
+import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { haversineDistance } from '../lib/geo.mjs';
 import { parseTestMode, detectFailureType } from '../advice/transit-advice.mjs';
 import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
@@ -161,20 +161,18 @@ export async function findNearestBikeStations(stationName, userLocation = null, 
 export async function searchRoute(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const cancelLang = resolveLang(args) || detectLanguage(`${args?.from || ''} ${args?.to || ''}`) || 'ja';
-  const cancelMsg = cancelLang === 'en' ? 'Request cancelled.'
-    : cancelLang === 'zh' ? '请求已取消。' : 'リクエストがキャンセルされました。';
   if (signal?.aborted) {
-    return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
+    return cancelledResponse(cancelLang);
   }
   try {
     const res = await searchRouteInner(args, { ...ctx, signal });
     if (signal?.aborted) {
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
+      return cancelledResponse(cancelLang);
     }
     return res;
   } catch (error) {
-    if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError') {
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: cancelMsg }, { isError: true });
+    if (isAbortError(error, signal)) {
+      return cancelledResponse(cancelLang);
     }
     throw error;
   }
@@ -286,7 +284,7 @@ async function searchRouteInner(args, ctx = {}) {
           const areas = [...new Set([stationToJmaArea(fromName), stationToJmaArea(toName)])];
           const results = await Promise.all(areas.map(a =>
             // 🔴 v2.58.40: 上で探査枠を取得済みなので skipBreakerCheck を渡す（HALF-OPEN 二重取得の修正）
-            getWeatherAdvice(userLang, a, null, { skipBreakerCheck: true }).then(w => ({ code: a, ...w })).catch(() => null)
+            getWeatherAdvice(userLang, a, null, { skipBreakerCheck: true, signal }).then(w => ({ code: a, ...w })).catch(() => null)
           ));
           const ok = results.filter(r => r && r.weather);
           if (ok.length === 0) return { error: 'WEATHER_FETCH_FAILED' };

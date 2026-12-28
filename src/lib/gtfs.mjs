@@ -45,7 +45,12 @@ function readDiskCache(src, d) {
       try { fs.unlinkSync(p); } catch { /* 削除失敗は無視 */ }
       return null;
     }
-    return fs.readFileSync(p);
+    const buf = fs.readFileSync(p);
+    if (!isZipBuffer(buf)) {
+      try { fs.unlinkSync(p); } catch { /* 削除失敗は無視 */ }
+      return null;
+    }
+    return buf;
   } catch {
     return null;
   }

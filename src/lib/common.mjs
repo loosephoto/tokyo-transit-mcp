@@ -222,6 +222,24 @@ export function isInternalError(error) {
     || (error instanceof Error && /is not (defined|a function)|undefined is not an object/.test(error.message));
 }
 
+export function isAbortError(error, signal = null) {
+  return Boolean(
+    signal?.aborted
+    || error?.name === 'AbortError'
+    || error?.name === 'CanceledError'
+    || error?.code === 'ERR_CANCELED'
+  );
+}
+
+export function cancelledResponse(userLang = 'ja') {
+  const message = userLang === 'en'
+    ? 'Request cancelled.'
+    : userLang === 'zh'
+      ? '请求已取消。'
+      : 'リクエストがキャンセルされました。';
+  return jsonResponse({ status: 'CANCELLED', cancelled: true, message }, { isError: true });
+}
+
 export function handleApiError(error, details = {}) {
   const err = (error && typeof error === 'object') ? error : { message: error != null ? String(error) : '' };
   const userLang = details?.userLang || 'ja';

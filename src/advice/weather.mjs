@@ -9,7 +9,7 @@ import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { getPrefectureBounds } from '../data/prefecture-bounds.mjs';
 import { resolveLang, detectLanguage, translateWeather, toJapaneseStationName } from '../lib/lang.mjs';
-import { jsonResponse, buildErrorResponse, parseJsonResponse } from '../lib/common.mjs';
+import { jsonResponse, buildErrorResponse, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import axios from 'axios';
 
 // #96: 座標→府県 自動解決。駅名は手動辞書（JMA_AREA_MAP）より先に検索するのではなく、
@@ -58,6 +58,7 @@ function jmaCodeFromStationCoords(name) {
 
 export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCode = null, options = {}) {
   const injectedForecast = options?.forecastData || null;
+  const signal = options?.signal || null;
   // 🔴 v2.58.40: 呼び出し側（getWeather / searchRouteInner）が入口で jmaBreaker.canExecute() を
   //   済ませている場合は skipBreakerCheck: true を渡す。HALF-OPEN 探査枠を二重取得しようとして
   //   2 回目が false → HTTP 0 回で JMA_UNAVAILABLE になり、確認中フラグが残留して自動復旧できなかった（実測）。
@@ -86,7 +87,7 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
     try {
       const parsed = injectedForecast
         ? injectedForecast
-        : parseJsonResponse((await axios.get(`https://www.jma.go.jp/bosai/forecast/data/forecast/${areaCode}.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS })).data);
+        : parseJsonResponse((await axios.get(`https://www.jma.go.jp/bosai/forecast/data/forecast/${areaCode}.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal })).data);
       if (!Array.isArray(parsed) || !parsed[0]) {
         throw new Error(`JMA forecast response is not a valid JSON array for ${areaCode}`);
       }
@@ -127,6 +128,7 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
         jmaBreaker.onSuccess();
       }
     } catch (error) {
+      if (isAbortError(error, signal)) throw error;
       if (!injectedForecast) jmaBreaker.onFailure(error);
       throw error;
     }
@@ -266,9 +268,15 @@ function isTokyoAreaName(name) {
 // #93: 駅名・場所 → 自治体名ラベル（3言語）。該当なしは null
 export function placeToMunicipality(name) {
   const raw = (name || '').trim();
-  const norm = raw.replace(/駅$/, '');
-  const key = PLACE_MUNICIPALITY[raw] ? raw : (PLACE_MUNICIPALITY[norm] ? norm : null);
-  return key ? PLACE_MUNICIPALITY[key] : null;
+  if (!raw) return null;
+  const candidates = [raw, zhJaName(raw), toJapaneseStationName(raw)];
+  for (const c of candidates) {
+    if (!c) continue;
+    const norm = c.replace(/駅$/, '');
+    if (PLACE_MUNICIPALITY[c]) return PLACE_MUNICIPALITY[c];
+    if (PLACE_MUNICIPALITY[norm]) return PLACE_MUNICIPALITY[norm];
+  }
+  return null;
 }
 
 // 島嶼の一次細分区域（鉄道駅を持たない離島）。駅サフィックス付き入力には当てない（#137）
@@ -289,8 +297,10 @@ export function placeToSubarea(name) {
 }
 
 export async function getWeather(args, ctx = {}) {
+  const signal = ctx?.signal || null;
   const rawArea = args.area_name || '';
   const userLang = resolveLang(args) || detectLanguage(rawArea) || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   // 🔴 #93: stationToJmaArea 経由で府県予報区コードを解決（無効な区・市コードを使わない）
   // 🔴 v2.58.14: 未対応の地域名を無言で東京に置換しない（従来は 'ソウル' でも東京の天気を SUCCESS で返した）。
   const resolvedCode = resolveJmaArea(rawArea);
@@ -325,7 +335,7 @@ export async function getWeather(args, ctx = {}) {
     const directSub = placeToSubarea(rawArea);
     const fallbackSub = (!directSub && normalizedArea !== rawArea) ? placeToSubarea(subAreaQuery) : null;
     const subArea = directSub || (fallbackSub && !ISLAND_SUBAREAS.has(fallbackSub) ? fallbackSub : null);
-    const { advice, weather, windText, waveText, isHot, isSevere, maxTemp, areaRegionName } = await getWeatherAdvice(userLang, areaCode, subArea, { forecastData: injectedForecast, skipBreakerCheck: true });
+    const { advice, weather, windText, waveText, isHot, isSevere, maxTemp, areaRegionName } = await getWeatherAdvice(userLang, areaCode, subArea, { forecastData: injectedForecast, skipBreakerCheck: true, signal });
     // #93: 駅名指定時は「上野（台東区）」のように自治体名を併記。「渋谷」→「渋谷区」等は自治体名のみ表示。
     const muni = placeToMunicipality(rawArea) || (normalizedArea !== rawArea ? placeToMunicipality(normalizedArea) : null);
     const muniLabel = muni ? (muni[userLang] || muni.ja) : null;
@@ -371,6 +381,7 @@ export async function getWeather(args, ctx = {}) {
       heat_alert: isHot || undefined
     });
   } catch (error) {
+    if (isAbortError(error, signal)) return cancelledResponse(userLang);
     // 🔴 #79: 通信障害を SUCCESS/null として隠蔽しない。
     if (error?.code === 'JMA_UNAVAILABLE') {
       return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', '気象庁APIが利用できません。', { userLang, area: areaName, breakerName: jmaBreaker.name, breakerState: jmaBreaker.state }));

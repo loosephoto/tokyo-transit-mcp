@@ -63,7 +63,7 @@ console.log('-- 配線（ソース） --');
   const src = fs.readFileSync('src/handlers/search-route.mjs', 'utf8');
   if (src.includes('async function searchRouteInner(')) ok('本体は searchRouteInner に分離されている');
   else fail('searchRouteInner が無い');
-  if (src.includes("status: 'CANCELLED'")) ok('CANCELLED を返す経路がある');
+  if (src.includes("status: 'CANCELLED'") || src.includes('cancelledResponse(')) ok('CANCELLED を返す経路がある');
   else fail('CANCELLED の返却が無い');
   if (src.includes('findNearestBikeStations(stationName, userLocation = null, maxResults = 5, maxDistance = 2000, signal = null)')) ok('シェアサイクルが signal を受ける');
   else fail('シェアサイクルの signal 引数が無い');

@@ -6,7 +6,7 @@ import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit, DEFAULT_HT
 import { OPERATOR_MAP } from '../data/misc.mjs';
 import { RAILWAY_NAME_MAP, ODPT_RAILWAY_NAME_MAP } from '../data/station-names.mjs';
 import { RAILWAY_LINES } from '../data/railway-lines.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { normalizeOvernightTime, timeToSortMinutes, getJstDateStr, validateFlightDate } from '../lib/time.mjs';
 import { isHolidayScheduleDate } from '../lib/jp-holidays.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getDisplayLineName, translateTrainInfoDetail } from '../lib/lang.mjs';
@@ -232,6 +232,7 @@ export async function getTimetable(args, ctx = {}) {
   // 未指定時は当日の曜日で自動判定。
   const calendarArg = args.calendar || null;
   const userLang = resolveLang(args) || detectLanguage(rawStation) || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   if (!rawStation || !String(rawStation).trim()) {
     const msg = userLang === 'en' ? 'Please specify a station name.' : userLang === 'zh' ? '请指定车站名称。' : '駅名を指定してください。';
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
@@ -611,9 +612,9 @@ export async function getTimetable(args, ctx = {}) {
     return jsonResponse({ status: "SUCCESS", detected_language: userLang, station: displayStation, calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), after: rawAfter || undefined, truncated: truncated || undefined, partial: partial || undefined, missing_sources: partial ? missingSources : undefined, total: sortedMatched.length, timetable: balancedMatched.map(buildRow), data_source: "ODPT TrainTimetable (路線×calendar別取得)", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
   } catch (error) {
     // 🔴 v2.58.16: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
-    if (signal?.aborted || error?.name === 'CanceledError' || error?.name === 'AbortError') {
+    if (isAbortError(error, signal)) {
       releaseIfNoFetch();
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+      return cancelledResponse(userLang);
     }
     // 🔴 #95: 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針との整合）。
     // 外部 API 障害のみ onFailure でカウントする。ヘルパー（getTimetableRailways）側で

@@ -8,8 +8,9 @@ import { cache, odptBreaker } from '../config.mjs';
 import { BUS_OPERATORS, COMMUNITY_BUS_ROUTES, BUS_GTFS_SOURCES } from '../data/bus-routes.mjs';
 import { RAILWAY_LINES } from '../data/railway-lines.mjs';
 import { STATION_NAME_MAP, STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
-import { jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError } from '../lib/common.mjs';
-import { getDisplayStationName, resolveLang, detectLanguage } from '../lib/lang.mjs';
+import { jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError, isAbortError, cancelledResponse } from '../lib/common.mjs';
+import { getDisplayStationName, getCommunityBusDisplayName, resolveLang, detectLanguage } from '../lib/lang.mjs';
+import { getMunicipalityDisplayName } from '../data/municipality-names.mjs';
 import { MinHeap } from '../lib/heap.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice } from '../advice/transit-advice.mjs';
 import { isEarthquakeSimulation, buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
@@ -436,7 +437,12 @@ export async function searchBus(args, ctx = {}) {
         const base = { step: i + 1, mode: s.mode, mode_label: modeLabel(s.mode), from: dispName(s.fromStop), to: dispName(s.toStop), stops };
         if (s.mode === 'bus') { base.operator = opLabel(s.operator); base.non_step_bus = s.non_step_bus; }
         else if (s.mode === 'train') { base.operator = userLang === 'en' ? 'Railway' : userLang === 'zh' ? '铁路' : '鉄道'; }
-        else if (s.mode === 'community_bus') { base.operator = s.bus; base.municipality = s.municipality; base.website = s.website; base.non_step_bus = null; }
+        else if (s.mode === 'community_bus') {
+          base.operator = getCommunityBusDisplayName(s.bus, userLang);
+          base.municipality = s.municipality ? getMunicipalityDisplayName(s.municipality, userLang) : s.municipality;
+          base.website = s.website;
+          base.non_step_bus = null;
+        }
         else if (s.mode === 'transfer') { base.note = userLang === 'en' ? 'Walk transfer' : userLang === 'zh' ? '步行换乘' : s.note; }
         return base;
       });
@@ -498,7 +504,12 @@ export async function searchBus(args, ctx = {}) {
           const base = { step: i + 1, mode: s.mode, mode_label: modeLabel(s.mode), from: getDisplayStationName(s.fromStop, userLang), to: getDisplayStationName(s.toStop, userLang), stops };
           if (s.mode === 'bus') { base.operator = opLabel(s.operator); base.non_step_bus = s.non_step_bus; }
           else if (s.mode === 'train') { base.operator = userLang === 'en' ? 'Railway' : userLang === 'zh' ? '铁路' : '鉄道'; }
-          else if (s.mode === 'community_bus') { base.operator = s.bus; base.municipality = s.municipality; base.website = s.website; base.non_step_bus = null; }
+          else if (s.mode === 'community_bus') {
+            base.operator = getCommunityBusDisplayName(s.bus, userLang);
+            base.municipality = s.municipality ? getMunicipalityDisplayName(s.municipality, userLang) : s.municipality;
+            base.website = s.website;
+            base.non_step_bus = null;
+          }
           else if (s.mode === 'transfer') { base.note = userLang === 'en' ? 'Walk transfer' : userLang === 'zh' ? '步行换乘' : s.note; }
           return base;
         });
@@ -538,8 +549,8 @@ export async function searchBus(args, ctx = {}) {
       });
     } catch (error) {
       // 🔴 v2.58.21: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
-      if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError') {
-        return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+      if (isAbortError(error, signal)) {
+        return cancelledResponse(userLang);
       }
       // 🔴 #95: 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針との整合）。
       if (!isInternalError(error)) odptBreaker.onFailure(error);
@@ -547,6 +558,7 @@ export async function searchBus(args, ctx = {}) {
     }
   }
   const userLang = resolveLang(args) || detectLanguage(busstopName) || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const parsedTest = parseTestMode({ from: busstopName, to: '', '-test': args['-test'], test: args.test, test_mode: args.test_mode });
   const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
   const aiAdvice = await getTransitAdvice(testAdv, userLang);
@@ -597,11 +609,13 @@ export async function searchBus(args, ctx = {}) {
         total: buses.length,
         operators: operatorSumm,
         bus_routes: buses.slice(0, 20).map(b => ({
-            note: getDisplayStationName(b['odpt:note'] || b._displayNote, userLang), route: (b['odpt:busroute'] && !b['odpt:busroute'].includes('stop-fallback') && !b._busstopFallback) ? b['odpt:busroute'] : undefined, number: b['odpt:busNumber'],
-          operator: userLang === 'en' ? b._operatorLabel.labelEn : userLang === 'zh' ? b._operatorLabel.labelZh : b._operatorLabel.label,
+          note: getDisplayStationName(b['odpt:note'] || b._displayNote, userLang), route: (b['odpt:busroute'] && !b['odpt:busroute'].includes('stop-fallback') && !b._busstopFallback) ? b['odpt:busroute'] : undefined, number: b['odpt:busNumber'],
+          operator: b._communityBus
+            ? getCommunityBusDisplayName(b._operatorLabel.label, userLang)
+            : (userLang === 'en' ? b._operatorLabel.labelEn : userLang === 'zh' ? b._operatorLabel.labelZh : b._operatorLabel.label),
           website: b._communityBusUrl || b._operatorLabel.website || undefined,
           community_bus: b._communityBus ? true : undefined,
-          municipality: b._municipality || undefined
+          municipality: b._municipality ? getMunicipalityDisplayName(b._municipality, userLang) : undefined
         })),
         barrier_free_note: barrierFreeNote,
         data_source: dataSourceNote,
@@ -685,16 +699,18 @@ export async function searchBus(args, ctx = {}) {
       const label = userLang === 'en' ? 'Multiple bus stops match the input. Please choose one.'
         : userLang === 'zh' ? '有多个公交站符合输入，请选择一个。'
         : '複数のバス停が一致しました。候補を選択してください。';
-      return jsonResponse({
-        status: 'ERROR', error_type: 'AMBIGUOUS_BUS_STOP', error_code: 400,
-        retryable: false, detected_language: userLang, busstop: busstopName,
-        message: label,
+      const ambiguousResp = buildErrorResponse('AMBIGUOUS_BUS_STOP', label, {
+        userLang,
         disambiguation: {
           input: busstopName,
           candidates: matchedNames.slice(0, 20).map(name => getDisplayStationName(name, userLang))
-        },
-        data_source: dataSourceNote, fallback_url: 'https://www.kotsu.metro.tokyo.jp/bus/'
+        }
       });
+      ambiguousResp.detected_language = userLang;
+      ambiguousResp.busstop = busstopName;
+      ambiguousResp.data_source = dataSourceNote;
+      ambiguousResp.fallback_url = 'https://www.kotsu.metro.tokyo.jp/bus/';
+      return jsonResponse(ambiguousResp);
     }
     // 🔴 0件時の案内改善: 入力に部分一致する実在バス停を類似候補として提示
     // （例: 「合羽橋」→「合羽坂下」「浅草」→「浅草雷門」等）。
@@ -790,10 +806,12 @@ export async function searchBus(args, ctx = {}) {
       bus_routes: matched.slice(0, 20).map(b => ({
         note: getDisplayStationName(b['odpt:note'] || b._displayNote, userLang), route: (b['odpt:busroute'] && !b['odpt:busroute'].includes('stop-fallback') && !b._busstopFallback) ? b['odpt:busroute'] : undefined, number: b['odpt:busNumber'],
         frequency: b['odpt:frequency'],
-        operator: userLang === 'en' ? b._operatorLabel.labelEn : userLang === 'zh' ? b._operatorLabel.labelZh : b._operatorLabel.label,
+        operator: b._communityBus
+          ? getCommunityBusDisplayName(b._operatorLabel.label, userLang)
+          : (userLang === 'en' ? b._operatorLabel.labelEn : userLang === 'zh' ? b._operatorLabel.labelZh : b._operatorLabel.label),
         website: b._communityBusUrl || b._operatorLabel.website || undefined,
         community_bus: b._communityBus ? true : undefined,
-        municipality: b._municipality || undefined
+        municipality: b._municipality ? getMunicipalityDisplayName(b._municipality, userLang) : undefined
       })),
       barrier_free_note: barrierFreeNote,
       data_source: dataSourceNote,
@@ -802,14 +820,14 @@ export async function searchBus(args, ctx = {}) {
       test_mode: testAdv.testMode,
       simulated_failure_type: testAdv.failureType || undefined
     });
-  } catch (error) {
-    // 🔴 v2.58.21: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
-    if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError') {
-      return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+    } catch (error) {
+      // 🔴 v2.58.21: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
+      if (isAbortError(error, signal)) {
+        return cancelledResponse(userLang);
       }
-    // 🔴 #95: 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針との整合）。
-    if (!isInternalError(error)) odptBreaker.onFailure(error);
-    return handleApiError(error, { userLang });
-  }
+      // 🔴 #95: 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針との整合）。
+      if (!isInternalError(error)) odptBreaker.onFailure(error);
+      return handleApiError(error, { userLang });
+    }
 }
 

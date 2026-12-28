@@ -6,7 +6,7 @@
  * 依存: config / lib / lang
  */
 import axios from 'axios';
-import { jsonResponse, buildErrorResponse, parseJsonResponse } from '../lib/common.mjs';
+import { jsonResponse, buildErrorResponse, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { getDisplayLineName, translateTrainInfoDetail, resolveLang } from '../lib/lang.mjs';
 import { API_KEY, API_BASE_URL, cache, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { parseGtfsRtFeed } from '../lib/gtfs-realtime.mjs';
@@ -43,6 +43,7 @@ export function classifyStatus(text) {
 async function fetchJREast(signal = null) {
   const url = 'https://traininfo.jreast.co.jp/train_info/kanto.aspx';
   const html = (await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data;
+  if (typeof html !== 'string') throw new Error('JR East: invalid response');
   const re = /traininfo-routes__name">([^<]+)<\/span>.*?traininfo-routes__status\s+[a-z]+">\s*<span>([^<]*)<\/span>(.*?)(?=traininfo-routes__name">|$)/gs;
   const lines = [];
   for (const m of html.matchAll(re)) {
@@ -370,12 +371,16 @@ export function localizeStatusLine(line, userLang) {
   };
 }
 
+const RUNNING_STATUS_CACHE_TTL_MS = 60000;
+const RUNNING_STATUS_CACHE_PREFIX = 'running_status_op:';
+
 export async function getRunningStatus(args, ctx = {}) {
   // 🔴 v2.58.21: キャンセルを HTTP まで貫通させる（extra.signal）
   const signal = ctx?.signal || null;
   // 🔴 operator キー（all / jreast / tokyometro）は言語判定に使わない（キーは英字のため
   //   detectLanguage が en を返し、日本語ユーザーが英語応答になっていた）。
   const userLang = resolveLang(args) || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const rawOp = String(args?.operator || 'all').trim().toLowerCase();
   const opKey = OPERATOR_ALIASES[rawOp] || rawOp;
   const wanted = opKey === 'all' || opKey === '' ? ORDER : [opKey];
@@ -393,7 +398,13 @@ export async function getRunningStatus(args, ctx = {}) {
     }
     try {
       if (!def.fetch) throw new Error('NO_ADAPTER');
-      const data = await def.fetch(signal);
+      const opCacheKey = `${RUNNING_STATUS_CACHE_PREFIX}${key}`;
+      let data = cache.get(opCacheKey);
+      if (!data) {
+        data = await def.fetch(signal);
+        // L1 メモリのみに 60 秒保持（PERSISTABLE_PREFIXES 外のため SQLite 永続化対象外）
+        cache.set(opCacheKey, data, RUNNING_STATUS_CACHE_TTL_MS);
+      }
       const lines = (data.lines || []).map((l) => localizeStatusLine(l, userLang));
       operatorResults.set(key, {
         operator: def.key, name: def.name[userLang] || def.name.ja, available: true, updated: data.updated,
@@ -401,7 +412,7 @@ export async function getRunningStatus(args, ctx = {}) {
       });
     } catch (error) {
       // 🔴 v2.58.21: キャンセルは「未取得」に縮退させず、全体を CANCELLED にする
-      if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError') {
+      if (isAbortError(error, signal)) {
         cancelled = true;
         return;
       }
@@ -418,7 +429,7 @@ export async function getRunningStatus(args, ctx = {}) {
 
   // 🔴 v2.58.21: キャンセル（AbortSignal）で中断された場合は CANCELLED を返す
   if (cancelled || signal?.aborted) {
-    return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
+    return cancelledResponse(userLang);
   }
   return jsonResponse(result);
 }

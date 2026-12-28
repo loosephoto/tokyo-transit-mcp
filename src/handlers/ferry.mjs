@@ -5,7 +5,7 @@
 import { cache, odptBreaker, jmaBreaker, API_BASE_URL, API_KEY, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { FERRY_PORT_MAP, FERRY_PORT_NAMES, FERRY_GTFS_SOURCES, FERRY_PORT_TSUNAMI_AREAS } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE } from '../data/misc.mjs';
-import { getParams, jsonResponse, buildErrorResponse, isInternalError, parseJsonResponse } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, isInternalError, parseJsonResponse, isAbortError, cancelledResponse, redactApiSecrets } from '../lib/common.mjs';
 import { parseCsvRecords } from '../lib/csv.mjs';
 import { gtfsFetchDates, normalizeOvernightTime } from '../lib/time.mjs';
 import { fetchGtfsZipBuffer } from '../lib/gtfs.mjs';
@@ -16,6 +16,11 @@ import { getWeatherAdvice, stationToJmaArea, placeToSubarea } from '../advice/we
 import axios from 'axios';
 
 export async function fetchFerryData(signal = undefined) {
+  if (isAbortError(null, signal)) {
+    const e = new Error('aborted');
+    e.name = 'AbortError';
+    throw e;
+  }
   const cached = cache.get(cache.ferryGtfs.key);
   if (cached) return cached;
   // 新規取得時のみサーキットブレーカーをチェック。
@@ -89,8 +94,9 @@ export async function fetchFerryData(signal = undefined) {
       if (src.name === '東海汽船') console.log(`[Ferry] 東海汽船: real GTFS recovered — merged with hardcoded fallback (stop_name dedupe)`);
       console.log(`[Ferry] ${src.name}: loaded`); odptBreaker.onSuccess();
     } catch (e) {
+      if (isAbortError(e, signal)) throw e;
       const is404 = /404|ENOTFOUND|ETIMEDOUT|getaddrinfo/i.test(e.message || '');
-      console.warn(`[Ferry] ${src.name}: GTFS fetch failed (${e.message}) — ${is404 ? 'endpoint unavailable (404) ' : ''}using hardcoded fallback. Auto-retry on next cache refresh (TTL 1h).`);
+      console.warn(`[Ferry] ${src.name}: GTFS fetch failed (${redactApiSecrets(e.message)}) — ${is404 ? 'endpoint unavailable (404) ' : ''}using hardcoded fallback. Auto-retry on next cache refresh (TTL 1h).`);
       odptBreaker.onFailure(e);
     }
   }
@@ -178,10 +184,12 @@ export function normalizeFerryPortName(name) {
   return trimmed;
 }
 
-export async function listFerryPorts(args) {
+export async function listFerryPorts(args, ctx = {}) {
+  const signal = ctx?.signal || null;
   const userLang = resolveLang(args) || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   try {
-    const data = await fetchFerryData();
+    const data = await fetchFerryData(signal);
     const PORT_LABELS = {
       ja: { title: "🚢 フェリー & 水上バス 港一覧", note: "東海汽船 + 東京クルーズ（水上バス）" },
       en: { title: "🚢 Ferry & Water Bus Ports", note: "Tokai Kisen + Tokyo Cruise (Water Bus)" },
@@ -212,7 +220,8 @@ export async function listFerryPorts(args) {
       total_ports: ports.length
     });
   } catch (error) {
-    const errMsg = error.message || String(error);
+    if (isAbortError(error, signal)) return cancelledResponse(userLang);
+    const errMsg = redactApiSecrets(error.message || String(error));
     if (errMsg.includes('Circuit Breaker') || errMsg.includes('CIRCUIT_OPEN')) {
       return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT APIが利用できません。', { userLang, breakerName: odptBreaker.name, breakerState: odptBreaker.state }));
     }
@@ -232,14 +241,19 @@ export function isActiveTsunamiWarning(kind) {
     && !/解除|No Tsunami/i.test(text);
 }
 
-export async function fetchJmaTsunamiSafety() {
+export async function fetchJmaTsunamiSafety(signal = null) {
+  if (isAbortError(null, signal)) {
+    const e = new Error('aborted');
+    e.name = 'AbortError';
+    throw e;
+  }
   const cached = cache.get(cache.jmaTsunami.key);
   if (cached) return cached;
   if (!jmaBreaker.canExecute()) {
     return { available: false, active: false, areas: [], source: 'JMA Tsunami Information', error: 'JMA circuit breaker OPEN' };
   }
   try {
-    const listRes = await axios.get(JMA_TSUNAMI_LIST_URL, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
+    const listRes = await axios.get(JMA_TSUNAMI_LIST_URL, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal });
     const parsedList = parseJsonResponse(listRes.data);
     const list = Array.isArray(parsedList) ? parsedList : [];
     // 最新の津波警報・注意報・予報電文を1件取得。最新電文が解除なら active=false となる。
@@ -250,7 +264,7 @@ export async function fetchJmaTsunamiSafety() {
       jmaBreaker.onSuccess();
       return none;
     }
-    const detailRes = await axios.get(`${JMA_TSUNAMI_DETAIL_BASE_URL}${latest.json}`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
+    const detailRes = await axios.get(`${JMA_TSUNAMI_DETAIL_BASE_URL}${latest.json}`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal });
     const detailData = parseJsonResponse(detailRes.data) || {};
     const body = detailData?.Body || {};
     const forecastItems = body?.Tsunami?.Forecast?.Item || [];
@@ -280,9 +294,10 @@ export async function fetchJmaTsunamiSafety() {
     jmaBreaker.onSuccess();
     return result;
   } catch (error) {
+    if (isAbortError(error, signal)) throw error;
     jmaBreaker.onFailure(error);
     // 安全判定APIの一時障害は航路そのものを「安全」と断定しない。
-    return { available: false, active: false, areas: [], source: 'JMA Tsunami Information', error: error.message };
+    return { available: false, active: false, areas: [], source: 'JMA Tsunami Information', error: redactApiSecrets(error.message) };
   }
 }
 
@@ -342,12 +357,15 @@ export async function buildTsunamiWaterSafetyResponse(userLang, tsunami, context
 }
 
 // #90: 港の予報（winds/waves）から強風・高波を検出。暴風・高波レベルなら航路を返さず運航見合わせの可能性を案内する
-export async function checkSevereWaterWeather(fromPort, toPort, userLang) {
+export async function checkSevereWaterWeather(fromPort, toPort, userLang, signal = null) {
   // 🔴 #93: 島港（大島・八丈島・父島等）は PLACE_SUBAREA で一次細分区域を選択しないと、
   // 府県の先頭区域（東京地方）の天気を見てしまい島の強風・高波を検出できない（実測で波3mを検出漏れ）。
   const ports = [...new Set([fromPort, toPort])];
   const results = await Promise.all(ports.map(p =>
-    getWeatherAdvice(userLang, stationToJmaArea(p), placeToSubarea(p)).catch(() => null)
+    getWeatherAdvice(userLang, stationToJmaArea(p), placeToSubarea(p), { signal }).catch((e) => {
+      if (isAbortError(e, signal)) throw e;
+      return null;
+    })
   ));
   const ok = results.filter(r => r && r.weather);
   // 港の気象情報を全く取得できない場合は、警報なしではなく判定不能。
@@ -427,6 +445,7 @@ export function filterTripsByPortOrder(routeTrips, stopTimesByTrip, fromStopId, 
 }
 
 export async function searchFerry(args, ctx = {}) {
+  const signal = ctx?.signal || null;
   const rawFrom = args.from_port || '';
   const rawTo = args.to_port || '';
   const fromPort = normalizeFerryPortName(rawFrom);
@@ -434,6 +453,7 @@ export async function searchFerry(args, ctx = {}) {
   const fromLang = detectLanguage(rawFrom);
   const toLang = detectLanguage(rawTo);
   const userLang = resolveLang(args) || (fromLang !== 'ja' ? fromLang : (toLang !== 'ja' ? toLang : 'ja'));
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const parsedTest = parseTestMode({ from: rawFrom, to: rawTo, '-test': args['-test'], test: args.test, test_mode: args.test_mode });
   const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
   // 地震時はフェリー・水上バスの航路を提示しない。水面・岸辺から離れる避難を優先する。
@@ -470,9 +490,15 @@ export async function searchFerry(args, ctx = {}) {
   //   （オフライン環境で JMA 取得に失敗すると、台風シミュレーションが
   //    MARITIME_SAFETY_UNKNOWN に化けていた）。ctx に明示注入された値は常に優先する。
   const isTestMode = !!testAdv?.testMode;
-  const tsunamiSafety = ctx?._tsunamiSafety !== undefined
-    ? ctx._tsunamiSafety
-    : (isTestMode ? { available: true, active: false, areas: [] } : await fetchJmaTsunamiSafety());
+  let tsunamiSafety;
+  try {
+    tsunamiSafety = ctx?._tsunamiSafety !== undefined
+      ? ctx._tsunamiSafety
+      : (isTestMode ? { available: true, active: false, areas: [] } : await fetchJmaTsunamiSafety(signal));
+  } catch (e) {
+    if (isAbortError(e, signal)) return cancelledResponse(userLang);
+    throw e;
+  }
   if (isTsunamiRelevantToPorts(tsunamiSafety, fromPort, toPort)) {
     return await buildTsunamiWaterSafetyResponse(userLang, tsunamiSafety, { from_port: rawFrom, to_port: rawTo });
   }
@@ -480,16 +506,28 @@ export async function searchFerry(args, ctx = {}) {
   // 強風・高波ゲートをシミュレーションして運航見合わせを返す（実測で -test 台風が水上バスに SUCCESS を返す不都合を修正）
   const typhoonLike = ['typhoon', 'ferry_rough_seas'];
   if (testAdv.failureAdviceKey && typhoonLike.includes(testAdv.failureAdviceKey)) {
-    const live = ctx?._waterWeather !== undefined
-      ? ctx._waterWeather
-      : (isTestMode ? { available: true } : await checkSevereWaterWeather(fromPort, toPort, userLang));
+    let live;
+    try {
+      live = ctx?._waterWeather !== undefined
+        ? ctx._waterWeather
+        : (isTestMode ? { available: true } : await checkSevereWaterWeather(fromPort, toPort, userLang, signal));
+    } catch (e) {
+      if (isAbortError(e, signal)) return cancelledResponse(userLang);
+      throw e;
+    }
     return await buildSevereWeatherWaterSafetyResponse(userLang, live?.wind, live?.wave, {
       from_port: rawFrom, to_port: rawTo, weather_check_available: live?.available !== false,
       test_mode: true, simulated_failure_type: parsedTest.simulatedFailure
     });
   }
   // #90: 強風・高波ゲート（津波がなくても、荒天・高波で運航見合わせの可能性がある場合は抑止）
-  const severeWaterWeather = ctx?._waterWeather !== undefined ? ctx._waterWeather : await checkSevereWaterWeather(fromPort, toPort, userLang);
+  let severeWaterWeather;
+  try {
+    severeWaterWeather = ctx?._waterWeather !== undefined ? ctx._waterWeather : await checkSevereWaterWeather(fromPort, toPort, userLang, signal);
+  } catch (e) {
+    if (isAbortError(e, signal)) return cancelledResponse(userLang);
+    throw e;
+  }
   if (severeWaterWeather?.available === false || severeWaterWeather?.isSevereWind || severeWaterWeather?.isHighWave) {
     return await buildSevereWeatherWaterSafetyResponse(userLang, severeWaterWeather.wind, severeWaterWeather.wave, {
       from_port: rawFrom, to_port: rawTo, weather_check_available: severeWaterWeather.available !== false
@@ -497,7 +535,7 @@ export async function searchFerry(args, ctx = {}) {
   }
   const aiAdvice = ctx?._aiAdvice !== undefined ? ctx._aiAdvice : await getTransitAdvice(testAdv, userLang);
   try {
-    const data = ctx?._ferryData || await fetchFerryData(ctx?.signal);
+    const data = ctx?._ferryData || await fetchFerryData(signal);
     // 正規化後の名前でも部分一致させる（中黒・スペース・suffix の揺れに対応）
     const fromPortNorm = fromPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
     const toPortNorm = toPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
@@ -719,7 +757,8 @@ export async function searchFerry(args, ctx = {}) {
       simulated_failure_type: testAdv.failureType || undefined
     });
   } catch (error) {
-    const errMsg = error.message || String(error);
+    if (isAbortError(error, signal)) return cancelledResponse(userLang);
+    const errMsg = redactApiSecrets(error.message || String(error));
     if (errMsg.includes('Circuit Breaker') || errMsg.includes('CIRCUIT_OPEN')) {
       return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT APIが利用できません（サーキットブレイカー作動中）。キャッシュが期限切れの場合は時間をおいてお試しください。', { userLang, breakerName: odptBreaker.name, breakerState: odptBreaker.state }));
     }

@@ -4,7 +4,7 @@
  */
 import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
-import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse } from '../lib/common.mjs';
+import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName } from '../lib/lang.mjs';
 import { getStationRomanToJa, normalizeStationName } from './search-route.mjs';
 import axios from 'axios';
@@ -52,7 +52,10 @@ export async function resolveFareStations(rawName, signal = null, options = {}) 
         }
       }
       // 表記ゆれバリアントは別事業者の別表記を拾うために最後まで実行する
-    } catch (e) { lastError = e; }
+    } catch (e) {
+      if (isAbortError(e, signal)) throw e;
+      lastError = e;
+    }
   }
   if (candidates.length === 0 && !anySuccess && lastError) {
     // 全クエリ通信失敗 → データ非対応と区別せず、通信障害として上位に伝播
@@ -101,6 +104,7 @@ export async function searchFare(args, ctx = {}) {
   const fromLang = detectLanguage(rawFrom);
   const toLang = detectLanguage(rawTo);
   const userLang = resolveLang(args) || (fromLang !== 'ja' ? fromLang : (toLang !== 'ja' ? toLang : 'ja'));
+  if (isAbortError(null, signal)) return cancelledResponse(userLang);
 
   if (!from || !to) {
     const msg = userLang === 'en' ? 'Please specify both origin and destination stations.' :
@@ -201,6 +205,7 @@ export async function searchFare(args, ctx = {}) {
       data_source: noteText
     });
   } catch (error) {
+    if (isAbortError(error, signal)) return cancelledResponse(userLang);
     // 🔴 #95: 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針との整合）。
     // ヘルパー（resolveFareStations / fetchFaresByFromStation）側では onFailure を呼ばないため、
     // ここで1回だけカウントされる（二重カウント防止）。

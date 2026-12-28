@@ -5,7 +5,7 @@
  */
 import { cache, odptBreaker, API_BASE_URL, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { BUS_OPERATORS, COMMUNITY_BUS_ROUTES, BUS_GTFS_SOURCES, BUSSTOP_ROMAN_TO_JA } from '../data/bus-routes.mjs';
-import { getParams, parseJsonResponse } from '../lib/common.mjs';
+import { getParams, parseJsonResponse, isAbortError } from '../lib/common.mjs';
 import { haversineM } from '../lib/geo.mjs';
 import { fetchGtfsZipBuffer } from '../lib/gtfs.mjs';
 import { getGtfsSqliteIndex, sha256Hex } from '../lib/gtfs-sqlite.mjs';
@@ -167,6 +167,7 @@ export async function fetchAllBuses(userLang, signal = undefined) {
       }
       console.log(`[Bus] odpt:Bus empty — BusroutePattern fallback added ${stopMap.size} bus stops`);
     } catch (e) {
+      if (isAbortError(e, signal)) throw e;
       console.log(`[Bus] BusroutePattern fallback failed: ${e.message}`);
     }
   }
@@ -261,6 +262,7 @@ export async function fetchAllBuses(userLang, signal = undefined) {
       odptBreaker.onSuccess();
       return { src, records: workerRecords, ok: true };
     } catch (e) {
+      if (isAbortError(e, signal)) throw e;
       const httpStatus = e?.response?.status ?? (e?.code || '');
       odptBreaker.onFailure(e);
       if (gtfsIdx.enabled) {
@@ -362,6 +364,11 @@ export async function fetchBusGraph(signal) {
   });
   // 🔴 全事業者の取得に失敗した場合は空グラフをキャッシュしない（TTL中NOT_FOUND固定化を防ぐ）
   if (okCount === 0) {
+    if (signal?.aborted || results.some(r => r.status === 'rejected' && isAbortError(r.reason, signal))) {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      throw e;
+    }
     const firstErr = results.find(r => r.status === 'rejected')?.reason || new Error('All BusroutePattern requests failed');
     odptBreaker.onFailure(firstErr);
     const stale = cache.getStale(cache.busGraph.key);
@@ -419,6 +426,11 @@ export async function fetchBusTimetable(signal) {
   });
   // 🔴 全事業者の取得に失敗した場合は空データをキャッシュしない
   if (okCount === 0) {
+    if (signal?.aborted || results.some(r => r.status === 'rejected' && isAbortError(r.reason, signal))) {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      throw e;
+    }
     const firstErr = results.find(r => r.status === 'rejected')?.reason || new Error('All BusTimetable requests failed');
     odptBreaker.onFailure(firstErr);
     const stale = cache.getStale(cache.busTimetable.key);
@@ -467,6 +479,11 @@ export async function fetchBusstopPoleTimetables(signal) {
     }
   });
   if (okCount === 0) {
+    if (signal?.aborted || results.some(r => r.status === 'rejected' && isAbortError(r.reason, signal))) {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      throw e;
+    }
     const firstErr = results.find((r) => r.status === 'rejected')?.reason || new Error('BusstopPoleTimetable fetch failed');
     odptBreaker.onFailure(firstErr);
     const stale = cache.getStale(cache.busPoleTimetable.key);
@@ -542,6 +559,11 @@ export async function fetchBusStopGeo(signal) {
     cache.set(cache.busStopGeo.key, map, cache.busStopGeo.ttl);
     return map;
   }
+  if (signal?.aborted || results.some(r => r.status === 'rejected' && isAbortError(r.reason, signal))) {
+    const e = new Error('aborted');
+    e.name = 'AbortError';
+    throw e;
+  }
   odptBreaker.onFailure(results.find(r => r.status === 'rejected')?.reason || new Error('All BusstopPole requests failed'));
   const stale = cache.getStale(cache.busStopGeo.key);
   return stale?.data || map;
@@ -583,6 +605,11 @@ export async function fetchStationGeo(signal) {
     odptBreaker.onSuccess();
     cache.set(cache.stationGeo.key, map, cache.stationGeo.ttl);
     return map;
+  }
+  if (signal?.aborted || results.some(r => r.status === 'rejected' && isAbortError(r.reason, signal))) {
+    const e = new Error('aborted');
+    e.name = 'AbortError';
+    throw e;
   }
   odptBreaker.onFailure(results.find(r => r.status === 'rejected')?.reason || new Error('All StationGeo requests failed'));
   const stale = cache.getStale(cache.stationGeo.key);
