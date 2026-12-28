@@ -86,32 +86,43 @@ export async function fetchBikeShareData(signal = null) {
     { base: GBFS_BASE, network: 'docomo-cycle-tokyo' },
     { base: GBFS_BASE_HELLOCYCLING, network: 'hellocycling' }
   ];
-  const fetched = await Promise.allSettled(networks.map(({ base }) => Promise.all([
-    axios.get(`${base}/station_information.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
-    axios.get(`${base}/station_status.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal })
-  ])));
+  const infoCacheKey = `${cache.bikeShare.key}:station_info`;
+  const cachedInfo = cache.get(infoCacheKey);
+  const fetched = await Promise.allSettled(networks.map(async ({ base, network }) => {
+    const infoPromise = cachedInfo?.[network]
+      ? Promise.resolve(cachedInfo[network])
+      : axios.get(`${base}/station_information.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal })
+          .then(res => parseJsonResponse(res.data)?.data?.stations || []);
+    const statusPromise = axios.get(`${base}/station_status.json`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal })
+      .then(res => parseJsonResponse(res.data)?.data?.stations || []);
+    return Promise.all([infoPromise, statusPromise]);
+  }));
   const stations = [];
   const statuses = {};
   const availableNetworks = [];
+  const nextInfoCache = cachedInfo ? { ...cachedInfo } : {};
+  let infoUpdated = false;
   fetched.forEach((res, i) => {
     if (res.status !== 'fulfilled') return;
-    const [infoRes, statusRes] = res.value;
-    const infoJson = parseJsonResponse(infoRes.data);
-    const statusJson = parseJsonResponse(statusRes.data);
-    const infoStations = infoJson?.data?.stations || [];
-    const statusStations = statusJson?.data?.stations || [];
-    if (!infoStations.length) return;
-    availableNetworks.push(networks[i].network);
+    const [infoStations, statusStations] = res.value;
+    if (!Array.isArray(infoStations) || !infoStations.length) return;
     const net = networks[i].network;
+    if (!nextInfoCache[net]) {
+      nextInfoCache[net] = infoStations;
+      infoUpdated = true;
+    }
+    availableNetworks.push(net);
     for (const s of infoStations) stations.push({ ...s, network: net });
-    for (const s of statusStations) statuses[s.station_id] = s;
+    // ネットワーク間で station_id が衝突しないよう `${net}:${station_id}` を正キーとする
+    for (const s of (Array.isArray(statusStations) ? statusStations : [])) {
+      statuses[`${net}:${s.station_id}`] = s;
+    }
   });
   const data = { stations, statuses, sources: availableNetworks };
   // 🔴 v2.58.40: キャンセル中断時・全ネットワーク取得失敗時の空結果をキャッシュしない。
-  //   従来は { sources: [] } を 30 秒キャッシュし、直後の再試行（find_nearby_stops の bike 等）まで
-  //   「データ無し」に巻き込んでいた（実測）。
   if (!signal?.aborted && availableNetworks.length > 0) {
     cache.set(cache.bikeShare.key, data, cache.bikeShare.ttl);
+    if (infoUpdated) cache.set(infoCacheKey, nextInfoCache, 3600000); // station_information は 1 時間 TTL（非永続）
   }
   return data;
 }
@@ -689,9 +700,9 @@ export async function findNearestBikeStations(stationName, userLocation = null, 
     if (!coord) return null;
     const baseLabel = (userLocation && typeof userLocation.lat === 'number') ? 'user_location' : 'station';
     const available = data.stations
-      .filter(s => { const st = data.statuses[s.station_id]; return st && st.is_renting && st.num_bikes_available > 0; })
+      .filter(s => { const st = data.statuses[`${s.network}:${s.station_id}`] || data.statuses[s.station_id]; return st && st.is_renting && st.num_bikes_available > 0; })
       .map(s => {
-        const st = data.statuses[s.station_id];
+        const st = data.statuses[`${s.network}:${s.station_id}`] || data.statuses[s.station_id];
         const name = typeof s.name === 'string' ? s.name : s.name?.ja || s.name?.[0]?.text || '?';
         return { station_id: s.station_id, name, network: s.network, distance: haversineDistance(coord.lat, coord.lon, s.lat, s.lon), bikes_available: st.num_bikes_available, docks_available: st.num_docks_available, lat: s.lat, lon: s.lon, reference: baseLabel };
       })
@@ -1549,6 +1560,26 @@ export function buildDisplayText(payload, lang) {
     }
     lines.push('');
   }
+  // ①-b ランドマーク最寄り駅変換案内・縮退/運休注意
+  if (payload.landmark_info) {
+    const li = payload.landmark_info;
+    if (li.from?.note) add(`📍 ${li.from.note}`);
+    if (li.to?.note) add(`📍 ${li.to.note}`);
+    lines.push('');
+  }
+  if (payload.degraded_mode) {
+    add(L === 'en' ? '⚠️ Degraded mode: live API information could not be fully retrieved.'
+      : L === 'zh' ? '⚠️ 降级模式：部分实时 API 信息未能获取。'
+      : '⚠️ 縮退モード：一部のリアルタイムAPI情報を取得できませんでした。');
+    lines.push('');
+  }
+  if (payload.route_operational === false && !payload.emergency_alert) {
+    add(L === 'en' ? '⚠️ Notice: this route may include suspended or disrupted lines.'
+      : L === 'zh' ? '⚠️ 注意：此路线可能包含停运或受影响的线路。'
+      : '⚠️ 注意：この経路には運転見合わせ・障害路線が含まれる可能性があります。');
+    lines.push('');
+  }
+
   // ② 留意メモ（LLM向け。ja/zh は【留意】、en は [Note] で始まる。回答に織り込ませる）
   if (typeof payload.ai_transit_advice === 'string' && payload.ai_transit_advice) {
     add(payload.ai_transit_advice);
@@ -1577,7 +1608,8 @@ export function buildDisplayText(payload, lang) {
     if (c.stations && c.stations.length) {
       for (const st of c.stations.slice(0, 8)) {
         const nm = (st.name || st.port || st.station || '');
-        const d = (st.distance_m || st.distance || '');
+        const rawD = st.distance_m ?? st.distance;
+        const d = typeof rawD === 'number' ? `${rawD}m` : (rawD || '');
         add(`・${nm}${d ? ` (${d})` : ''}`);
       }
     }
@@ -1667,6 +1699,18 @@ export function buildDisplayText(payload, lang) {
     const db = payload.destination_bike_share;
     if (db.note) add(db.note);
     if (db.recommendation) add(db.recommendation);
+    if (Array.isArray(db.stations) && db.stations.length) {
+      for (const st of db.stations.slice(0, 8)) {
+        const nm = st.name || st.port || st.station || '';
+        const rawD = st.distance_m ?? st.distance;
+        const d = typeof rawD === 'number' ? `${rawD}m` : (rawD || '');
+        const bikes = typeof st.bikes_available === 'number'
+          ? (L === 'en' ? `${st.bikes_available} bikes` : L === 'zh' ? `${st.bikes_available}辆` : `${st.bikes_available}台`)
+          : '';
+        const meta = [d, bikes].filter(Boolean).join(' / ');
+        if (nm) add(`・${nm}${meta ? ` (${meta})` : ''}`);
+      }
+    }
     if (db.caution) add(db.caution);
     lines.push('');
   }

@@ -61,9 +61,11 @@ export function normalizeOvernightTime(timeStr) {
 
 export function timeToSortMinutes(timeStr) {
   if (!timeStr) return null;
-  const m = String(timeStr).match(/^(\d{1,2}):(\d{2})$/);
+  const m = String(timeStr).match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (!m) return null;
   const h = parseInt(m[1], 10);
   const min = parseInt(m[2], 10);
+  const sec = m[3] !== undefined ? parseInt(m[3], 10) : 0;
+  if (min < 0 || min > 59 || sec < 0 || sec > 59) return null;
   return { minutes: h * 60 + min, nextDay: h >= 24 };
 }

@@ -113,8 +113,8 @@ export async function fetchAllBuses(userLang, signal = undefined) {
   const results = await Promise.allSettled(
     BUS_OPERATORS.map(op =>
       retryOnRateLimit(
-        () => axios.get(`${API_BASE_URL}/odpt:Bus`, { params: getParams(op.id), timeout: 15000, headers: DEFAULT_HTTP_HEADERS }),
-        { label: `bus/odpt:Bus:${op.id}` }
+        () => axios.get(`${API_BASE_URL}/odpt:Bus`, { params: getParams(op.id), timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+        { label: `bus/odpt:Bus:${op.id}`, signal }
       )
     )
   );
@@ -149,7 +149,7 @@ export async function fetchAllBuses(userLang, signal = undefined) {
   // （odpt:Bus リアルタイム便のレコードは merged に残したまま、停名レコードを追加マージする）
   if (okCount > 0) {
     try {
-      const { patterns } = await fetchBusGraph();
+      const { patterns } = await fetchBusGraph(signal);
       const stopMap = new Map(); // stopName -> { operator, label }
       for (const p of patterns) {
         const opMeta = BUS_OPERATORS.find(o => o.id === p.operator);
@@ -216,6 +216,18 @@ export async function fetchAllBuses(userLang, signal = undefined) {
       // #93: GTFS ZIP 解凍＋CSV パース＋SQLite 索引化（stop_times.txt は最大95万行）は専用ワーカースレッドで実行し、
       // メインスレッド（イベントループ）のブロックを回避する。
       const workerRecords = await new Promise((resolve, reject) => {
+        let settled = false;
+        const cleanup = (worker) => {
+          clearTimeout(timer);
+          if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+          worker.terminate().catch(() => {});
+        };
+        const finish = (worker, fn, val) => {
+          if (settled) return;
+          settled = true;
+          cleanup(worker);
+          fn(val);
+        };
         const worker = new _Worker(new URL('../lib/gtfs-bus-worker.mjs', import.meta.url), {
           workerData: {
             zipBuf,
@@ -234,12 +246,26 @@ export async function fetchAllBuses(userLang, signal = undefined) {
             ttlMs: cache.gtfsZip.ttl,
           }
         });
+        const onAbort = signal ? () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          finish(worker, reject, err);
+        } : null;
+        if (signal && onAbort) {
+          if (signal.aborted) { onAbort(); return; }
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+        const timer = setTimeout(() => {
+          finish(worker, reject, new Error(`GTFS worker timeout: ${src.name}`));
+        }, 30000);
         worker.once('message', (m) => {
-          worker.terminate();
-          if (m && m.error) reject(new Error(m.error));
-          else resolve((m && m.records) || []);
+          if (m && m.error) finish(worker, reject, new Error(m.error));
+          else finish(worker, resolve, (m && m.records) || []);
         });
-        worker.once('error', (e) => { worker.terminate(); reject(e); });
+        worker.once('error', (e) => finish(worker, reject, e));
+        worker.once('exit', (code) => {
+          if (!settled) finish(worker, reject, new Error(`GTFS worker exited unexpectedly (code=${code})`));
+        });
       });
       console.log(`[Bus] ${src.name}: GTFS loaded (${workerRecords.length} 停名・系統)`);
       odptBreaker.onSuccess();
@@ -321,18 +347,19 @@ export async function fetchBusGraph(signal) {
   const results = await Promise.allSettled(
     BUS_OPERATORS.map(op =>
       // 🔴 v2.58.7: 429（レート制限）時は指数バックオフでリトライする。
-      //   ODPT API は同時リクエストが多いと 429 を返すため、
-      //   そのまま失敗扱いにすると odptBreaker が OPEN になり検索系が全滅する（実測）。
       retryOnRateLimit(
-        () => axios.get(`${API_BASE_URL}/odpt:BusroutePattern`, { params: getParams(op.id), timeout: 8000, signal }),
-        { label: 'BusroutePattern' }
+        () => axios.get(`${API_BASE_URL}/odpt:BusroutePattern`, { params: getParams(op.id), timeout: 8000, headers: DEFAULT_HTTP_HEADERS, signal }),
+        { label: 'BusroutePattern', signal }
       )
     )
   );
+  let okCount = 0;
   results.forEach((res, i) => {
-    if (res.status === 'fulfilled' && Array.isArray(res.value.data)) {
+    const parsed = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
+    if (res.status === 'fulfilled' && Array.isArray(parsed)) {
+      okCount++;
       const opId = BUS_OPERATORS[i].id;
-      for (const p of res.value.data) {
+      for (const p of parsed) {
         const order = p['odpt:busstopPoleOrder'];
         if (!Array.isArray(order) || !order.length) continue;
         const stops = order
@@ -341,17 +368,17 @@ export async function fetchBusGraph(signal) {
           .filter(s => s.name);
         if (stops.length >= 2) patterns.push({ operator: opId, patternId: p['owl:sameAs'] || p['@id'], stops });
       }
-      odptBreaker.onSuccess();
-    } else {
-      odptBreaker.onFailure(res.reason || new Error('BusroutePattern fetch failed'));
     }
   });
   // 🔴 全事業者の取得に失敗した場合は空グラフをキャッシュしない（TTL中NOT_FOUND固定化を防ぐ）
-  if (results.every(r => r.status === 'rejected')) {
+  if (okCount === 0) {
+    const firstErr = results.find(r => r.status === 'rejected')?.reason || new Error('All BusroutePattern requests failed');
+    odptBreaker.onFailure(firstErr);
     const stale = cache.getStale(cache.busGraph.key);
     if (stale?.data) return stale.data;
-    throw (results[0]?.reason || new Error('All BusroutePattern requests failed'));
+    throw firstErr;
   }
+  odptBreaker.onSuccess();
   const data = { patterns };
   cache.set(cache.busGraph.key, data, cache.busGraph.ttl);
   return data;
@@ -371,14 +398,17 @@ export async function fetchBusTimetable(signal) {
     BUS_OPERATORS.map(op =>
       // 🔴 v2.58.7: 429 は指数バックオフでリトライ（上記 BusroutePattern と同じ理由）
       retryOnRateLimit(
-        () => axios.get(`${API_BASE_URL}/odpt:BusTimetable`, { params: getParams(op.id), timeout: 8000, signal }),
-        { label: 'BusTimetable' }
+        () => axios.get(`${API_BASE_URL}/odpt:BusTimetable`, { params: getParams(op.id), timeout: 8000, headers: DEFAULT_HTTP_HEADERS, signal }),
+        { label: 'BusTimetable', signal }
       )
     )
   );
+  let okCount = 0;
   results.forEach((res) => {
-    if (res.status === 'fulfilled' && Array.isArray(res.value.data)) {
-      for (const t of res.value.data) {
+    const parsed = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
+    if (res.status === 'fulfilled' && Array.isArray(parsed)) {
+      okCount++;
+      for (const t of parsed) {
         const pid = t['odpt:busroutePattern'];
         if (!pid) continue;
         const objs = t['odpt:busTimetableObject'] || [];
@@ -395,17 +425,17 @@ export async function fetchBusTimetable(signal) {
           }
         }
       }
-      odptBreaker.onSuccess();
-    } else {
-      odptBreaker.onFailure(res.reason || new Error('BusTimetable fetch failed'));
     }
   });
   // 🔴 全事業者の取得に失敗した場合は空データをキャッシュしない
-  if (results.every(r => r.status === 'rejected')) {
+  if (okCount === 0) {
+    const firstErr = results.find(r => r.status === 'rejected')?.reason || new Error('All BusTimetable requests failed');
+    odptBreaker.onFailure(firstErr);
     const stale = cache.getStale(cache.busTimetable.key);
     if (stale?.data) return stale.data;
-    throw (results[0]?.reason || new Error('All BusTimetable requests failed'));
+    throw firstErr;
   }
+  odptBreaker.onSuccess();
   const data = { nonStepByPattern, nonStepByStop };
   cache.set(cache.busTimetable.key, data, cache.busTimetable.ttl);
   return data;
@@ -485,19 +515,18 @@ export async function fetchBusstopPoleTimetables(signal) {
   const ops = BUS_OPERATORS.filter((o) => o && o.id);
   const results = await Promise.allSettled(ops.map((o) =>
     retryOnRateLimit(
-      () => axios.get(`${API_BASE_URL}/odpt:BusstopPoleTimetable`, { params: getParams(o.id), timeout: 10000, signal }),
-      { label: 'BusstopPoleTimetable' }
+      () => axios.get(`${API_BASE_URL}/odpt:BusstopPoleTimetable`, { params: getParams(o.id), timeout: 10000, headers: DEFAULT_HTTP_HEADERS, signal }),
+      { label: 'BusstopPoleTimetable', signal }
     )
   ));
   const entries = [];
+  let okCount = 0;
   results.forEach((res, idx) => {
-    if (res.status !== 'fulfilled') {
-      odptBreaker.onFailure(res.reason || new Error('BusstopPoleTimetable fetch failed'));
-      return;
-    }
+    const parsed = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
+    if (res.status !== 'fulfilled' || !Array.isArray(parsed)) return;
+    okCount++;
     const opId = ops[idx].id;
-    odptBreaker.onSuccess();
-    for (const e of res.value.data || []) {
+    for (const e of parsed) {
       const title = String(e['dc:title'] || e['odpt:note'] || '');
       const parts = title.split(':');
       const stop = parts.length >= 2 ? parts[1].trim() : '';
@@ -514,11 +543,14 @@ export async function fetchBusstopPoleTimetables(signal) {
       });
     }
   });
-  if (results.every((r) => r.status === 'rejected')) {
+  if (okCount === 0) {
+    const firstErr = results.find((r) => r.status === 'rejected')?.reason || new Error('BusstopPoleTimetable fetch failed');
+    odptBreaker.onFailure(firstErr);
     const stale = cache.getStale(cache.busPoleTimetable.key);
     if (stale?.data) return stale.data;
     return [];
   }
+  odptBreaker.onSuccess();
   cache.set(cache.busPoleTimetable.key, entries, cache.busPoleTimetable.ttl);
   return entries;
 }
@@ -543,38 +575,38 @@ export async function fetchBusStopGeo(signal) {
       )
     )
   );
+  let busOkCount = 0;
   results.forEach((res) => {
     const parsedPoles = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
     if (res.status === 'fulfilled' && Array.isArray(parsedPoles)) {
+      busOkCount++;
       for (const p of parsedPoles) {
-        const name = normalizeBusStop(getDisplayBusstopName(p));
+        const baseName = normalizeBusStop(getDisplayBusstopName(p));
         const lat = p['geo:lat'], lon = p['geo:long'];
-        if (name && typeof lat === 'number' && typeof lon === 'number') {
-          // 重複時は最初のものを保持（同一バス停は複数路線で出現しうる）
-          if (!map[name]) map[name] = { lat, lon, operator: opIdOf(p) };
-          // 🔴 v2.58.30 (#121): 近傍検索向けの付加情報を蓄積する。
-          //   poles=同名停留所のポール数（道路を挟んだ複数乗り場の目安）、
-          //   patterns=停車系統数（odpt:busroutePattern のユニーク件数）、
-          //   titleEn=ODPT 公式英語名（無い停留所は空文字のまま）。
-          map[name].poles = (map[name].poles || 0) + 1;
-          const pats = patternsByStop.get(name) || new Set();
+        const opId = opIdOf(p);
+        if (baseName && typeof lat === 'number' && typeof lon === 'number') {
+          let key = baseName;
+          // 別事業者の同名バス停が 500m 以上離れている場合は別エリアとして独立エントリで保持する
+          if (map[key] && map[key].operator !== opId && haversineM(map[key].lat, map[key].lon, lat, lon) >= 500) {
+            const opMeta = BUS_OPERATORS.find(o => o.id === opId);
+            const suffix = opMeta?.label || opId;
+            if (suffix) key = `${baseName}（${suffix}）`;
+          }
+          if (!map[key]) map[key] = { lat, lon, operator: opId };
+          map[key].poles = (map[key].poles || 0) + 1;
+          const pats = patternsByStop.get(key) || new Set();
           for (const r of (p['odpt:busroutePattern'] || [])) {
             if (r) pats.add(String(r));
           }
-          patternsByStop.set(name, pats);
-          if (map[name].titleEn === undefined) {
+          patternsByStop.set(key, pats);
+          if (map[key].titleEn === undefined) {
             const en = (p['title'] && typeof p['title'] === 'object') ? p['title'].en : '';
-            map[name].titleEn = typeof en === 'string' ? en : '';
-            //   kana=公式の読み（odpt:kana）。英語名が無い停留所は
-            //   「読みだけを取り、ローマ字化は自前で行う」（§6e の正規手順）ための素材。
+            map[key].titleEn = typeof en === 'string' ? en : '';
             const kana = p['odpt:kana'];
-            map[name].kana = typeof kana === 'string' ? kana : '';
+            map[key].kana = typeof kana === 'string' ? kana : '';
           }
         }
       }
-      odptBreaker.onSuccess();
-    } else {
-      odptBreaker.onFailure(res.reason || new Error('BusstopPole fetch failed'));
     }
   });
   // 🔴 v2.58.30 (#121): 集計した系統数を停留所マップへ反映する（0 のままも保持し、未集計と区別）
@@ -582,10 +614,12 @@ export async function fetchBusStopGeo(signal) {
     if (map[name]) map[name].patterns = pats.size;
   }
   // 🔴 全滅時は空mapを返すがキャッシュはしない（TTL中の縮退固定化を防ぐ）
-  if (!results.every(r => r.status === 'rejected')) {
+  if (busOkCount > 0) {
+    odptBreaker.onSuccess();
     cache.set(cache.busStopGeo.key, map, cache.busStopGeo.ttl);
     return map;
   }
+  odptBreaker.onFailure(results.find(r => r.status === 'rejected')?.reason || new Error('All BusstopPole requests failed'));
   const stale = cache.getStale(cache.busStopGeo.key);
   return stale?.data || map;
 }
@@ -607,9 +641,11 @@ export async function fetchStationGeo(signal) {
       )
     )
   );
+  let stOkCount = 0;
   results.forEach((res) => {
     const parsedStations = res.status === 'fulfilled' ? parseJsonResponse(res.value.data) : null;
     if (res.status === 'fulfilled' && Array.isArray(parsedStations)) {
+      stOkCount++;
       for (const s of parsedStations) {
         const name = normalizeStationName(s['dc:title'] || s['odpt:stationTitle'] || '');
         const lat = s['geo:lat'], lon = s['geo:long'];
@@ -620,17 +656,19 @@ export async function fetchStationGeo(signal) {
     }
   });
   // 🔴 全滅時は空mapを返すがキャッシュはしない（TTL中の縮退固定化を防ぐ）
-  if (!results.every(r => r.status === 'rejected')) {
+  if (stOkCount > 0) {
+    odptBreaker.onSuccess();
     cache.set(cache.stationGeo.key, map, cache.stationGeo.ttl);
     return map;
   }
+  odptBreaker.onFailure(results.find(r => r.status === 'rejected')?.reason || new Error('All StationGeo requests failed'));
   const stale = cache.getStale(cache.stationGeo.key);
   return stale?.data || map;
 }
 
-export async function fetchBusStopStationLinks(thresholdM = 500, signal = undefined) {
+export async function fetchBusStopStationLinks(thresholdM = 500, signal = undefined, stationGeoOverride = null) {
   const busGeo = await fetchBusStopGeo(signal);
-  const stGeo = await fetchStationGeo(signal);
+  const stGeo = stationGeoOverride || await fetchStationGeo(signal);
   const links = {}; // バス停名 -> 駅名
   for (const [bName, b] of Object.entries(busGeo)) {
     let best = null, bestD = Infinity;
@@ -738,9 +776,9 @@ export function findBusSegment(busGraph, a, b, nonStepByPattern, nonStepByStop) 
     p.stops.some((s, idx) => idx < p.stops.length - 1 && normalizeBusStop(s) === a && normalizeBusStop(p.stops[idx + 1]) === b)
   );
   if (!via) return null;
-  const stops = via.stops.map(s => normalizeBusStop(s));
   const nonStepMap = nonStepByPattern[via.patternId] || {};
-  const nonStep = stops.every(s => {
+  // 乗車区間 [a, b] の停留所のみを評価する（系統末端の欠損で全区間 false になるのを防止）
+  const nonStep = [a, b].every(s => {
     let v = nonStepMap[s];
     if (v === undefined && nonStepByStop) v = nonStepByStop[s];
     return v === true;
@@ -868,11 +906,38 @@ export function buildSegmentsFromPath(nodePath, edgePath, adj, busGraph, nonStep
       // end はコミュニティバス区間の終点ノードであり、後続エッジ edgePath[end] の始点（#136）
       i = end;
     } else {
-      // bus区間
+      // bus区間: 同一系統（patternId）で連続する通常バスエッジは 1 セグメントへ結合する
       const busSeg = findBusSegment(busGraph, a, b, nonStepByPattern, nonStepByStop);
       if (busSeg) {
-        segments.push({ mode: 'bus', ...busSeg });
-        i++;
+        const mergedStops = [a, b];
+        let end = i + 1;
+        while (end < nodePath.length - 1 && (edgePath?.[end]?.type || 'bus') === 'bus') {
+          const nextA = nodePath[end];
+          const nextB = nodePath[end + 1];
+          const nextSeg = findBusSegment(busGraph, nextA, nextB, nonStepByPattern, nonStepByStop);
+          if (nextSeg && nextSeg.patternId === busSeg.patternId && nextSeg.operator === busSeg.operator) {
+            mergedStops.push(nextB);
+            end++;
+          } else {
+            break;
+          }
+        }
+        const nonStepMap = nonStepByPattern[busSeg.patternId] || {};
+        const allNonStep = mergedStops.every(s => {
+          let v = nonStepMap[s];
+          if (v === undefined && nonStepByStop) v = nonStepByStop[s];
+          return v === true;
+        });
+        segments.push({
+          mode: 'bus',
+          operator: busSeg.operator,
+          patternId: busSeg.patternId,
+          fromStop: mergedStops[0],
+          toStop: mergedStops[mergedStops.length - 1],
+          stops: mergedStops,
+          non_step_bus: allNonStep
+        });
+        i = end;
       } else {
         segments.push({ mode: 'bus', fromStop: a, toStop: b, stops: [a, b], non_step_bus: null });
         i++;
@@ -919,16 +984,20 @@ export async function searchBusTransfer(fromInput, toInput, vehiclePref, externa
   const signal = externalSignal ? AbortSignal.any([abortController.signal, externalSignal]) : abortController.signal;
   const abortTimer = setTimeout(() => abortController.abort(new Error('bus transfer fetch timeout')), BUS_TRANSFER_FETCH_TIMEOUT_MS);
   try {
-    const withTimeout = (p, label) => Promise.race([
-      p,
-      new Promise((_, rej) => setTimeout(() => rej(new Error(`bus transfer fetch timeout: ${label}`)), BUS_TRANSFER_FETCH_TIMEOUT_MS))
-    ]);
-    [graphData, ttData, links, stationGeoMap] = await Promise.all([
+    const withTimeout = (p, label) => {
+      let timer;
+      const timeoutP = new Promise((_, rej) => {
+        timer = setTimeout(() => rej(new Error(`bus transfer fetch timeout: ${label}`)), BUS_TRANSFER_FETCH_TIMEOUT_MS);
+      });
+      return Promise.race([p, timeoutP]).finally(() => clearTimeout(timer));
+    };
+    const stationGeoPromise = withTimeout(fetchStationGeo(signal), 'StationGeo');
+    [graphData, ttData, stationGeoMap] = await Promise.all([
       withTimeout(fetchBusGraph(signal), 'BusroutePattern'),
       withTimeout(fetchBusTimetable(signal), 'BusTimetable'),
-      withTimeout(fetchBusStopStationLinks(500, signal), 'BusstopStationLinks'),
-      withTimeout(fetchStationGeo(signal), 'StationGeo')
+      stationGeoPromise
     ]);
+    links = await withTimeout(fetchBusStopStationLinks(500, signal, stationGeoMap), 'BusstopStationLinks');
   } catch (timeoutErr) {
     // 外部キャンセルは「タイムアウトで空データ」にせず、呼び出し側へ伝える
     if (externalSignal?.aborted) {
@@ -1623,7 +1692,7 @@ export async function searchBus(args, ctx = {}) {
             : userLang === 'zh' ? '相近的公交站名' : '類似する近隣のバス停';
           const localized = cands.slice(0, 5)
             .map(c => getDisplayStationName(c.k, userLang))
-            .filter(s => userLang === 'ja' || !/[\u3040-\u30ff\u3400-\u9fff]/.test(s));
+            .filter(s => userLang === 'ja' || (userLang === 'zh' ? !/[\u3040-\u30ff]/.test(s) : !/[\u3040-\u30ff\u3400-\u9fff]/.test(s)));
           nearbySuggestions = localized.length ? { note: label, stops: localized } : undefined;
         }
       }
@@ -1633,8 +1702,10 @@ export async function searchBus(args, ctx = {}) {
     let stopTimetable;
     // 🔴 v2.58.40: 標柱時刻表（ODPT）はブレーカー OPEN 中は取得しない（ハードコード検索を OPEN 中に ODPT へ繋げない）。
     if (matched.length > 0 && odptBreaker.canExecute()) {
+      const poleCached = cache.get(cache.busPoleTimetable.key);
+      if (poleCached) odptBreaker.releaseHalfOpenProbe();
       try {
-        const poleEntries = await fetchBusstopPoleTimetables(signal);
+        const poleEntries = poleCached || await fetchBusstopPoleTimetables(signal);
         const stopKey = (resolvedBusstop || busstopName).replace(/(停留所|バス停|駅)$/, '');
         const filtered = poleEntries.filter((e) => e.stop.includes(stopKey) || (stopKey.length >= 2 && stopKey.includes(e.stop)));
         if (filtered.length) {

@@ -58,6 +58,8 @@ const LOAN_WORDS = {
   'ヒルズ': 'hills', 'ひるず': 'hills',
   'センター': 'center', 'せんたー': 'center',
   'タワー': 'tower', 'たわー': 'tower',
+  // 長い複合語を短い部分語（'シティ'/'してぃ'）より先に評価する
+  'リバーシティ': 'rivercity', 'りばしてぃ': 'rivercity',
   'シティ': 'city', 'してぃ': 'city',
   'パーク': 'park', 'ぱーく': 'park',
   'スクエア': 'square', 'すくえあ': 'square',
@@ -86,7 +88,6 @@ const LOAN_WORDS = {
   'マリナーズ': 'mariners', 'まりなーず': 'mariners',
   'フェリー': 'ferry', 'ふぇりー': 'ferry',
   '埠頭': 'futou', 'ふとう': 'futou',
-  'リバーシティ': 'rivercity', 'りばしてぃ': 'rivercity',
   'ディズニーランド': 'disneyland', 'でぃずにーらんど': 'disneyland',
   'ディズニーシー': 'disneysea', 'でぃずにーしー': 'disneysea',
   'ベイサイド': 'bayside', 'べいさいど': 'bayside',
@@ -149,8 +150,8 @@ export function canonRomei(r) {
     .toLowerCase().replace(/[^a-z0-9]/g, '');
   s = s.replace(/tsu/g, 'tu').replace(/ti/g, 'chi').replace(/du/g, 'zu')
     .replace(/di/g, 'ji').replace(/(?<![cs])hu/g, 'fu').replace(/si/g, 'shi').replace(/zi/g, 'ji');
-  s = s.replace(/mb/g, 'n').replace(/mm/g, 'n').replace(/mp/g, 'n')
-    .replace(/nb/g, 'n').replace(/nm/g, 'n').replace(/np/g, 'n');
+  // 撥音 m→n 化（後続子音 b/m/p は消さずに保持する）
+  s = s.replace(/mb/g, 'nb').replace(/mm/g, 'nm').replace(/mp/g, 'np');
   s = s.replace(/ou+/g, 'o').replace(/oo+/g, 'o').replace(/uu+/g, 'u')
     .replace(/aa+/g, 'a').replace(/ii+/g, 'i').replace(/ee+/g, 'e');
   return s;

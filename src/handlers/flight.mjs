@@ -167,23 +167,32 @@ export async function fetchFlightsOdp(params, signal = null) {
   const isDep = params.direction === 'departure';
   const type = isDep ? 'odpt:FlightInformationDeparture' : 'odpt:FlightInformationArrival';
   const { q } = buildOdpFlightQuery(params, API_KEY);
-  const url = `${API_BASE_URL}/${type}?${new URLSearchParams(q).toString()}`;
-  const cacheKey = cache.flightData.key + ':odp:' + url;
+  // キャッシュキーに API キー（acl:consumerKey）を含めない
+  const keyParams = { ...q };
+  delete keyParams['acl:consumerKey'];
+  const cacheKey = `${cache.flightData.key}:odp:${type}?${new URLSearchParams(keyParams).toString()}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
+  if (!odptBreaker.canExecute()) {
+    const err = new Error('ODPT API is currently unavailable (circuit breaker OPEN)');
+    err.code = 'CIRCUIT_BREAKER_OPEN';
+    throw err;
+  }
   try {
     // 🔴 v2.58.7: 429（レート制限）は指数バックオフでリトライする。
-    //   ODPT への累計リクエスト数が増える probe 実行中は flight まで 429 を受けることがあり、
-    //   そのまま失敗すると search_flight が FAIL になっていた（実測）。
     const res = await retryOnRateLimit(
       () => axios.get(`${API_BASE_URL}/${type}`, { params: q, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
       { label: `flight/${type}`, signal }
     );
     const parsed = parseJsonResponse(res.data);
     const data = Array.isArray(parsed) ? parsed : [];
+    odptBreaker.onSuccess();
     cache.set(cacheKey, data, cache.flightData.ttl);
     return data;
   } catch (err) {
+    if (!(signal?.aborted || err?.name === 'AbortError' || err?.name === 'CanceledError')) {
+      odptBreaker.onFailure(err);
+    }
     console.warn('ODPT flight error:', redactApiSecrets(err.message));
     throw err;
   }
@@ -191,8 +200,11 @@ export async function fetchFlightsOdp(params, signal = null) {
 
 export async function fetchFlights(params, signal = null) {
   if (!FLIGHT_API_KEY) return null;
-  const buildQuery = (p) => {
-    const qs = new URLSearchParams({ access_key: FLIGHT_API_KEY, limit: String(p.limit || 20) });
+  const buildQuery = (p, includeKey = true) => {
+    const init = includeKey
+      ? { access_key: FLIGHT_API_KEY, limit: String(p.limit || 20) }
+      : { limit: String(p.limit || 20) };
+    const qs = new URLSearchParams(init);
     if (p.flight_iata) qs.set('flight_iata', p.flight_iata);
     if (p.arr_iata) qs.set('arr_iata', p.arr_iata);
     else if (p.dep_iata) qs.set('dep_iata', p.dep_iata);
@@ -201,8 +213,9 @@ export async function fetchFlights(params, signal = null) {
     if (p.airline_iata) qs.set('airline_iata', p.airline_iata);
     return qs.toString();
   };
-  const url = `${FLIGHT_API_BASE}/flights?${buildQuery(params)}`;
-  const cacheKey = cache.flightData.key + ':' + url;
+  const url = `${FLIGHT_API_BASE}/flights?${buildQuery(params, true)}`;
+  // キャッシュキーに API キー（access_key）を含めない
+  const cacheKey = `${cache.flightData.key}:av:${buildQuery(params, false)}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const hasRestrictedParams = !!(params.flight_status || params.flight_date || params.airline_iata);
@@ -397,6 +410,8 @@ export async function searchFlight(args, ctx = {}) {
     if ((!flights || flights.length === 0) && FLIGHT_API_KEY) {
       try {
         flights = await fetchAviation(flightParams, signal);
+        // フォールバックの AviationStack が正常応答した場合は前段 ODPT のエラーをクリアする
+        flightApiError = null;
         if (iata && Array.isArray(flights)) flights = filterFlightsByAirport(flights, iata, direction);
         if (flights && flights.length) dataSource = 'aviationstack';
       } catch (error) {

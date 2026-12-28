@@ -51,13 +51,26 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }
 
-function resolveActiveServiceIds(calendarRows, calendarDatesMap, options = {}) {
+export function formatGtfsDepartureHHMM(dep) {
+  const m = String(dep ?? '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!m) return String(dep ?? '').slice(0, 5);
+  return `${m[1].padStart(2, '0')}:${m[2]}`;
+}
+
+function departureSortKey(hhmm) {
+  const m = String(hhmm).match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return Number.MAX_SAFE_INTEGER;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+export function resolveActiveServiceIds(calendarRows, calendarDatesMap, options = {}) {
   const active = new Set();
   const dateStr = options?.date || getJstDateStr();
   if (!dateStr || !validateFlightDate(dateStr)) return active;
   const compact = dateStr.replace(/-/g, '');
-  const hasScheduleMeta = (calendarRows && calendarRows.length > 0) || (calendarDatesMap && calendarDatesMap.size > 0);
-  if (!hasScheduleMeta) return active;
+  const hasCalendar = Array.isArray(calendarRows) && calendarRows.length > 0;
+  const hasCalendarDates = calendarDatesMap instanceof Map && calendarDatesMap.size > 0;
+  if (!hasCalendar && !hasCalendarDates) return active;
 
   const explicitCalendar = options?.calendar || null;
   if (explicitCalendar === 'Weekday' || explicitCalendar === 'SaturdayHoliday') {
@@ -66,8 +79,15 @@ function resolveActiveServiceIds(calendarRows, calendarDatesMap, options = {}) {
       if (row.end_date && compact > row.end_date) continue;
       const isWd = Boolean(row.days.monday || row.days.tuesday || row.days.wednesday || row.days.thursday || row.days.friday);
       const isWe = Boolean(row.days.saturday || row.days.sunday);
-      if (explicitCalendar === 'Weekday' && isWd && !isWe) active.add(row.service_id);
-      if (explicitCalendar === 'SaturdayHoliday' && isWe && !isWd) active.add(row.service_id);
+      // 毎日運行便（isWd && isWe）も両カレンダーに含める
+      if (explicitCalendar === 'Weekday' && isWd) active.add(row.service_id);
+      if (explicitCalendar === 'SaturdayHoliday' && isWe) active.add(row.service_id);
+    }
+    if (!hasCalendar && hasCalendarDates) {
+      const exceptions = calendarDatesMap.get(compact) || [];
+      for (const ex of exceptions) {
+        if (ex.exception_type === '1') active.add(ex.service_id);
+      }
     }
     return active;
   }
@@ -78,7 +98,7 @@ function resolveActiveServiceIds(calendarRows, calendarDatesMap, options = {}) {
     if (row.end_date && compact > row.end_date) continue;
     if (row.days[dayKey]) active.add(row.service_id);
   }
-  const exceptions = calendarDatesMap instanceof Map ? (calendarDatesMap.get(compact) || []) : [];
+  const exceptions = hasCalendarDates ? (calendarDatesMap.get(compact) || []) : [];
   for (const ex of exceptions) {
     if (ex.exception_type === '1') active.add(ex.service_id);
     else if (ex.exception_type === '2') active.delete(ex.service_id);
@@ -222,6 +242,16 @@ export class GtfsSqliteIndex {
       label: 'gtfs-index',
       env,
     });
+    this._stmtCache = new Map();
+  }
+
+  _stmt(sql) {
+    let s = this._stmtCache.get(sql);
+    if (!s) {
+      s = this._handle.db.prepare(sql);
+      this._stmtCache.set(sql, s);
+    }
+    return s;
   }
 
   get enabled() {
@@ -235,7 +265,7 @@ export class GtfsSqliteIndex {
   getFeedMeta(feedId) {
     if (!this._handle || !feedId) return null;
     try {
-      const row = this._handle.db.prepare('SELECT * FROM gtfs_feeds WHERE feed_id = ?').get(feedId);
+      const row = this._stmt('SELECT * FROM gtfs_feeds WHERE feed_id = ?').get(feedId);
       return toPlainRow(row);
     } catch {
       return null;
@@ -680,7 +710,7 @@ export class GtfsSqliteIndex {
       const activeServiceIds = resolveActiveServiceIds(calendarRows, calendarDatesMap, { date, calendar });
       if (!activeServiceIds.size) return { hit: true, stale, lines: null };
 
-      const rows = this._handle.db.prepare(`
+      const rows = this._stmt(`
         SELECT st.departure_time, t.route_id, t.service_id, t.headsign, COALESCE(r.long_name, t.route_id) AS railway_name
         FROM gtfs_stops s
         JOIN gtfs_stop_times st ON st.feed_id = s.feed_id AND st.stop_id = s.stop_id
@@ -697,14 +727,14 @@ export class GtfsSqliteIndex {
         const dest = r.headsign || '';
         const gk = `${routeName}|${dest}`;
         if (!byGroup[gk]) byGroup[gk] = { railway: routeName, destination: dest, times: [] };
-        byGroup[gk].times.push(String(r.departure_time).slice(0, 5));
+        byGroup[gk].times.push(formatGtfsDepartureHHMM(r.departure_time));
       }
 
       const lines = Object.values(byGroup)
         .map((l) => ({
           railway: l.railway,
           destination: l.destination,
-          departure_time: [...new Set(l.times)].sort().join(', '),
+          departure_time: [...new Set(l.times)].sort((a, b) => departureSortKey(a) - departureSortKey(b) || a.localeCompare(b)).join(', '),
         }))
         .sort((a, b) => a.railway.localeCompare(b.railway, 'ja') || a.destination.localeCompare(b.destination, 'ja'));
 
@@ -764,6 +794,7 @@ export class GtfsSqliteIndex {
     if (!this._handle) return;
     const h = this._handle;
     this._handle = null;
+    this._stmtCache.clear();
     h.close();
   }
 }
@@ -780,5 +811,8 @@ export function getGtfsSqliteIndex() {
   }
   _singletonPath = resolved;
   _singleton = new GtfsSqliteIndex({ dbPath: resolved });
+  if (_singleton.enabled && resolved && resolved !== ':memory:') {
+    _singleton.sweepExpiredFeeds();
+  }
   return _singleton;
 }

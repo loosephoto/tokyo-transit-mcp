@@ -2,7 +2,7 @@
 export function parseCsvRecords(content) {
   const records = [];
   let row = [], field = '', quoted = false;
-  const text = String(content || '');
+  const text = String(content || '').replace(/^\uFEFF/, '');
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quoted) {

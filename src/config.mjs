@@ -20,7 +20,7 @@ console.debug = console.info = console.log;
 // APIキーはMCPクライアントのenvではなく、プロジェクトルートの.envだけから読み込む。
 // MCPクライアントの起動時カレントディレクトリに依存しないよう、src/config.mjs基準で解決する。
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
-const { parsed: envConfig, error: envConfigError } = loadDotenv({ path: envPath });
+const { parsed: envConfig, error: envConfigError } = loadDotenv({ path: envPath, quiet: true });
 
 const API_BASE_URL = 'https://api.odpt.org/api/v4';
 const API_KEY = envConfig?.ODPT_API_KEY;
@@ -302,6 +302,18 @@ const CACHE_MAX_ENTRIES = 2000; // メモリリーク防止: 上限を超えた�
 const _sqliteKv = new SqliteKvCache({
   dbPath: resolveDefaultDbPath('transit-cache.sqlite', 'TOKYO_TRANSIT_CACHE_DB'),
 });
+let _shutdownRegistered = false;
+function registerCacheShutdown() {
+  if (_shutdownRegistered) return;
+  _shutdownRegistered = true;
+  const closeOnce = () => {
+    try { _sqliteKv.close(); } catch { /* ignore */ }
+  };
+  process.once('exit', closeOnce);
+  process.once('SIGINT', () => { closeOnce(); process.exit(130); });
+  process.once('SIGTERM', () => { closeOnce(); process.exit(143); });
+}
+registerCacheShutdown();
 
 class SyncedCacheMap extends Map {
   deleteMemoryOnly(key) {
@@ -350,7 +362,10 @@ const cache = {
   set(key, data, ttlMs) {
     // #93: 上限超過時は最古エントリ（挿入順の先頭）を O(1) で逐出（LRU近似）。
     // 従来は Object.entries の O(N) 全走査で最古を探していた。
-    if (!this._store.has(key) && this._store.size >= CACHE_MAX_ENTRIES) {
+    if (this._store.has(key)) {
+      // 既存キー更新時も末尾へ移動し、真の LRU 順を保つ。
+      this._store.deleteMemoryOnly(key);
+    } else if (this._store.size >= CACHE_MAX_ENTRIES) {
       const oldestKey = this._store.keys().next().value;
       if (oldestKey !== undefined) this._store.deleteMemoryOnly(oldestKey);
     }

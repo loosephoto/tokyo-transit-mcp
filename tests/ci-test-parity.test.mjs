@@ -39,6 +39,16 @@ eq(inCi.includes('tests/json-api-hardening.test.mjs'), 'json-api-hardening が C
 const missingFiles = [...new Set([...inPackage, ...inCi])].filter((f) => !fs.existsSync(path.join(root, f)));
 eq(missingFiles.length === 0, '列挙されたテストファイルが実在する', missingFiles.join(', '));
 
+// tests/ 配下の実ファイルがすべて package.json と CI に登録されていること（新規追加時の登録漏れ防止）
+const onDisk = fs.readdirSync(path.join(root, 'tests'))
+  .filter((f) => f.endsWith('.test.mjs'))
+  .map((f) => `tests/${f}`)
+  .sort();
+const unregisteredInPackage = onDisk.filter((f) => !inPackage.includes(f));
+const unregisteredInCi = onDisk.filter((f) => !inCi.includes(f));
+eq(unregisteredInPackage.length === 0, 'tests/ 配下の全テストが package.json に登録されている', unregisteredInPackage.join(', '));
+eq(unregisteredInCi.length === 0, 'tests/ 配下の全テストが CI に登録されている', unregisteredInCi.join(', '));
+
 // このテスト自身が両方に載っていること（自分が実行されない状態を検出）
 eq(inPackage.includes('tests/ci-test-parity.test.mjs') && inCi.includes('tests/ci-test-parity.test.mjs'),
   'この突合テスト自身が両方に登録されている');

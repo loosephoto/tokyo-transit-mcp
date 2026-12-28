@@ -7,7 +7,7 @@
 import { fetchGtfsZipBuffer } from './gtfs.mjs';
 import { parseCsvRecords } from './csv.mjs';
 import { getJstDateStr, validateFlightDate } from './time.mjs';
-import { getGtfsSqliteIndex, sha256Hex } from './gtfs-sqlite.mjs';
+import { getGtfsSqliteIndex, sha256Hex, resolveActiveServiceIds, formatGtfsDepartureHHMM } from './gtfs-sqlite.mjs';
 
 const TOEI_TRAIN_GTFS_URL = 'https://api.odpt.org/api/v4/files/Toei/data/Toei-Train-GTFS.zip';
 const TOEI_GTFS_TTL = 6 * 60 * 60 * 1000; // 6時間キャッシュ
@@ -124,42 +124,11 @@ export function parseToeiGtfsRecords({ stops = [], routes = [], trips = [], stop
 }
 
 /**
- * #129: 指定日・カレンダー種別で有効な GTFS service_id の集合を返す。
+ * #129: 指定日・カレンダー種別で有効な GTFS service_id の集合を返す（gtfs-sqlite.mjs と共通化）。
  * 指定日に有効か確認できない場合は空 Set を返し、確定ダイヤとして誤表示しない。
  */
 export function resolveActiveGtfsServiceIds(calendarRows = [], calendarDatesMap = new Map(), options = {}) {
-  const active = new Set();
-  const dateStr = options?.date || getJstDateStr();
-  if (!dateStr || !validateFlightDate(dateStr)) return active;
-  const compact = dateStr.replace(/-/g, '');
-  const hasScheduleMeta = (calendarRows && calendarRows.length > 0) || (calendarDatesMap && calendarDatesMap.size > 0);
-  if (!hasScheduleMeta) return active;
-
-  const explicitCalendar = options?.calendar || null;
-  if (explicitCalendar === 'Weekday' || explicitCalendar === 'SaturdayHoliday') {
-    for (const row of (calendarRows || [])) {
-      if (row.start_date && compact < row.start_date) continue;
-      if (row.end_date && compact > row.end_date) continue;
-      const isWd = row.days.monday || row.days.tuesday || row.days.wednesday || row.days.thursday || row.days.friday;
-      const isWe = row.days.saturday || row.days.sunday;
-      if (explicitCalendar === 'Weekday' && isWd && !isWe) active.add(row.service_id);
-      if (explicitCalendar === 'SaturdayHoliday' && isWe && !isWd) active.add(row.service_id);
-    }
-    return active;
-  }
-
-  const dayKey = DAY_COLUMNS[new Date(`${dateStr}T12:00:00Z`).getUTCDay()];
-  for (const row of (calendarRows || [])) {
-    if (row.start_date && compact < row.start_date) continue;
-    if (row.end_date && compact > row.end_date) continue;
-    if (row.days[dayKey]) active.add(row.service_id);
-  }
-  const exceptions = calendarDatesMap instanceof Map ? (calendarDatesMap.get(compact) || []) : [];
-  for (const ex of exceptions) {
-    if (ex.exception_type === '1') active.add(ex.service_id);
-    else if (ex.exception_type === '2') active.delete(ex.service_id);
-  }
-  return active;
+  return resolveActiveServiceIds(calendarRows, calendarDatesMap, options);
 }
 
 async function loadToeiTrainGtfs() {
@@ -191,12 +160,20 @@ export function buildToeiGtfsStationTimetable(g, stationName, options = {}) {
       const dest = info.headsign || '';
       const gk = `${routeName}|${dest}`;
       if (!byGroup[gk]) byGroup[gk] = { railway: routeName, destination: dest, times: [] };
-      byGroup[gk].times.push(departure.slice(0, 5)); // "HH:MM:SS" -> "HH:MM"
+      byGroup[gk].times.push(formatGtfsDepartureHHMM(departure));
     }
   }
 
+  const toMin = (hhmm) => {
+    const m = String(hhmm).match(/^(\d{1,2}):(\d{2})$/);
+    return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : Number.MAX_SAFE_INTEGER;
+  };
   const lines = Object.values(byGroup)
-    .map(l => ({ railway: l.railway, destination: l.destination, departure_time: [...new Set(l.times)].sort().join(', ') }))
+    .map(l => ({
+      railway: l.railway,
+      destination: l.destination,
+      departure_time: [...new Set(l.times)].sort((a, b) => toMin(a) - toMin(b) || a.localeCompare(b)).join(', ')
+    }))
     .sort((a, b) => a.railway.localeCompare(b.railway, 'ja') || a.destination.localeCompare(b.destination, 'ja'));
   return lines.length ? lines : null;
 }

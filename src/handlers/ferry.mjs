@@ -25,7 +25,6 @@ export async function fetchFerryData(signal = undefined) {
   //   そのまま走り ODPT へ HTTP 4 回発火していた（実測）。OPEN 中は実ソースを continue する。
   const skipLive = !odptBreaker.canExecute();
   if (skipLive) {
-    odptBreaker.releaseHalfOpenProbe();
     console.log('[Ferry] ODPT breaker OPEN — skip live GTFS, use hardcoded fallback');
   }
   const AdmZip = (await import('adm-zip')).default;
@@ -236,6 +235,9 @@ export function isActiveTsunamiWarning(kind) {
 export async function fetchJmaTsunamiSafety() {
   const cached = cache.get(cache.jmaTsunami.key);
   if (cached) return cached;
+  if (!jmaBreaker.canExecute()) {
+    return { available: false, active: false, areas: [], source: 'JMA Tsunami Information', error: 'JMA circuit breaker OPEN' };
+  }
   try {
     const listRes = await axios.get(JMA_TSUNAMI_LIST_URL, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
     const parsedList = parseJsonResponse(listRes.data);
@@ -245,6 +247,7 @@ export async function fetchJmaTsunamiSafety() {
     if (!latest?.json) {
       const none = { available: true, active: false, areas: [], source: 'JMA Tsunami Information', updated_at: null };
       cache.set(cache.jmaTsunami.key, none, cache.jmaTsunami.ttl);
+      jmaBreaker.onSuccess();
       return none;
     }
     const detailRes = await axios.get(`${JMA_TSUNAMI_DETAIL_BASE_URL}${latest.json}`, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
@@ -274,8 +277,10 @@ export async function fetchJmaTsunamiSafety() {
       detail_url: `${JMA_TSUNAMI_DETAIL_BASE_URL}${latest.json}`
     };
     cache.set(cache.jmaTsunami.key, result, cache.jmaTsunami.ttl);
+    jmaBreaker.onSuccess();
     return result;
   } catch (error) {
+    jmaBreaker.onFailure(error);
     // 安全判定APIの一時障害は航路そのものを「安全」と断定しない。
     return { available: false, active: false, areas: [], source: 'JMA Tsunami Information', error: error.message };
   }
@@ -496,16 +501,16 @@ export async function searchFerry(args, ctx = {}) {
     // 正規化後の名前でも部分一致させる（中黒・スペース・suffix の揺れに対応）
     const fromPortNorm = fromPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
     const toPortNorm = toPort.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
-    const fromStop = data.stops.find(s => {
-      const sn = s.stop_name;
-      const snNorm = sn.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
-      return sn.includes(fromPort) || fromPort.includes(sn) || snNorm.includes(fromPortNorm) || fromPortNorm.includes(snNorm);
-    });
-    const toStop = data.stops.find(s => {
-      const sn = s.stop_name;
-      const snNorm = sn.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
-      return sn.includes(toPort) || toPort.includes(sn) || snNorm.includes(toPortNorm) || toPortNorm.includes(snNorm);
-    });
+    const matchStop = (port, portNorm) => {
+      if (!portNorm) return null; // 「港」「桟橋」等サフィックスのみの入力で先頭港に誤マッチしない
+      return data.stops.find(s => {
+        const sn = s.stop_name;
+        const snNorm = sn.replace(/[・\s()（）]/g, '').replace(/(桟橋|ピア|码头|港|ターミナル)$/g, '');
+        return sn.includes(port) || port.includes(sn) || (snNorm && (snNorm.includes(portNorm) || portNorm.includes(snNorm)));
+      }) || null;
+    };
+    const fromStop = matchStop(fromPort, fromPortNorm);
+    const toStop = matchStop(toPort, toPortNorm);
     if (!fromStop || !toStop) {
       const errMsg = userLang === 'en' ? 'Port not found. Please check list_ferry_ports for available ports.' :
                      userLang === 'zh' ? '未找到港口，请在 list_ferry_ports 中查看可用港口。' :
@@ -609,10 +614,11 @@ export async function searchFerry(args, ctx = {}) {
           rest = rest.slice(1);
         }
       }
-      // 港名として置換できたかを判定（zh は漢字体だけが残ると情報量ゼロになるため）
+      // 港名として置換できたかを判定（zh は日中同字の「浅草」「下田」等も有効な港名として保持する）
       const hasPort = entries.some(([ja, t]) => {
         const label = userLang === 'en' ? t.en : t.zh;
-        return label && label !== ja && out.includes(label);
+        if (!label) return false;
+        return userLang === 'zh' ? out.includes(label) : (label !== ja && out.includes(label));
       });
       if (!hasPort) {
         return userLang === 'en' ? 'Ferry service' : '轮渡航线';

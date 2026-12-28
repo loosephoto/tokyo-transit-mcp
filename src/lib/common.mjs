@@ -213,8 +213,12 @@ export function isRateLimitError(error) {
 // 内部エラーは再試行しても治らないため、サーキットブレイカーの失敗カウントに加算すべきではない
 // （API障害と誤診断して早く OPEN にすると #91 の再発）。handleApiError と各ハンドラの catch で共用する。
 export function isInternalError(error) {
+  // 外部 API の不正 JSON 応答に対する SyntaxError は実装バグではなく PARSE_ERROR として扱う
+  if (error instanceof SyntaxError) {
+    return !/JSON|Unexpected token|Unexpected end|is not valid JSON/i.test(String(error.message || ''));
+  }
   return error instanceof ReferenceError || error instanceof TypeError
-    || error instanceof RangeError || error instanceof SyntaxError
+    || error instanceof RangeError
     || (error instanceof Error && /is not (defined|a function)|undefined is not an object/.test(error.message));
 }
 

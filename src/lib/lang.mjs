@@ -37,6 +37,7 @@ export function getDisplayStationName(stationName, userLang) {
 // 🔴 逆引き Map を import 時に一度構築し、参照を O(1) にする（performance.md 推奨）。
 //   重複する表示名キーは先頭の日本語駅名を保持する（既存挙動と同一）。
 const _reverseStationNameMap = { en: new Map(), zh: new Map() };
+const _reverseStationNameLowerEn = new Map();
 for (const [ja, tr] of Object.entries(STATION_DISPLAY_NAMES)) {
   if (!tr) continue;
   for (const lang of ['en', 'zh']) {
@@ -45,31 +46,42 @@ for (const [ja, tr] of Object.entries(STATION_DISPLAY_NAMES)) {
       _reverseStationNameMap[lang].set(v, ja);
     }
   }
+  if (tr.en) {
+    const low = tr.en.toLowerCase();
+    if (!_reverseStationNameLowerEn.has(low)) _reverseStationNameLowerEn.set(low, ja);
+  }
 }
 export function reverseStationName(stationName, lang) {
   if (!stationName) return '';
-  // v2.58.42: 逆引き Map は既に O(1)。任意文字列を無制限に貯める Map キャッシュは
-  //   メモリを増やすだけなので撤去した（呼び出しごとのキャッシュルックアップも不要）。
   const m = _reverseStationNameMap[lang];
-  return m ? (m.get(stationName) || '') : '';
+  if (!m) return '';
+  const exact = m.get(stationName);
+  if (exact) return exact;
+  if (lang === 'en') return _reverseStationNameLowerEn.get(String(stationName).toLowerCase()) || '';
+  return '';
 }
 
 // 駅名を日本語へ正規化する（英語/中国語入力 → 日本語駅名。変換不能なら元のまま）
 export function toJapaneseStationName(stationName) {
   if (!stationName) return '';
-  // 既に日本語（かな・漢字を含む）ならそのまま
-  if (/[぀-ヿ一-鿿]/.test(stationName)) return stationName;
+  // 中国語駅名（漢字を含むため CJK 早期 return の前に逆引きする）
+  const zhExact = reverseStationName(stationName, 'zh');
+  if (zhExact) return zhExact;
+  // 既に日本語（かなを含む、または日本語駅名辞書キーそのもの）ならそのまま
+  if (/[\u3040-\u30ff]/.test(stationName) || Object.hasOwn(STATION_DISPLAY_NAMES, stationName)) {
+    return stationName;
+  }
+  const stripped = stationName.replace(/\s*(Sta\.?|Station|站|駅|站前)$/i, '').trim();
+  if (stripped && stripped !== stationName) {
+    const zh2 = reverseStationName(stripped, 'zh');
+    if (zh2) return zh2;
+    if (/[\u3040-\u30ff]/.test(stripped) || Object.hasOwn(STATION_DISPLAY_NAMES, stripped)) return stationName;
+  }
   const en = reverseStationName(stationName, 'en');
   if (en) return en;
-  const zh = reverseStationName(stationName, 'zh');
-  if (zh) return zh;
-  // "Shibuya Sta." のような接尾辞付き表記も試す
-  const stripped = stationName.replace(/\s*(Sta\.?|Station|站|站前)$/i, '').trim();
   if (stripped && stripped !== stationName) {
     const en2 = reverseStationName(stripped, 'en');
     if (en2) return en2;
-    const zh2 = reverseStationName(stripped, 'zh');
-    if (zh2) return zh2;
   }
   return stationName;
 }
@@ -186,21 +198,29 @@ export function getDisplayLineName(lineName, userLang) {
   return lineName;
 }
 
+const _weatherMatcherCache = new Map();
+function getWeatherMatcher(userLang) {
+  if (_weatherMatcherCache.has(userLang)) return _weatherMatcherCache.get(userLang);
+  const entries = (WEATHER_TERM_MAP[userLang] || []).slice().sort((a, b) => b[0].length - a[0].length);
+  const lookup = new Map(entries);
+  const pattern = entries.map(e => e[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const matcher = { regex: pattern ? new RegExp(pattern, 'g') : null, lookup };
+  _weatherMatcherCache.set(userLang, matcher);
+  return matcher;
+}
+
 export function translateWeather(text, userLang) {
   if (!text || userLang === 'ja') return text;
-  const entries = (WEATHER_TERM_MAP[userLang] || []).slice().sort((a, b) => b[0].length - a[0].length);
-  const pattern = entries.map(e => e[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const { regex, lookup } = getWeatherMatcher(userLang);
   // 最長一致を優先した一括置換（置換結果が再度翻訳される二重翻訳を防ぐ）
-  // 🔴 v2.58.14: 置換語をスペースで区切る。従来は "sunnyoccasionallycloudy" のように
-  //   単語が連結し、全角句読点（、。）も残って英文として読めなかった（実測）。
-  let t = pattern ? text.replace(new RegExp(pattern, 'g'), matched => {
-    const entry = entries.find(e => e[0] === matched);
-    return entry ? ` ${entry[1]} ` : matched;
+  let t = regex ? text.replace(regex, matched => {
+    const v = lookup.get(matched);
+    return v !== undefined ? ` ${v} ` : matched;
   }) : text;
   // 全角句読点を英中で自然な形へ（読点→カンマ、句点→ピリオド）
   t = t.replace(/、/g, ', ').replace(/。/g, '. ').replace(/・/g, ' / ');
   // 余分な空白と句読点前の空白を詰める（例: 'thunder rain .' → 'thunder rain.'）
-  t = t.replace(/\s+([,.;:])/g, '$1').replace(/\s{2,}/g, ' ').replace(/\s*\$/,'').trim();
+  t = t.replace(/\s+([,.;:])/g, '$1').replace(/\s{2,}/g, ' ').replace(/\s+$/, '').trim();
   // 全角スペースは英中では通常のスペースに（JMAテキスト由来の整形用スペース）
   t = t.split('\u3000').join(' ');
   t = t.trim();

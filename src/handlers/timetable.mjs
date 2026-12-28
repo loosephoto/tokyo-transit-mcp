@@ -173,7 +173,10 @@ export async function getTimetableRailways(signal = null) {
       })
       .map(r => r['owl:sameAs'] || r['@id'])
       .filter(Boolean);
-    if (lines.length > 0) cache.set(cacheKey, lines, cache.trainTimetable.ttl);
+    if (lines.length > 0) {
+      cache.set(cacheKey, lines, cache.trainTimetable.ttl);
+      odptBreaker.onSuccess();
+    }
     return lines;
   } catch (error) {
     // 🔴 #95: 二重カウント防止 — このヘルパーでは onFailure を呼ばず、getTimetable の
@@ -208,10 +211,9 @@ export async function getTimetable(args, ctx = {}) {
   const serviceDate = rawDate || null;
   const targetCalendar = resolveTimetableCalendar(calendarArg, serviceDate || undefined);
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
-  // 🔴 v2.58.40: ここで HALF-OPEN 探査枠を取得済み。通信せずに終わる早期 return では枠を解放する。
-  //   従来は対象外路線・キャッシュ命中時に releaseHalfOpenProbe() を呼ばず、確認中フラグが残留して
-  //   次呼び出しまで ODPT が詰まっていた（実測）。
+  // 🔴 v2.58.40: ここで HALF-OPEN 探査枠を取得済み。通信せずに終わる早期 return やキャンセルでは枠を解放する。
   const releaseIfNoFetch = () => odptBreaker.releaseHalfOpenProbe();
+  let fetchedUpstream = false;
   try {
     // #83: 路線単位 × calendar 別に分割取得してマージする。
     // 無フィルタの路線単位取得は ODPT の1000件上限に達する路線があり（例: 銀座線）、
@@ -260,10 +262,10 @@ export async function getTimetable(args, ctx = {}) {
       //   retryOnRateLimit 配下（同時 3・最小間隔 120ms・総予算 20 秒）に置く。
       const responses = await Promise.allSettled(railways.flatMap(rw =>
         ['odpt.Calendar:Weekday', 'odpt.Calendar:SaturdayHoliday'].map(cal =>
-          retryOnRateLimit(() => axios.get(`${API_BASE_URL}/odpt:TrainTimetable`, { params: getParams(null, { 'odpt:railway': rw, 'odpt:calendar': cal }), timeout: 20000, signal }), { label: `odpt:TrainTimetable ${String(rw).split(/[.:]/).pop()}`, signal })
+          retryOnRateLimit(() => axios.get(`${API_BASE_URL}/odpt:TrainTimetable`, { params: getParams(null, { 'odpt:railway': rw, 'odpt:calendar': cal }), timeout: 20000, headers: DEFAULT_HTTP_HEADERS, signal }), { label: `odpt:TrainTimetable ${String(rw).split(/[.:]/).pop()}`, signal })
         )
       ));
-      const fulfilled = responses.filter(r => r.status === 'fulfilled' && Array.isArray(r.value.data));
+      const fulfilled = responses.filter(r => r.status === 'fulfilled' && Array.isArray(parseJsonResponse(r.value.data)));
       // 🔴 全路線の取得に失敗した場合は成功扱いにせず、空データもキャッシュしない
       //（空の時刻表を1時間キャッシュすると、障害復旧後もNO_DATAを返し続けるため）。
       if (railways.length > 0 && fulfilled.length === 0) {
@@ -272,13 +274,15 @@ export async function getTimetable(args, ctx = {}) {
       }
       // 🔴 #83: 1000件ちょうど（または超過）のレスポンスは切り捨ての可能性があるため
       // truncated フラグを立て、完全なデータとして SUCCESS を返さない。
-      truncated = fulfilled.some(r => Array.isArray(r.value.data) && r.value.data.length >= 1000);
+      const fulfilledArrays = fulfilled.map(r => parseJsonResponse(r.value.data));
+      truncated = fulfilledArrays.some(arr => arr.length >= 1000);
       // 🔴 v2.58.11: 一部でも落ちた取得結果は「部分スナップショット」。従来は
       //   fulfilled.length === 0 のときしか捨てていなかったため、25% 欠けたデータが
       //   1 時間「正常」として返り続けた（実測: 8 件中 2 件 429 でも 2 回目は 0 req）。
-      missingSources = responses.length - fulfilled.length;
+      missingSources = responses.length - fulfilledArrays.length;
       partial = missingSources > 0;
-      allTimetables = fulfilled.flatMap(r => r.value.data);
+      allTimetables = fulfilledArrays.flat();
+      fetchedUpstream = true;
       odptBreaker.onSuccess();
       if (!truncated && !partial) cache.set(mergedKey, { merged: allTimetables, truncated }, cache.trainTimetable.ttl);
     }
@@ -422,6 +426,34 @@ export async function getTimetable(args, ctx = {}) {
             return sortedMatched.filter(t => allowed.has(t['odpt:railway']));
           })();
       if (filtered.length > 0) return jsonResponse({ status: "SUCCESS", detected_language: userLang, station: displayStation, railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), truncated: truncated || undefined, partial: partial || undefined, missing_sources: partial ? missingSources : undefined, total: filtered.length, timetable: filtered.slice(0, 20).map(buildRow), data_source: "ODPT TrainTimetable (路線×calendar別取得)", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
+      // 都営路線フィルタ指定で ODPT 側が 0 件の場合も都営 GTFS フォールバックを試行する
+      const gtfsTTFiltered = await getToeiGtfsStationTimetable(stationName, {
+        date: serviceDate || getJstDateStr(),
+        calendar: calendarArg ? targetCalendar : null,
+        gtfsData: ctx?._toeiGtfsData
+      });
+      if (gtfsTTFiltered) {
+        const rfNorm = String(railwayFilter).replace(/[\s・]/g, '').replace(/線$/, '');
+        const matchedGtfs = gtfsTTFiltered.filter(l => {
+          const ln = String(l.railway || '').replace(/[\s・]/g, '').replace(/線$/, '');
+          return ln && rfNorm && (ln.includes(rfNorm) || rfNorm.includes(ln));
+        });
+        if (matchedGtfs.length > 0) {
+          return jsonResponse({
+            status: "SUCCESS", detected_language: userLang, station: displayStation,
+            railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar,
+            service_date: serviceDate || getJstDateStr(), total: matchedGtfs.length,
+            timetable: matchedGtfs.slice(0, 20).map((l) => ({
+              railway: getDisplayLineName(l.railway, userLang),
+              destination: getDisplayStationName(l.destination, userLang),
+              departure_time: l.departure_time,
+              calendar: targetCalendar
+            })),
+            data_source: "Toei Train GTFS (fallback)",
+            fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`
+          });
+        }
+      }
       // フィルタ結果が 0 件なら「該当路線のデータなし」を明確に返す（誤って全件を返さない）
       // 🔴 JR・大部分の私鉄は ODPT 時刻表の対象外であることを明示する
       const coverageNote = userLang === 'en'
@@ -470,12 +502,20 @@ export async function getTimetable(args, ctx = {}) {
   } catch (error) {
     // 🔴 v2.58.16: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
     if (signal?.aborted || error?.name === 'CanceledError' || error?.name === 'AbortError') {
+      releaseIfNoFetch();
       return jsonResponse({ status: 'CANCELLED', cancelled: true, message: 'Request cancelled.' }, { isError: true });
     }
     // 🔴 #95: 内部エラー（実装バグ）はブレーカー失敗として数えない（#91 方針との整合）。
     // 外部 API 障害のみ onFailure でカウントする。ヘルパー（getTimetableRailways）側で
     // onFailure を呼ばないようにしたため、ここで1回だけカウントされる（二重カウント防止）。
-    if (!isInternalError(error)) odptBreaker.onFailure(error);
+    if (!isInternalError(error)) {
+      odptBreaker.onFailure(error);
+      fetchedUpstream = true;
+    }
     return handleApiError(error, { userLang });
+  } finally {
+    if (!fetchedUpstream && odptBreaker.state === 'HALF-OPEN') {
+      releaseIfNoFetch();
+    }
   }
 }

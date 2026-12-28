@@ -151,7 +151,10 @@ export async function fetchGtfsZipBuffer(src, timeoutMs = 20000, signal = undefi
       }
       writeDiskCache(src, d, buf);
       return buf;
-    } catch (e) { lastError = e; }
+    } catch (e) {
+      if (signal?.aborted || e?.name === 'AbortError' || e?.name === 'CanceledError') throw e;
+      lastError = e;
+    }
   }
   throw lastError;
 }

@@ -10,9 +10,7 @@ import { TOKYO_COMMUNITY_BUSES } from '../data/bus-routes.mjs';
 import { getMunicipalityDisplayName } from '../data/municipality-names.mjs';
 import { getParams, jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse } from '../lib/common.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, getLineDisplayName, getDisplayLineName, getCommunityBusDisplayName } from '../lib/lang.mjs';
-import { normalizeStationName, resolveStation, getStationRomanToJa, getDestinationCulturalFacilities, STATION_TO_LINES } from './search-route.mjs';
-import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
-import { isEarthquakeSimulation, buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
+import { normalizeStationName, getDestinationCulturalFacilities, STATION_TO_LINES } from './search-route.mjs';
 import axios from 'axios';
 
 // 事業者ID→路線名プレフィックス（getOperatorRoutes の路線名→事業者逆引き・内蔵グラフ補完に使用）
@@ -260,23 +258,24 @@ export async function getOperatorRoutes(args) {
       else return jsonResponse(buildErrorResponse('INVALID_INPUT', unknownOpMsg(opKey), { userLang }));
     }
   }
-  // list_transit_operators が表示する id（例: MIR, TWR, TokyoMonorail, TsukubaExpress）でも解決可能に
-  else if (Object.values(NON_RAIL_OPERATORS).some(op => (op.id || '').toLowerCase() === opKey.toLowerCase())) {
-    opMeta = Object.values(NON_RAIL_OPERATORS).find(op => (op.id || '').toLowerCase() === opKey.toLowerCase());
-    opId = opMeta.id;
-  }
+  // list_transit_operators が表示する id（例: Toei, MIR, TWR, TokyoMonorail）でも解決可能に。
+  // OPERATOR_MAP の id（Toei = 都営地下鉄）を NON_RAIL_OPERATORS（toden: id='Toei'）より先に照合する。
   else if (Object.values(OPERATOR_MAP).some(id => (id || '').toLowerCase() === opKey.toLowerCase())) {
     opId = Object.values(OPERATOR_MAP).find(id => (id || '').toLowerCase() === opKey.toLowerCase());
     opMeta = { type: 'rail' };
   }
+  else if (Object.values(NON_RAIL_OPERATORS).some(op => (op.id || '').toLowerCase() === opKey.toLowerCase())) {
+    opMeta = Object.values(NON_RAIL_OPERATORS).find(op => (op.id || '').toLowerCase() === opKey.toLowerCase());
+    opId = opMeta.id;
+  }
   else return jsonResponse(buildErrorResponse('INVALID_INPUT', unknownOpMsg(opKey), { userLang }));
   if (!odptBreaker.canExecute()) {
-    odptBreaker.releaseHalfOpenProbe();
     // 🔴 v2.58.41: ODPT ブレーカー OPEN 時は内蔵 RAILWAY_LINES から路線一覧を組み立てて返す
-    //   （従来は CIRCUIT_BREAKER_OPEN エラーを返し、catch 系のフォールバックと不整合だった）。
     const openPrefix = LOCAL_LINE_PREFIX[opId];
     const openRoutes = openPrefix ? Object.entries(RAILWAY_LINES)
-      .filter(([lineName]) => lineName === openPrefix || lineName.startsWith(openPrefix))
+      .filter(([lineName]) => opMeta.railwayId
+        ? lineName === ODPT_RAILWAY_NAME_MAP[opMeta.railwayId]
+        : (lineName === openPrefix || lineName.startsWith(openPrefix)))
       .map(([lineName, stationsArr]) => ({
         railway: getLineDisplayName(lineName, userLang),
         id: `local:${lineName}`,
@@ -384,7 +383,9 @@ export async function getOperatorRoutes(args) {
     //   回帰プローブまで FAIL していた。内蔵データが無い事業者のみエラーにする。
     const fallbackPrefix = LOCAL_LINE_PREFIX[opId];
     const internalRoutes = fallbackPrefix ? Object.entries(RAILWAY_LINES)
-      .filter(([lineName]) => lineName === fallbackPrefix || lineName.startsWith(fallbackPrefix))
+      .filter(([lineName]) => opMeta.railwayId
+        ? lineName === ODPT_RAILWAY_NAME_MAP[opMeta.railwayId]
+        : (lineName === fallbackPrefix || lineName.startsWith(fallbackPrefix)))
       .map(([lineName, stationsArr]) => ({
         railway: getLineDisplayName(lineName, userLang),
         id: `local:${lineName}`,

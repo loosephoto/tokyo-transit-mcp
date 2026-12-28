@@ -30,6 +30,7 @@ import { resolveLang, getDisplayStationName, getLineDisplayName } from '../lib/l
 import { kanaToRomaji, simplify, titleCase } from '../lib/kana-romaji.mjs';
 import { haversineM } from '../lib/geo.mjs';
 import { odptBreaker } from '../config.mjs';
+import { getGtfsSqliteIndex } from '../lib/gtfs-sqlite.mjs';
 import { fetchBusStopGeo, fetchStationGeo } from './bus.mjs';
 import { STATION_TO_LINES, fetchBikeShareData } from './search-route.mjs';
 import { fetchFerryData } from './ferry.mjs';
@@ -162,7 +163,8 @@ function rankBikePorts(lat, lon, bikeData, radiusM, limit) {
   const statuses = (bikeData && bikeData.statuses) || {};
   for (const s of (bikeData && bikeData.stations) || []) {
     if (typeof s.lat !== 'number' || typeof s.lon !== 'number') continue;
-    const st = statuses[s.station_id];
+    // ネットワーク名前空間キーを優先し、注入テスト等の従来フラットキーにも対応
+    const st = statuses[`${s.network}:${s.station_id}`] || statuses[s.station_id];
     if (!st || !st.is_renting || !(st.num_bikes_available > 0)) continue;
     const d = haversineM(lat, lon, s.lat, s.lon);
     if (d <= radiusM) {
@@ -275,12 +277,29 @@ export async function findNearbyStops(args, ctx = {}) {
         return null;
       }
     };
-    const [busGeo, odptStationGeo, bikeData, ferryStops] = await Promise.all([
+    const [rawBusGeo, odptStationGeo, bikeData, ferryStops] = await Promise.all([
       wantBus ? busGeoFn(signal) : Promise.resolve(null),
       wantStation ? stGeoFn(signal) : Promise.resolve(null),
       wantBike ? safeFetch(bikeFn) : Promise.resolve(null),
       wantFerry ? safeFetch(ferryFn) : Promise.resolve(null)
     ]);
+    const busGeo = wantBus ? (() => {
+      const merged = rawBusGeo && typeof rawBusGeo === 'object' ? { ...rawBusGeo } : {};
+      // SQLite GTFS インデックスが有効な場合、登録済みバス停を補助的に統合（ODPT を優先）
+      if (!ctx?._busStopGeo) {
+        const gtfsIdx = getGtfsSqliteIndex();
+        if (gtfsIdx.enabled) {
+          const maxSearchR = radiusLadder(baseRadiusM).at(-1) || baseRadiusM;
+          const gtfsNear = gtfsIdx.findNearbyStops(lat, lon, maxSearchR, { limit: Math.max(limit * 4, 20) });
+          for (const g of gtfsNear) {
+            if (!g.stop_name || merged[g.stop_name]) continue;
+            const opId = String(g.feed_id || '').replace(/^bus:/, '');
+            merged[g.stop_name] = { lat: g.lat, lon: g.lon, operator: opId, poles: 1, patterns: 0, titleEn: '', kana: '' };
+          }
+        }
+      }
+      return merged;
+    })() : null;
     // バス停: 空 map は「取得不能」とみなす（fetchBusStopGeo は全滅時のみ空を返す設計）
     const busAvailable = !!(busGeo && Object.keys(busGeo).length > 0);
     // シェアサイクル: GBFS の取得に一つも成功していない（または通信失敗）なら取得不能
@@ -753,11 +772,13 @@ export async function findNearbyStops(args, ctx = {}) {
     payload.radius_expanded = expandedRadii.length > 0;
     if (expandedRadii.length > 0) payload.radius_expanded_from_m = baseRadiusM;
     // 要約行の実効半径（種別ごとに見つかった半径の最大値）
-    payload.search_radius_m = (wantStation && stationRadiusM)
-      || (wantBus && busAvailable && busRadiusM)
-      || (wantBike && bikeAvailable && bikeRadiusM)
-      || (wantFerry && ferryAvailable && ferryRadiusM)
-      || baseRadiusM;
+    const effectiveRadii = [
+      wantStation && stationRadiusM,
+      wantBus && busAvailable && busRadiusM,
+      wantBike && bikeAvailable && bikeRadiusM,
+      wantFerry && ferryAvailable && ferryRadiusM
+    ].filter((r) => typeof r === 'number' && r > 0);
+    payload.search_radius_m = effectiveRadii.length ? Math.max(...effectiveRadii) : baseRadiusM;
     if (wantBus && !busAvailable) {
       payload.bus_stop_note = lang === 'en'
         ? 'Bus stop data is currently unavailable (upstream outage).'

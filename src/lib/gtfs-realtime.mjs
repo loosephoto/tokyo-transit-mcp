@@ -8,10 +8,11 @@
  */
 
 // ---------- 汎用 protobuf wire デコーダ ----------
-function readVarint(buf, offset) {
+function readVarint(buf, offset, end = buf.length) {
   let result = 0n, shift = 0n;
   let bytesRead = 0;
   while (true) {
+    if (offset >= end) throw new Error('protobuf: unexpected end reading varint');
     const b = buf[offset++];
     if (b === undefined) throw new Error('protobuf: unexpected end reading varint');
     // v2.58.42: 64bit varint は最大 10 バイト。壊れた入力で無限ループしないよう上限を設ける。
@@ -28,19 +29,19 @@ function decodeMessage(buf, start = 0, end = buf.length) {
   const fields = {};
   let offset = start;
   while (offset < end) {
-    const key = readVarint(buf, offset);
+    const key = readVarint(buf, offset, end);
     offset = key.offset;
     const fieldNum = Number(key.value >> 3n);
     const wireType = Number(key.value & 7n);
     let value;
     if (wireType === 0) {
-      const v = readVarint(buf, offset); value = v.value; offset = v.offset;
+      const v = readVarint(buf, offset, end); value = v.value; offset = v.offset;
     } else if (wireType === 1) {
       // v2.58.42: バッファ終端を越える長さのフィールドは subarray で切り捨てず例外にする。
       if (offset + 8 > end) throw new Error('protobuf: truncated fixed64 field');
       value = buf.subarray(offset, offset + 8); offset += 8;
     } else if (wireType === 2) {
-      const len = readVarint(buf, offset); offset = len.offset;
+      const len = readVarint(buf, offset, end); offset = len.offset;
       // v2.58.42: 壊れた長さ（buf 長を超える・負にならない範囲）は例外にする。
       if (len.value < 0n || len.value > BigInt(end - offset)) throw new Error('protobuf: length-delimited field exceeds buffer');
       const n = Number(len.value);
@@ -76,14 +77,15 @@ function decodeUtf8(bytes) {
 
 // ---------- GTFS-RT スキーマ（gtfs-realtime.proto のフィールド番号） ----------
 // FeedMessage: 1=header, 2=entity(repeated)
-// FeedEntity : 1=id(string), 5=alert
-// Alert      : 1=active_period, 4=informed_entity, 5=cause, 6=effect,
-//              7=url, 8=header_text(TranslatedString), 10=description_text
+// FeedEntity : 1=id(string), 2=is_deleted(bool), 5=alert
+// Alert      : 1=active_period(repeated TimeRange), 5=informed_entity, 6=cause,
+//              7=effect, 8=url, 10=header_text(TranslatedString), 11=description_text
+// TimeRange  : 1=start(uint64), 2=end(uint64)
 // EntitySelector: 2=route_id(string)
 // TranslatedString: 1=translation(repeated)
 // Translation: 1=text(string), 2=language
 
-// TranslatedString の本文（ja優先で text を抽出）
+// TranslatedString の本文（ja / ja-JP 優先で text を抽出）
 function translatedText(fields) {
   const list = fields[1];
   if (!list || !list.length) return '';
@@ -92,12 +94,12 @@ function translatedText(fields) {
   for (const f of list) {
     if (f.wireType !== 2) continue;
     const t = decodeMessage(f.value);
-    const textBytes = firstField(t, 1); // text (string, wire2)
-    const text = decodeUtf8(typeof textBytes === 'object' && textBytes ? textBytes : null);
-    const langBytes = firstField(t, 2); // language (string, wire2)
-    const lang = langBytes ? decodeUtf8(langBytes) : '';
+    const textBytes = fieldBytes(t, 1); // text (string, wire2)
+    const text = decodeUtf8(textBytes);
+    const langBytes = fieldBytes(t, 2); // language (string, wire2)
+    const lang = langBytes ? decodeUtf8(langBytes).trim().toLowerCase() : '';
     if (!firstText) firstText = text;
-    if (lang === 'ja') { jaText = text; break; }
+    if (lang === 'ja' || lang.startsWith('ja-')) { jaText = text; break; }
   }
   return jaText || firstText;
 }
@@ -105,58 +107,99 @@ function translatedText(fields) {
 // Alert メッセージを人間可読な運行情報へ変換
 function parseAlert(alertBytes) {
   const a = decodeMessage(alertBytes);
+  // active_period (repeated TimeRange, field 1)
+  const activePeriods = [];
+  for (const tr of a[1] || []) {
+    if (tr.wireType !== 2) continue;
+    const m = decodeMessage(tr.value);
+    const startRaw = firstField(m, 1);
+    const endRaw = firstField(m, 2);
+    activePeriods.push({
+      start: typeof startRaw === 'bigint' ? Number(startRaw) : undefined,
+      end: typeof endRaw === 'bigint' ? Number(endRaw) : undefined,
+    });
+  }
   // 🔴 v2.58.10: 公式 gtfs-realtime.proto の Alert は
   //   informed_entity=5 / cause=6 / effect=7 / url=8 / header_text=10 / description_text=11。
-  //   従来は header=8(url)・desc=10(header_text)・informed_entity=4(存在しない)・
-  //   effect=6(cause)・cause=5(informed_entity) と読んでいたため、実フィード
-  //   (tokyometro_odpt_train_alert 247B/1alert) で header="" / routes=[] / effect=cause となり、
-  //   運行情報が常に「全線」1件になり詳細文(field 11)が一度も表示されなかった。
-  const header = translatedText(fieldBytes(a, 10) ? decodeMessage(fieldBytes(a, 10)) : {});
-  const desc = translatedText(fieldBytes(a, 11) ? decodeMessage(fieldBytes(a, 11)) : {});
+  const headerBytes = fieldBytes(a, 10);
+  const descBytes = fieldBytes(a, 11);
+  const header = translatedText(headerBytes ? decodeMessage(headerBytes) : {});
+  const desc = translatedText(descBytes ? decodeMessage(descBytes) : {});
   // informed_entity (repeated, field5) の route_id を収集
   const routes = [];
   for (const ent of a[5] || []) {
+    if (ent.wireType !== 2) continue;
     const es = decodeMessage(ent.value);
-    const rid = firstField(es, 2); // route_id
-    const routeId = decodeUtf8(typeof rid === 'object' && rid ? rid : null);
+    const routeId = decodeUtf8(fieldBytes(es, 2)); // route_id
     if (routeId) routes.push(routeId);
   }
   const effect = firstField(a, 7); // enum (varint)
   const cause = firstField(a, 6);  // enum (varint)
-  return { header: header.trim(), description: desc.trim(), routes: [...new Set(routes)], effect: typeof effect === 'bigint' ? Number(effect) : undefined, cause: typeof cause === 'bigint' ? Number(cause) : undefined };
+  return {
+    header: header.trim(),
+    description: desc.trim(),
+    routes: [...new Set(routes)],
+    effect: typeof effect === 'bigint' ? Number(effect) : undefined,
+    cause: typeof cause === 'bigint' ? Number(cause) : undefined,
+    ...(activePeriods.length ? { activePeriods } : {}),
+  };
 }
 
 /**
  * GTFS-RT フィード全体（FeedMessage）をパースし、Alert エンティティを返す。
  * @param {Uint8Array|Buffer} data
- * @returns {{ entities: Array<{id:string, alert:Object|null}> }}
+ * @returns {{ entities: Array<{id:string, isDeleted?:boolean, alert:Object|null}> }}
  */
 export function parseGtfsRtFeed(data) {
   const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
   const feed = decodeMessage(buf);
   const entities = [];
   for (const ent of feed[2] || []) { // entity (repeated, field2)
+    if (ent.wireType !== 2) continue;
     const e = decodeMessage(ent.value);
-    const id = decodeUtf8(typeof firstField(e, 1) === 'object' ? firstField(e, 1) : null);
+    const id = decodeUtf8(fieldBytes(e, 1));
+    const isDeletedRaw = firstField(e, 2);
+    const isDeleted = typeof isDeletedRaw === 'bigint' ? isDeletedRaw !== 0n : false;
     const alertBytes = fieldBytes(e, 5);
-    entities.push({ id, alert: alertBytes ? parseAlert(alertBytes) : null });
+    entities.push({ id, ...(isDeleted ? { isDeleted: true } : {}), alert: alertBytes ? parseAlert(alertBytes) : null });
   }
   return { entities };
 }
 
+function classifyAlertStatus(alert, statusText) {
+  // 解消・再開・否定表現を優先判定し、「運転見合わせを解除し平常通り運転」を誤報しない
+  if (/(見合わせ|運休|停止|遅延|遅れ).{0,8}(解除|解消|終了|ありません|なし)/.test(statusText)
+    || /運転再開|運行再開|平常(通り|どおり|運転)/.test(statusText)) {
+    return 'normal';
+  }
+  if (/見合わせ|運休/.test(statusText)) return 'suspended';
+  if (/遅延|遅れ/.test(statusText)) return 'delay';
+  // テキストで判定できない場合（英語のみフィード等）は GTFS-RT 標準 effect enum を参照
+  if (alert.effect === 1) return 'suspended'; // NO_SERVICE
+  if (alert.effect === 2 || alert.effect === 3) return 'delay'; // REDUCED_SERVICE / SIGNIFICANT_DELAYS
+  return 'unknown';
+}
+
 // 列車 alert を運行状況の路線別ステータスへ正規化するヘルパー
-export function alertsToRunningLines(entities) {
+export function alertsToRunningLines(entities, nowSec = Math.floor(Date.now() / 1000)) {
   const lines = [];
-  for (const { alert } of entities) {
-    if (!alert) continue;
+  for (const ent of entities) {
+    if (!ent || ent.isDeleted || !ent.alert) continue;
+    const { alert } = ent;
+    // active_period が指定されており、全期間が終了済み（end < nowSec）のアラートは除外する
+    if (Array.isArray(alert.activePeriods) && alert.activePeriods.length > 0) {
+      const hasCurrentOrOpen = alert.activePeriods.some((p) => {
+        if (typeof p.end === 'number' && p.end > 0 && p.end < nowSec) return false;
+        return true;
+      });
+      if (!hasCurrentOrOpen) continue;
+    }
     const text = alert.header || alert.description;
     const statusText = [alert.header, alert.description].filter(Boolean).join(' ');
     lines.push({
       routeIds: alert.routes,
       text,
-      status: /見合わせ|運休/.test(statusText) ? 'suspended'
-        : /遅延|遅れ/.test(statusText) ? 'delay'
-        : /平常/.test(statusText) ? 'normal' : 'unknown'
+      status: classifyAlertStatus(alert, statusText)
     });
   }
   return lines;

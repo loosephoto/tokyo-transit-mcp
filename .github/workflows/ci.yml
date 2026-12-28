@@ -64,6 +64,7 @@ jobs:
           node tests/v25843-regression.test.mjs
           node tests/sqlite-cache.test.mjs
           node tests/gtfs-sqlite.test.mjs
+          node tests/audit-fixes.test.mjs
           node tests/ci-test-parity.test.mjs
           node tests/samename-transfer.test.mjs
           node tests/resolve-suspended.test.mjs

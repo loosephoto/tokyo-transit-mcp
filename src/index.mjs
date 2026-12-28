@@ -1,5 +1,6 @@
+#!/usr/bin/env node
 /**
- * Tokyo Transit MCP Server v2.58.45 (Production Ready)
+ * Tokyo Transit MCP Server v2.58.46 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -14,6 +15,9 @@
 
 // config.mjs は副作用（console.log の MCP stdio 保護）を持つため最初に import する
 import './config.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -39,7 +43,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.45' },
+  { name: 'tokyo-transit-mcp', version: '2.58.46' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -379,6 +383,15 @@ async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
-if (import.meta.url === `file://${process.argv[1]}` || (process.argv[1] && process.argv[1].endsWith('index.mjs'))) {
+function isDirectExecution() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return import.meta.url === pathToFileURL(fs.realpathSync(entry)).href;
+  } catch {
+    return import.meta.url === pathToFileURL(path.resolve(entry)).href;
+  }
+}
+if (isDirectExecution()) {
   main().catch(error => { console.error('Failed to start server:', error); process.exit(1); });
 }

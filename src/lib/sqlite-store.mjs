@@ -43,7 +43,9 @@ export function isSqliteAvailable(env = process.env) {
 
 export function isTestProcess(argv = process.argv, env = process.env) {
   if (env?.NODE_ENV === 'test') return true;
-  return /(?:^|[/\\])tests[/\\][^/\\]+\.test\.mjs$/.test(String(argv?.[1] || ''));
+  const entry = String(argv?.[1] || '');
+  return /(?:^|[/\\])tests[/\\][^/\\]+\.test\.mjs$/.test(entry)
+    || /(?:^|[/\\])scripts[/\\](?:probe|test|check|audit)-[^/\\]+\.mjs$/.test(entry);
 }
 
 export function resolveDefaultDbPath(filename, envVar, { env = process.env, argv = process.argv } = {}) {

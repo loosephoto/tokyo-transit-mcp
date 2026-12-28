@@ -27,6 +27,7 @@ export const PERSISTABLE_PREFIXES = new Set([
   'gsi_emergency_shelters',
   'jma_weather',
   'running_status:railway_names',
+  'running-status:railwayNameMap',
   'bus_data',
 ]);
 
@@ -141,9 +142,16 @@ export class SqliteKvCache {
 
   _readEntry(stmt, key, now) {
     if (!this._handle || !stmt) return null;
+    let row;
     try {
-      const row = toPlainRow(stmt.get(key, now));
-      if (!row) return null;
+      row = toPlainRow(stmt.get(key, now));
+    } catch (err) {
+      // SQLITE_BUSY 等の一時的 DB エラーでは有効なキャッシュエントリを削除しない
+      console.warn(`[kv-cache] SQLite read failed (${err?.message || err})`);
+      return null;
+    }
+    if (!row) return null;
+    try {
       const data = JSON.parse(row.value);
       return {
         data,

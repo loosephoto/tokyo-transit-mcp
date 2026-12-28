@@ -11,7 +11,7 @@ export const STATION_NAME_EXTRA_LINES = {
   // 南武線（#19）
   'Kawasaki': '川崎', 'Shitte': '尻手', 'Yako': '矢向', 'Kashimada': '鹿島田', 'Hirama': '平間', 'Mukaigawara': '向河原',
   'Musashi-Kosugi': '武蔵小杉', 'MusashiKosugi': '武蔵小杉', 'Musashi-Nakahara': '武蔵中原', 'MusashiNakahara': '武蔵中原',
-  'Musashi-Shinjo': '武蔵新城', 'MusashiShinjo': '武蔵新城', 'Musashi-Mizonokuchi': '武蔵溝ノ口', 'MusashiMizonokuchi': '武蔵溝ノ口',
+  'Musashi-Shinjo': '武蔵新城', 'MusashiShinjo': '武蔵新城',
   'Tsudayama': '津田山', 'Kuji': '久地', 'Shukugawara': '宿河原', 'Noborito': '登戸', 'Nakanoshima': '中野島',
   'Inadaizumi': '稲田堤', 'Yanokuchi': '矢野口', 'Inagi-Naganuma': '稲城長沼', 'InagiNaganuma': '稲城長沼',
   'Minami-Tama': '南多摩', 'MinamiTama': '南多摩', 'Fuchu-Honmachi': '府中本町', 'Nishifu': '西府', 'Yabo': '谷保',
@@ -29,7 +29,7 @@ export const STATION_NAME_EXTRA_LINES = {
   'Kamagaya-Daibutsu': '鎌ヶ谷大仏', 'KamagayaDaibutsu': '鎌ヶ谷大仏', 'Futawa-Mukodai': '二和向台', 'FutawaMukodai': '二和向台',
   'Misaki': '三咲', 'Taki-Fudo': '滝不動', 'TakiFudo': '滝不動', 'Takane-Kodan': '高根公団', 'TakaneKodan': '高根公団',
   'Takane-Kido': '高根木戸', 'TakaneKido': '高根木戸', 'Narashino': '習志野', 'Yakuendai': '薬園台', 'Maehara': '前原',
-  'Shin-Tsudanuma': '新津田沼', 'ShinTsudanuma': '新津田沼', 'Tsudanuma': '津田沼',
+  'Shin-Tsudanuma': '新津田沼', 'ShinTsudanuma': '新津田沼',
   // 東武大師線（#15）・西武3路線（#10）
   'Daishimae': '大師前', 'Nishi-Arai': '西新井', 'NishiArai': '西新井',
   'Kokubunji': '国分寺', 'Hitotsubashi-Gakuen': '一橋学園', 'HitotsubashiGakuen': '一橋学園',

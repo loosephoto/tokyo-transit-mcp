@@ -7,7 +7,7 @@
  */
 import axios from 'axios';
 import { jsonResponse, buildErrorResponse, parseJsonResponse } from '../lib/common.mjs';
-import { getDisplayLineName, translateTrainInfoDetail, resolveLang, detectLanguage } from '../lib/lang.mjs';
+import { getDisplayLineName, translateTrainInfoDetail, resolveLang } from '../lib/lang.mjs';
 import { API_KEY, API_BASE_URL, cache, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { parseGtfsRtFeed } from '../lib/gtfs-realtime.mjs';
 
@@ -25,16 +25,17 @@ const STATUS_MAP = {
 };
 
 export function classifyStatus(text) {
-  if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(text)) return 'partial';
-  if (/見合わせ|運休|運転取りやめ|運行停止|運転停止/.test(text)) return 'suspended';
-  // 🔴 v2.58.41: 従来は「遅延」「遅れ」「ダイヤ乱れ」も「一部運休・一部列車遅延」(partial) に分類し、
-  //   STATUS_MAP.delay（遅延）が到達不能な死んだコードだった。「一部」を含む遅延だけを partial とし、
-  //   単純な遅延は delay に分類する（実測: 10分遅延 → partial となっていた）。
-  if (/一部.*(遅延|遅れ|ダイヤ乱れ)|(遅延|遅れ|ダイヤ乱れ).*一部/.test(text)) return 'partial';
-  if (/遅延|遅れ|ダイヤ乱れ|乱れ/.test(text)) return 'delay';
-  if (/平常|通常通り|通常どおり|運転再開|運行再開/.test(text)) return 'normal';
-  if (/振替/.test(text)) return 'transfer';
-  if (/お知らせ|案内|告知/.test(text)) return 'notice';
+  const s = String(text || '');
+  // 解除・再開・否定表現を優先判定する（「運転見合わせを解除し平常通り」「運休はありません」等の誤報防止）
+  if (/(見合わせ|運休|停止|遅延|遅れ).{0,8}(解除|解消|終了|ありません|なし)/.test(s)) return 'normal';
+  if (/運転再開|運行再開/.test(s) && !/一部.*(見合わせ|運休|遅延|遅れ)/.test(s)) return 'normal';
+  if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(s)) return 'partial';
+  if (/見合わせ|運休|運転取りやめ|運行停止|運転停止/.test(s)) return 'suspended';
+  if (/一部.*(遅延|遅れ|ダイヤ乱れ)|(遅延|遅れ|ダイヤ乱れ).*一部/.test(s)) return 'partial';
+  if (/遅延|遅れ|ダイヤ乱れ|乱れ/.test(s)) return 'delay';
+  if (/平常|通常通り|通常どおり/.test(s)) return 'normal';
+  if (/振替/.test(s)) return 'transfer';
+  if (/お知らせ|案内|告知/.test(s)) return 'notice';
   return 'unknown';
 }
 
@@ -80,13 +81,14 @@ async function fetchJREast(signal = null) {
     merged.push(l);
   }
   if (merged.length === 0) throw new Error('JR East: no lines parsed');
-  return { lines: merged, updated: updated.length ? `${updated[1]}-${updated[2]}-${updated[3]} ${updated[4]}:${updated[5]}` : undefined };
+  const pad2 = (v) => String(v).padStart(2, '0');
+  return { lines: merged, updated: updated.length ? `${updated[1]}-${pad2(updated[2])}-${pad2(updated[3])} ${pad2(updated[4])}:${pad2(updated[5])}` : undefined };
 }
 
 // ---------- アダプタ: 東武鉄道（trainop.xml） ----------
 async function fetchTobu(signal = null) {
   const url = 'https://www.tobu.co.jp/file/trainop/trainop.xml';
-  const xml = (await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data;
+  const xml = String((await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data || '');
   // <line>X</line><description>Y</description> の交互ペアを抽出
   const pairRe = /<line>([\s\S]*?)<\/line>\s*<description>([\s\S]*?)<\/description>/g;
   const lines = [];
@@ -99,19 +101,21 @@ async function fetchTobu(signal = null) {
       detail: undefined
     });
   }
+  if (lines.length === 0) throw new Error('Tobu: no lines parsed');
   return { lines, updated: undefined };
 }
 
 // ---------- アダプタ: 京浜急行（京急線全体の単一ステータス） ----------
 async function fetchKeikyu(signal = null) {
   const url = 'https://unkou.keikyu.co.jp/';
-  const html = (await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data;
+  const html = String((await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data || '');
   // <dt>2026/08/18 00:29更新</dt> <dd>京急線は平常通り運転しています。</dd>
   const m = html.match(/<dt>([^<]*)更新<\/dt>\s*<dd>(.*?)<\/dd>/s);
-  const statusText = m ? m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+  if (!m) throw new Error('Keikyu: status block not parsed');
+  const statusText = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
   return {
     lines: [{ line: '京急線', status: classifyStatus(statusText), status_text: statusText || undefined, detail: undefined }],
-    updated: m ? m[1].trim() : undefined
+    updated: m[1].trim()
   };
 }
 
@@ -119,31 +123,36 @@ async function fetchKeikyu(signal = null) {
 // 🔴 v2.58.14: モジュール変数の無期限保持をやめ、TTL 付き cache に載せる（#94 の方針に合わせる）。
 const RAILWAY_NAME_CACHE_KEY = 'running-status:railwayNameMap';
 const RAILWAY_NAME_TTL_MS = 6 * 60 * 60 * 1000; // 6 時間
+let _railwayNameInFlight = null;
 async function getRailwayNameMap(signal = null) {
   const cached = cache.get(RAILWAY_NAME_CACHE_KEY);
   if (cached) return cached;
-  const map = {};
-  try {
-    const res = await retryOnRateLimit(
-      () => axios.get(`${API_BASE_URL}/odpt:Railway`, {
-        params: { 'acl:consumerKey': API_KEY }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal
-      }),
-      { label: 'running-status/odpt:Railway', signal }
-    );
-    const parsed = parseJsonResponse(res.data);
-    for (const r of Array.isArray(parsed) ? parsed : []) {
-      const id = String(r['owl:sameAs'] || '').split('.').pop();
-      const title = r['odpt:railwayTitle'];
-      const ja = typeof title === 'object' ? (title.ja || title.en) : (title ? String(title) : '');
-      if (id && ja) map[id] = ja;
+  if (_railwayNameInFlight) return _railwayNameInFlight;
+  _railwayNameInFlight = (async () => {
+    const map = {};
+    try {
+      const res = await retryOnRateLimit(
+        () => axios.get(`${API_BASE_URL}/odpt:Railway`, {
+          params: { 'acl:consumerKey': API_KEY }, timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal
+        }),
+        { label: 'running-status/odpt:Railway', signal }
+      );
+      const parsed = parseJsonResponse(res.data);
+      for (const r of Array.isArray(parsed) ? parsed : []) {
+        const id = String(r['owl:sameAs'] || '').split('.').pop();
+        const title = r['odpt:railwayTitle'];
+        const ja = typeof title === 'object' ? (title.ja || title.en) : (title ? String(title) : '');
+        if (id && ja) map[id] = ja;
+      }
+    } catch (_) {
+      /* 路線名辞書が取れなくても trainStatusText があれば動く。失敗はキャッシュしない */
+      return map;
     }
-  } catch (_) {
-    /* 路線名辞書が取れなくても trainStatusText があれば動く。失敗はキャッシュしない */
+    // 中身が空のまま固定化しない（次回の呼び出しで再取得できるようにする）
+    if (Object.keys(map).length > 0) cache.set(RAILWAY_NAME_CACHE_KEY, map, RAILWAY_NAME_TTL_MS);
     return map;
-  }
-  // 中身が空のまま固定化しない（次回の呼び出しで再取得できるようにする）
-  if (Object.keys(map).length > 0) cache.set(RAILWAY_NAME_CACHE_KEY, map, RAILWAY_NAME_TTL_MS);
-  return map;
+  })().finally(() => { _railwayNameInFlight = null; });
+  return _railwayNameInFlight;
 }
 
 // 指定事業者の ODPT TrainStatus を取得し路線別ステータスへ正規化。
@@ -188,6 +197,10 @@ async function fetchGtfsRtAlerts(feedName, signal = null) {
     }),
     { label: `running-status/gtfs-rt:${feedName}`, signal }
   );
+  const ct = String(res.headers?.['content-type'] || '').toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/json')) {
+    throw new Error(`GTFS-RT unexpected content-type: ${ct}`);
+  }
   const feed = parseGtfsRtFeed(new Uint8Array(res.data));
   const alerts = (feed.entities || []).filter((e) => e.alert).map((e) => e.alert);
   if (!alerts.length) {
@@ -317,7 +330,21 @@ const OPERATOR_ALIASES = {
   '京浜急行': 'keikyu', '京急': 'keikyu', 'keikyu': 'keikyu', 'keihin kyuko': 'keikyu',
   '小田急': 'odakyu', 'odakyu': 'odakyu', 'odakyu railway': 'odakyu',
   '東急': 'tokyu', 'tokyu': 'tokyu', 'tokyu railway': 'tokyu',
-  '京成電鉄': 'keisei', '京成': 'keisei', 'keisei': 'keisei', 'keisei railway': 'keisei'
+  '京成電鉄': 'keisei', '京成': 'keisei', 'keisei': 'keisei', 'keisei railway': 'keisei',
+  // 中国語エイリアス
+  'jr东日本': 'jreast',
+  '东京地铁': 'tokyometro',
+  '东武铁道': 'tobu', '东武': 'tobu',
+  '都营交通': 'toei', '都营': 'toei', '都营地铁': 'toei',
+  '筑波快线': 'mir',
+  '临海线': 'twr',
+  '横滨市营地铁': 'yokohamamunicipal', '横滨市营': 'yokohamamunicipal',
+  '多摩单轨': 'tamamonorail', '多摩单轨电车': 'tamamonorail',
+  '西武铁道': 'seibu',
+  '相模铁道': 'sotetsu', '相铁': 'sotetsu',
+  '京滨急行': 'keikyu',
+  '东急': 'tokyu',
+  '京成电铁': 'keisei'
 };
 
 const ORDER = ['jreast', 'tokyometro', 'tobu', 'toei', 'seibu', 'sotetsu', 'keikyu', 'odakyu', 'tokyu', 'keisei', 'mir', 'twr', 'yokohamamunicipal', 'tamamonorail'];

@@ -50,15 +50,19 @@ function linkOrText(key, v) {
 
 const headingFor = (level) => '#'.repeat(Math.min(Math.max(level, 2), 6));
 
+function itemLabelWithKey(item, index) {
+  if (!isPlainObject(item)) return { label: String(index + 1), key: null };
+  for (const k of NAME_KEYS) {
+    if (typeof item[k] === 'string' && item[k].trim()) return { label: item[k].trim().replace(/\r?\n/g, ' '), key: k };
+  }
+  if (typeof item.id === 'string' && item.id.trim()) return { label: item.id.trim().replace(/\r?\n/g, ' '), key: 'id' };
+  if (typeof item.index === 'number') return { label: String(item.index), key: 'index' };
+  return { label: `#${index + 1}`, key: null };
+}
+
 /** 見出し用ラベル（name > label > title > index など） */
 function itemLabel(item, index) {
-  if (!isPlainObject(item)) return String(index + 1);
-  for (const k of NAME_KEYS) {
-    if (typeof item[k] === 'string' && item[k].trim()) return item[k].trim();
-  }
-  if (typeof item.id === 'string' && item.id.trim()) return item.id.trim();
-  if (typeof item.index === 'number') return String(item.index);
-  return `#${index + 1}`;
+  return itemLabelWithKey(item, index).label;
 }
 
 /** 表にできる配列か（全要素がオブジェクトで、平坦な列が 2〜8 個） */
@@ -82,9 +86,12 @@ function renderTable(arr, keys, total, lang = 'ja') {
   const head = `| ${keys.map(k => KEY_LABELS[k] || k).join(' | ')} |`;
   const sep = `| ${keys.map(() => '---').join(' | ')} |`;
   const rows = arr.slice(0, MAX_TABLE_ROWS).map(item =>
-    `| ${keys.map(k => (Array.isArray(item[k])
-      ? item[k].map(escapeCell).join(' / ')
-      : isHttpUrl(item[k]) ? `<${String(item[k]).replace(/\|/g, '%7C').replace(/\r?\n/g, '')}>` : escapeCell(item[k]))).join(' | ')} |`
+    `| ${keys.map(k => {
+      const cell = item[k];
+      if (Array.isArray(cell)) return cell.map(v => isPlainObject(v) ? JSON.stringify(v) : escapeCell(v)).join(' / ');
+      if (isPlainObject(cell)) return escapeCell(JSON.stringify(cell));
+      return isHttpUrl(cell) ? `<${String(cell).replace(/\|/g, '%7C').replace(/[>\r\n]/g, '')}>` : escapeCell(cell);
+    }).join(' | ')} |`
   );
   const out = [head, sep, ...rows];
   if (total > MAX_TABLE_ROWS) {
@@ -146,9 +153,11 @@ function renderSection(key, value, level, lang = 'ja') {
     // 表にできない配列（列が多すぎる・配列の配列など）→ 項目ごとの節
     value.slice(0, MAX_LIST_ITEMS).forEach((item, i) => {
       if (!isPlainObject(item)) { out.push(`- ${fmtScalar(item)}`); return; }
-      out.push(`${headingFor(level + 1)} ${itemLabel(item, i)}`);
+      const { label, key: usedKey } = itemLabelWithKey(item, i);
+      out.push(`${headingFor(level + 1)} ${label}`);
       for (const [k, v] of Object.entries(item)) {
-        if (NAME_KEYS.includes(k) && isScalar(v)) continue; // 見出しに使った値は繰り返さない
+        // 見出しに使った 1 キーだけ重複回避で省略する（他の NAME_KEYS 項目は落とさない）
+        if (usedKey && k === usedKey && isScalar(v)) continue;
         out.push(...renderSection(k, v, level + 2, lang));
       }
     });
@@ -200,7 +209,7 @@ export function toMarkdown(data, opts = {}) {
   const lang = opts.lang || data.detected_language || data.language || 'ja';
   const out = [];
   const heading = deriveHeading(data, opts.heading);
-  if (heading) out.push(`# ${heading}`);
+  if (heading) out.push(`# ${String(heading).replace(/\r?\n/g, ' ')}`);
   if (typeof data.note === 'string' && data.note.trim()) out.push(`_${data.note.trim()}_`);
 
   // 状態・メタ情報は 1 行にまとめる

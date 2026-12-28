@@ -9,6 +9,7 @@ import { STATION_COORDS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { haversineDistance } from '../lib/geo.mjs';
 import { jsonResponse, parseJsonResponse } from '../lib/common.mjs';
+import { toJapaneseStationName } from '../lib/lang.mjs';
 import axios from 'axios';
 
 // 避難場所検索の基準座標。STATION_COORDS（主要駅）に無い駅は STATION_COORDS_EXTRA
@@ -90,8 +91,21 @@ export function isEarthquakeSimulation(testAdv) {
   return testAdv?.failureAdviceKey === 'earthquake';
 }
 
+function normalizeShelterLocation(location) {
+  const raw = String(location || '').trim();
+  if (!raw) return '';
+  if (GSI_MUNICIPALITY_CODES[raw] || SHELTER_COORD_LOOKUP[raw]) return raw;
+  const ja = toJapaneseStationName(raw);
+  const candidates = [ja, ja.replace(/(?:駅|站|\s*station)$/iu, '').trim(), raw.replace(/(?:駅|站|\s*station)$/iu, '').trim()];
+  for (const c of candidates) {
+    if (c && (GSI_MUNICIPALITY_CODES[c] || SHELTER_COORD_LOOKUP[c])) return c;
+  }
+  return ja || raw;
+}
+
 export function getGsiMunicipalityCode(location) {
-  return GSI_MUNICIPALITY_CODES[location] || null;
+  const key = normalizeShelterLocation(location);
+  return GSI_MUNICIPALITY_CODES[key] || null;
 }
 
 export async function fetchGsiEmergencyShelters(municipalityCode) {
@@ -102,15 +116,14 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
   try {
     const res = await axios.get(url, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
     const parsed = parseJsonResponse(res.data);
-    if (!parsed || typeof parsed !== 'object') {
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.features)) {
       const stale = cache.getStale(key);
       if (stale?.data) {
         return { ...stale.data, stale: true, cached_at: new Date(stale.fetchedAt).toISOString() };
       }
       return { available: false, source_url: url, features: [], error: 'Invalid GeoJSON response' };
     }
-    const features = Array.isArray(parsed.features) ? parsed.features : [];
-    const data = { available: true, source_url: url, features };
+    const data = { available: true, source_url: url, features: parsed.features };
     cache.set(key, data, cache.gsiEmergencyShelters.ttl);
     return data;
   } catch (error) {
@@ -123,15 +136,17 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
 }
 
 export async function getGroundEmergencyShelters(location, hazardType, userLang = 'ja') {
-  const municipalityCode = getGsiMunicipalityCode(location);
+  const normLoc = normalizeShelterLocation(location);
+  const municipalityCode = getGsiMunicipalityCode(normLoc);
   const hazardField = GSI_SHELTER_HAZARD_FIELDS[hazardType];
-  const loc = SHELTER_COORD_LOOKUP[location];
+  const loc = SHELTER_COORD_LOOKUP[normLoc];
   if (!municipalityCode || !hazardField || !loc) return null;
   const data = await fetchGsiEmergencyShelters(municipalityCode);
   const candidates = data.features
-    .filter(f => f?.properties?.[hazardField] === '1' && Array.isArray(f?.geometry?.coordinates))
+    .filter(f => String(f?.properties?.[hazardField]) === '1' && Array.isArray(f?.geometry?.coordinates) && Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])))
     .map(f => {
-      const [lon, lat] = f.geometry.coordinates;
+      const lon = Number(f.geometry.coordinates[0]);
+      const lat = Number(f.geometry.coordinates[1]);
       return {
         name: f.properties['施設・場所名'], address: f.properties['住所'], common_id: f.properties['共通ID'],
         distance_m: haversineDistance(loc.lat, loc.lon, lat, lon), hazard_compatible: true,
@@ -140,11 +155,13 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
     })
     .sort((a, b) => a.distance_m - b.distance_m)
     .slice(0, 5);
-  const labels = {
+  const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', landslide: '山体滑坡', fire: '火灾' };
+  const labelTable = {
     ja: { source: '国土地理院', hazard: hazardField, disclaimer: '国土地理院の公開データに基づく候補です。最新の指定状況、開設状況、避難経路は自治体の公式情報と現場の指示を必ず確認してください。' },
     en: { source: 'Geospatial Information Authority of Japan', hazard: hazardType, disclaimer: 'These are candidates from GSI public data. Always verify current designation, opening status, and evacuation routes through local-authority information and on-site instructions.' },
-    zh: { source: '日本国土地理院', hazard: hazardField, disclaimer: '这些是基于国土地理院公开数据的候选地点。请务必通过当地政府官方信息和现场指示确认最新指定、开放状态与避难路线。' }
-  }[userLang] || {};
+    zh: { source: '日本国土地理院', hazard: ZH_HAZARD_LABELS[hazardType] || hazardField, disclaimer: '这些是基于国土地理院公开数据的候选地点。请务必通过当地政府官方信息和现场指示确认最新指定、开放状态与避难路线。' }
+  };
+  const labels = labelTable[userLang] || labelTable.ja;
   return {
     source: labels.source, source_url: data.source_url, municipality: GSI_MUNICIPALITY_LABELS[municipalityCode] || municipalityCode,
     municipality_code: municipalityCode, hazard_type: labels.hazard, hazard_field: hazardField,
@@ -165,6 +182,8 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
     ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang)
     : null;
   return jsonResponse({
+    // 安全フィールドが context により上書きされないよう、context を先に展開する
+    ...context,
     status: 'EMERGENCY_MODE_ACTIVE',
     detected_language: userLang,
     emergency_type: 'earthquake',
@@ -189,7 +208,6 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
     },
     ai_transit_advice: MULTILINGUAL_ADVICE.earthquake[userLang] || MULTILINGUAL_ADVICE.earthquake.ja,
     test_mode: true,
-    simulated_failure_type: 'earthquake',
-    ...context
+    simulated_failure_type: 'earthquake'
   });
 }
