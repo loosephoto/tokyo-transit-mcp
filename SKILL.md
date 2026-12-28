@@ -226,6 +226,16 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
+### v2.58.45（2026-12-28）— node:sqlite による L1/L2 永続キャッシュと Worker 索引化 GTFS ストア
+
+外部 npm 依存を増やさず Node.js 標準の `node:sqlite`（Node.js 22.13+ で自動有効）を使い、`.cache/` 配下に 2 つの永続ストアを追加した（静的マスターデータと `package-lock.json` の依存は変更なし）。Node 18/20・書込不能 FS・`TOKYO_TRANSIT_SQLITE_CACHE=off` では従来のインメモリ＋`.cache/gtfs/*.zip` へ自動フォールバックする。
+
+- **L1/L2 永続 KV キャッシュ（`.cache/transit-cache.sqlite`）**: 準静的データ（運賃・駅ローマ字辞書・時刻表・バス系統/標柱時刻表・停留所/駅座標・フェリー GTFS・GSI 避難所・気象庁天気・路線名マップ）をホワイトリスト方式で永続化。`fetched_at` / `expires_at` / `stale_until` を分離し、通信障害・ブレーカー OPEN 時は `cache.getStale()` で最終正常スナップショット（最大 7 日）へ縮退。リアルタイム系（`bike_share` / `flight_data` / `jma_tsunami`）、短 TTL の `bus_data`（< 60s）、未登録キー（ユーザー座標等）は非永続化。`maxBytes`（既定 64MB）超過時は `fetched_at` が古い順に自動逐出＋`PRAGMA incremental_vacuum(64)`。`SyncedCacheMap extends Map` で `cache._store` の Map 互換を維持しつつ L1 逐出時も L2 を保持。
+- **Worker 索引化 GTFS ストア（`.cache/gtfs-index.sqlite`）**: `gtfs-bus-worker.mjs` のワーカースレッド上で ZIP 解凍・全途中停留所（`routeStops`）抽出・SQLite 原子更新（`BEGIN IMMEDIATE … COMMIT`）まで完結。3 文字以上は FTS5 `trigram`、1〜2 文字は `LIKE` 前方一致優先。`searchStops` / `getRoutesForStop` / `findNearbyStops` を提供し、`fetchAllBuses` は SQLite ヒット時に ZIP 取得・Worker 起動を省略、TTL 切れ時も SHA-256 一致なら再パースせず延長。`toei-gtfs-timetable.mjs` は SQLite クエリ＋SHA-256 タッチ＋stale フォールバックへ移行。
+- **安全設計**: `sqlite-store.mjs` で `node:sqlite` を動的ロード（`DatabaseSync` / `Database` 両対応）、WAL・`busy_timeout=5000`・破損時自動再生成・`user_version` スキーマ管理。リーフモジュールは `console.log` を呼ばず MCP stdio の stdout 純度を維持。テスト実行時は `:memory:` に分離。
+- テスト: `tests/sqlite-cache.test.mjs`（16 件）・`tests/gtfs-sqlite.test.mjs`（12 件）を追加し、`package.json` / CI の双方に登録。CI は Node 20/22 のマトリクスに拡張。
+- 検証: offline 36 本 PASS／データゲート 5 本 PASS／`TOKYO_TRANSIT_SQLITE_CACHE=off` で 3 本 PASS／実 ODPT キーで `probe-all-lang` 35/35 PASS。実測: `fetchAllBuses` 初回 7.6s → SQLite ヒット 0.37s、GTFS 索引 7 フィード 17.7MB、都営時刻表 577ms → 48ms、SQLite 経路と従来ビルダーの出力が全組み合わせで一致。
+
 ### v2.58.44（2026-12-23）— v2.58.43 回帰テストの mtime 境界判定を FS 時刻精度非依存へ
 
 `tests/v25843-regression.test.mjs` の S-10（TTL ちょうどのファイルは残る）が、mtime の秒・小数部下位で older に丸まる環境（CI の ext4）で FAIL したため、判定を 1 秒マージン（`now - TTL + 1000`）に変更した。製品コード（`sweepExpiredDiskCache` の `<=` 判定）は v2.58.43 から変更なし。
