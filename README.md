@@ -661,13 +661,16 @@ MCPクライアントからのコンテキストリクエストを受け取り�
 | `ODPT_API_KEY` | ✅ | 必須（[ODPT](https://developer.odpt.org/) から取得） |
 | `FLIGHT_API_KEY` | ⚪ | フライト時刻取得用（[AviationStack](https://aviationstack.com/)）。未設定時は空港アクセス経路のみ（graceful degradation） |
 | `TOKYO_TRANSIT_TEXT_FORMAT` | ⚪ | 応答本文の形式: `both`（既定・Markdown＋JSON）/ `markdown`（より簡潔）/ `json`（従来の動作） |
+| `TOKYO_TRANSIT_SQLITE_CACHE` | ⚪ | `off` で node:sqlite 永続キャッシュ（L2）と GTFS 索引を無効化（既定は Node.js 22.13+ で自動有効。無効時は従来のインメモリ＋`.cache/gtfs` キャッシュ） |
+| `TOKYO_TRANSIT_CACHE_DB` | ⚪ | L2 永続キャッシュの SQLite ファイルパス（既定: `.cache/transit-cache.sqlite`） |
+| `TOKYO_TRANSIT_GTFS_DB` | ⚪ | GTFS 索引の SQLite ファイルパス（既定: `.cache/gtfs-index.sqlite`） |
 
 ---
 
 ## 💾 データの保存と外部送信
 
 - **API キーは `.env` のみ**：`ODPT_API_KEY` と（任意の）`FLIGHT_API_KEY` はリポジトリ直下の `.env` に保存し、MCP クライアントの設定やコードには書きません。`.env` は `.gitignore` で除外されています。
-- **ローカルキャッシュ**：取得した GTFS の zip を `.cache/gtfs/` に最大 1 時間キャッシュします（`.gitignore` 対象）。期限切れのファイルは起動時と書き込み時に自動削除します。会話内容やユーザー入力の履歴はサーバーには保存しません。
+- **ローカルキャッシュ**：取得した GTFS の zip を `.cache/gtfs/` に最大 1 時間キャッシュします（`.gitignore` 対象）。期限切れのファイルは起動時と書き込み時に自動削除します。Node.js 22.13+ では、準静的データ（運賃・時刻表・バス停留所・避難所・天気など）の応答キャッシュと GTFS 索引を `.cache/transit-cache.sqlite`（最大 64MB）と `.cache/gtfs-index.sqlite` に保存し、期限切れ後も最大 7 日は通信障害時のフォールバックとして使います（`TOKYO_TRANSIT_SQLITE_CACHE=off` で無効化）。シェアサイクル・フライト・津波情報などのリアルタイム系とユーザー座標は保存しません。会話内容やユーザー入力の履歴はサーバーには保存しません（検索した駅名がキャッシュのキーとして残ることがあります）。
 - **外部送信**：送信先は ODPT API・気象庁 API・GBFS（ドコモ・バイクシェア / ハローサイクリング）・GTFS の配信元、`FLIGHT_API_KEY` 設定時は AviationStack です。送るのは検索語・駅名・日時などの問い合わせに必要な情報と API キーです。
 - **`-test` モード**：外部 API を呼ばずにローカルで擬似障害を返します。
 
@@ -1380,13 +1383,16 @@ Integrating with ODPT (Open Data Center for Public Transportation) requires the 
 | `ODPT_API_KEY` | ✅ | Required (obtained from [ODPT](https://developer.odpt.org/)) |
 | `FLIGHT_API_KEY` | ⚪ | For flight times ([AviationStack](https://aviationstack.com/)). Without it, only airport access routes are shown (graceful degradation) |
 | `TOKYO_TRANSIT_TEXT_FORMAT` | ⚪ | Response body format: `both` (default, Markdown + JSON) / `markdown` (slimmer) / `json` (previous behavior) |
+| `TOKYO_TRANSIT_SQLITE_CACHE` | ⚪ | Set to `off` to disable the node:sqlite persistent cache (L2) and GTFS index (enabled automatically on Node.js 22.13+; when disabled, the previous in-memory + `.cache/gtfs` cache is used) |
+| `TOKYO_TRANSIT_CACHE_DB` | ⚪ | SQLite file path for the L2 persistent cache (default: `.cache/transit-cache.sqlite`) |
+| `TOKYO_TRANSIT_GTFS_DB` | ⚪ | SQLite file path for the GTFS index (default: `.cache/gtfs-index.sqlite`) |
 
 ---
 
 ## 💾 Data storage and external requests
 
 - **API keys only in `.env`**: `ODPT_API_KEY` and the optional `FLIGHT_API_KEY` are stored in `.env` at the repository root, not in MCP client settings or code. `.env` is ignored by `.gitignore`.
-- **Local cache**: Downloaded GTFS zip files are cached in `.cache/gtfs/` for up to one hour (ignored by `.gitignore`). Expired cache files are removed automatically at startup and on each cache write. The server does not store conversation content or user input history.
+- **Local cache**: Downloaded GTFS zip files are cached in `.cache/gtfs/` for up to one hour (ignored by `.gitignore`). Expired cache files are removed automatically at startup and on each cache write. On Node.js 22.13+, response caches for semi-static data (fares, timetables, bus stops, evacuation sites, weather, etc.) and the GTFS index are stored in `.cache/transit-cache.sqlite` (max 64 MB) and `.cache/gtfs-index.sqlite`, and are kept for up to 7 days after expiry as an outage fallback (`TOKYO_TRANSIT_SQLITE_CACHE=off` disables this). Realtime data (bike share, flights, tsunami alerts) and user coordinates are never stored. The server does not store conversation content or user input history (station names you look up may remain as cache keys).
 - **External requests**: Requests go to the ODPT API, the Japan Meteorological Agency API, GBFS (Docomo Bike Share / Hello Cycling), GTFS providers, and — when `FLIGHT_API_KEY` is set — AviationStack. Only the information needed for the query (search terms, station names, dates, etc.) and the API key are sent.
 - **`-test` mode**: Returns simulated disruptions locally without calling external APIs.
 
@@ -2098,13 +2104,16 @@ MCP 客户端的请求通过 stdio 传递给服务器，服务器安全高效地
 | `ODPT_API_KEY` | ✅ | 必需（可从 [ODPT](https://developer.odpt.org/) 获取） |
 | `FLIGHT_API_KEY` | ⚪ | 航班时刻获取用（[AviationStack](https://aviationstack.com/)）。未配置时仅显示机场接驳路线（优雅降级） |
 | `TOKYO_TRANSIT_TEXT_FORMAT` | ⚪ | 响应正文格式：`both`（默认，Markdown＋JSON）/ `markdown`（更精简）/ `json`（沿用旧行为） |
+| `TOKYO_TRANSIT_SQLITE_CACHE` | ⚪ | 设为 `off` 可禁用 node:sqlite 持久缓存（L2）与 GTFS 索引（Node.js 22.13+ 默认自动启用；禁用时沿用内存＋`.cache/gtfs` 缓存） |
+| `TOKYO_TRANSIT_CACHE_DB` | ⚪ | L2 持久缓存的 SQLite 文件路径（默认: `.cache/transit-cache.sqlite`） |
+| `TOKYO_TRANSIT_GTFS_DB` | ⚪ | GTFS 索引的 SQLite 文件路径（默认: `.cache/gtfs-index.sqlite`） |
 
 ---
 
 ## 💾 数据保存与外部发送
 
 - **API 密钥只放在 `.env`**：`ODPT_API_KEY` 和可选的 `FLIGHT_API_KEY` 保存在仓库根目录的 `.env` 中，不写入 MCP 客户端设置或代码。`.env` 已被 `.gitignore` 排除。
-- **本地缓存**：下载的 GTFS zip 会缓存在 `.cache/gtfs/` 中，最长 1 小时（已被 `.gitignore` 排除）。过期的缓存文件会在启动时和每次写入缓存时自动删除。服务器不保存对话内容或用户输入历史。
+- **本地缓存**：下载的 GTFS zip 会缓存在 `.cache/gtfs/` 中，最长 1 小时（已被 `.gitignore` 排除）。过期的缓存文件会在启动时和每次写入缓存时自动删除。在 Node.js 22.13+ 上，准静态数据（票价、时刻表、公交站、避难场所、天气等）的响应缓存与 GTFS 索引保存在 `.cache/transit-cache.sqlite`（最大 64MB）和 `.cache/gtfs-index.sqlite`，过期后仍保留最长 7 天作为通信故障时的后备（`TOKYO_TRANSIT_SQLITE_CACHE=off` 可禁用）。共享单车、航班、海啸等实时数据以及用户坐标不会保存。服务器不保存对话内容或用户输入历史（查询过的站名可能作为缓存键保留）。
 - **外部发送**：请求发送到 ODPT API、气象厅 API、GBFS（Docomo Bike Share / Hello Cycling）、GTFS 提供方，以及设置 `FLIGHT_API_KEY` 时的 AviationStack。仅发送查询所需的信息（搜索词、站名、日期等）和 API 密钥。
 - **`-test` 模式**：不调用外部 API，而是在本地返回模拟故障。
 

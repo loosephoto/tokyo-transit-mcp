@@ -12,7 +12,7 @@ category: transportation
 
 ## 前提条件
 
-- **Node.js 18+**（ESM・`import` 構文。`"type": "module"`）
+- **Node.js 18+**（ESM・`import` 構文。`"type": "module"`）。**Node.js 22.13+** では組み込み `node:sqlite` により L2 永続キャッシュ（`.cache/transit-cache.sqlite`）と GTFS 索引（`.cache/gtfs-index.sqlite`）が自動有効。Node 18/20 や `TOKYO_TRANSIT_SQLITE_CACHE=off` ではインメモリ＋`.cache/gtfs` へ自動フォールバックする
 - リポジトリ直下で `npm install` 済み（依存: `@modelcontextprotocol/sdk`・`axios`・`adm-zip`・`dotenv`）
 - APIキーはリポジトリルートの `.env` **のみ**に保存（MCPクライアントの env には入れない）。`src/config.mjs` が `src/` を基準に `.env` を解決するため、起動時カレントディレクトリに依存しない。
 
@@ -64,6 +64,14 @@ category: transportation
 ```
 ODPT_API_KEY=取得したAPIキー
 FLIGHT_API_KEY=取得したAPIキー（任意）
+```
+
+任意（Node.js 22.13+ は node:sqlite 永続キャッシュが既定で有効）:
+
+```
+# TOKYO_TRANSIT_SQLITE_CACHE=off          # 永続キャッシュ（L2・GTFS 索引）を無効化
+# TOKYO_TRANSIT_CACHE_DB=.cache/transit-cache.sqlite  # 保存先（既定）
+# TOKYO_TRANSIT_GTFS_DB=.cache/gtfs-index.sqlite      # 保存先（既定）
 ```
 
 ### 3. 実行
