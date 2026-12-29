@@ -3,7 +3,7 @@
  * 依存: config / data/misc / lib / advice / handlers/search-route（getStationRomanToJa）
  */
 import { cache, odptBreaker, API_BASE_URL, API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
-import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
+import { OPERATOR_MAP, NON_RAIL_OPERATORS, FARE_OPERATORS } from '../data/misc.mjs';
 import { getParams, jsonResponse, buildErrorResponse, handleApiError, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName } from '../lib/lang.mjs';
 import { getStationRomanToJa, normalizeStationName } from './search-route.mjs';
@@ -67,7 +67,7 @@ export async function resolveFareStations(rawName, signal = null, options = {}) 
   return candidates;
 }
 
-export const FARE_OPERATORS = ['TokyoMetro', 'Toei', 'MIR', 'TWR', 'Yurikamome', 'YokohamaMunicipal', 'TamaMonorail'];
+export { FARE_OPERATORS };
 // 路線図（OPERATOR_MAP / NON_RAIL_OPERATORS）にはあるが ODPT に運賃データがない事業者（JR・私鉄等）
 const NON_FARE_OPERATORS = Object.values(OPERATOR_MAP)
   .concat(Object.values(NON_RAIL_OPERATORS).map(o => o.id))

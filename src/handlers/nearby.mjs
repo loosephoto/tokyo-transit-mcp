@@ -18,7 +18,8 @@ import { fetchFerryData } from './ferry.mjs';
 import {
   DEFAULT_RADIUS_M, DEFAULT_LIMIT, NEARBY_DATA_SOURCE, BIKE_NETWORK_LABELS,
   clampInt, radiusLadder, buildStationGeoMap, linesForStation, rankNearby,
-  walkMinutes, fmtDistance, fmtWalk, fmtRadius, mapsUrl,
+  walkMinutes, fmtDistance, fmtWalk, fmtRadius, mapsUrl, directionsUrl,
+  roundCoord, evaluateLocationQuality,
   rankBikePorts, rankFerryPorts, portHasCoords, busStopDisplayName, operatorLabel,
   dataSourceUnavailableError,
 } from './nearby-format.mjs';
@@ -56,6 +57,16 @@ export async function findNearbyStops(args, ctx = {}) {
   const baseRadiusM = clampInt(args?.radius_m, DEFAULT_RADIUS_M, 50, 50000);
   const limit = clampInt(args?.limit, DEFAULT_LIMIT, 1, 20);
   const lang = userLang;
+  const rQueryLat = roundCoord(lat, 5);
+  const rQueryLon = roundCoord(lon, 5);
+  const originCoord = { lat: rQueryLat, lon: rQueryLon };
+  const locQuality = evaluateLocationQuality({ accuracy_m: args?.accuracy_m, observed_at: args?.observed_at }, { lang });
+  const privacyNote = lang === 'en'
+    ? 'Your coordinates are rounded to 5 decimal places and used only to process this request; they are not stored or logged. Opening or sharing a directions link sends the rounded start coordinates to Google Maps.'
+    : lang === 'zh'
+      ? '您提供的坐标会四舍五入至小数点后5位，仅用于本次检索的处理，不会被保存或记录。打开或分享步行路线链接时，舍入后的起点坐标会发送给 Google 地图。'
+      : '入力された緯度経度は小数点以下5桁に丸めたうえ、この検索の処理以外に保存・記録されません。徒歩経路リンクを開いたり共有したりすると、丸め後の起点座標が Google マップへ渡されます。';
+  const dirLabel = lang === 'en' ? 'Walking directions' : lang === 'zh' ? '步行路线' : '徒歩経路';
 
   try {
     // geo 取得（テスト注入フック → 既定は各ハンドラのキャッシュ付き fetcher）
@@ -215,7 +226,7 @@ export async function findNearbyStops(args, ctx = {}) {
       const payload = {
         status: 'NO_DATA',
         detected_language: lang,
-        query: { lat, lon, type, radius_m: baseRadiusM, limit },
+        query: { lat: rQueryLat, lon: rQueryLon, type, radius_m: baseRadiusM, limit },
         search_radius_m: lastTriedM,
         radius_expanded: lastTriedM !== baseRadiusM,
         radius_expanded_from_m: lastTriedM !== baseRadiusM ? baseRadiusM : undefined,
@@ -228,11 +239,10 @@ export async function findNearbyStops(args, ctx = {}) {
         bike_share_available: wantBike ? bikeAvailable : undefined,
         ferry_coords_available: wantFerry ? ferryAvailable : undefined,
         station_source: stationSource || undefined,
+        location_quality: locQuality || undefined,
         message: noDataMsg[lang],
         data_source: NEARBY_DATA_SOURCE,
-        privacy_note: lang === 'en' ? 'Your coordinates are used only to process this request; they are not stored or logged.'
-          : lang === 'zh' ? '您提供的坐标仅用于本次检索的处理，不会被保存或记录。'
-            : '入力された緯度経度はこの検索の処理以外に保存・記録されません。'
+        privacy_note: privacyNote
       };
       return jsonResponse(payload, { displayText: lines.join('\n') + '\n' });
     }
@@ -240,18 +250,25 @@ export async function findNearbyStops(args, ctx = {}) {
     // ---------- 項目の組み立て ----------
     const stationItems = stations.map((st) => {
       const linesJa = linesForStation(st.name);
+      const sLat = roundCoord(st.lat, 5);
+      const sLon = roundCoord(st.lon, 5);
       const item = {
         name: getDisplayStationName(st.name, lang),
         distance_m: st.distance_m,
         distance_text: fmtDistance(st.distance_m, lang),
         walk_min: walkMinutes(st.distance_m),
         walk_text: fmtWalk(st.distance_m, lang),
+        lat: sLat,
+        lon: sLon,
         lines: linesJa.map((l) => getLineDisplayName(l, lang)),
-        maps_url: mapsUrl(st.name, 'station', st.lat, st.lon)
+        maps_url: mapsUrl(st.name, 'station', sLat, sLon),
+        directions_url: directionsUrl(originCoord, { lat: sLat, lon: sLon })
       };
       return item;
     });
     const busItems = busStops.map((bs) => {
+      const bLat = roundCoord(bs.lat, 5);
+      const bLon = roundCoord(bs.lon, 5);
       const item = {
         name: busStopDisplayName(bs, lang),
         operator: operatorLabel(bs.operator, lang),
@@ -259,7 +276,10 @@ export async function findNearbyStops(args, ctx = {}) {
         distance_text: fmtDistance(bs.distance_m, lang),
         walk_min: walkMinutes(bs.distance_m),
         walk_text: fmtWalk(bs.distance_m, lang),
-        maps_url: mapsUrl(bs.name, 'busstop', bs.lat, bs.lon)
+        lat: bLat,
+        lon: bLon,
+        maps_url: mapsUrl(bs.name, 'busstop', bLat, bLon),
+        directions_url: directionsUrl(originCoord, { lat: bLat, lon: bLon })
       };
       if (bs.patterns !== undefined) item.route_patterns = bs.patterns;
       if (bs.poles !== undefined) item.poles = bs.poles;
@@ -267,6 +287,8 @@ export async function findNearbyStops(args, ctx = {}) {
     });
     const bikeItems = bikePorts.map((bp) => {
       const net = BIKE_NETWORK_LABELS[bp.network] || { ja: bp.network || '', en: bp.network || '', zh: bp.network || '' };
+      const kLat = roundCoord(bp.lat, 5);
+      const kLon = roundCoord(bp.lon, 5);
       return {
         name: bp.name,
         operator: net[lang] || bp.network || '',
@@ -276,7 +298,10 @@ export async function findNearbyStops(args, ctx = {}) {
         distance_text: fmtDistance(bp.distance_m, lang),
         walk_min: walkMinutes(bp.distance_m),
         walk_text: fmtWalk(bp.distance_m, lang),
-        maps_url: mapsUrl(bp.name, 'bike', bp.lat, bp.lon)
+        lat: kLat,
+        lon: kLon,
+        maps_url: mapsUrl(bp.name, 'bike', kLat, kLon),
+        directions_url: directionsUrl(originCoord, { lat: kLat, lon: kLon })
       };
     });
     // 港: 水上バス（東京クルーズ）とフェリー（東海汽船ほか）に分けて組み立てる
@@ -285,18 +310,25 @@ export async function findNearbyStops(args, ctx = {}) {
       if (trans && lang !== 'ja' && trans[lang]) return trans[lang];
       return name;
     };
-    const portItem = (fp) => ({
-      name: ferryPortDisplayName(fp.name),
-      kind: fp.kind,
-      kind_label: fp.kind === 'water_bus'
-        ? (lang === 'en' ? 'Water bus' : lang === 'zh' ? '水上巴士' : '水上バス')
-        : (lang === 'en' ? 'Ferry' : lang === 'zh' ? '轮渡' : 'フェリー'),
-      distance_m: fp.distance_m,
-      distance_text: fmtDistance(fp.distance_m, lang),
-      walk_min: walkMinutes(fp.distance_m),
-      walk_text: fmtWalk(fp.distance_m, lang),
-      maps_url: mapsUrl(fp.name, fp.kind, fp.lat, fp.lon)
-    });
+    const portItem = (fp) => {
+      const pLat = roundCoord(fp.lat, 5);
+      const pLon = roundCoord(fp.lon, 5);
+      return {
+        name: ferryPortDisplayName(fp.name),
+        kind: fp.kind,
+        kind_label: fp.kind === 'water_bus'
+          ? (lang === 'en' ? 'Water bus' : lang === 'zh' ? '水上巴士' : '水上バス')
+          : (lang === 'en' ? 'Ferry' : lang === 'zh' ? '轮渡' : 'フェリー'),
+        distance_m: fp.distance_m,
+        distance_text: fmtDistance(fp.distance_m, lang),
+        walk_min: walkMinutes(fp.distance_m),
+        walk_text: fmtWalk(fp.distance_m, lang),
+        lat: pLat,
+        lon: pLon,
+        maps_url: mapsUrl(fp.name, fp.kind, pLat, pLon),
+        directions_url: directionsUrl(originCoord, { lat: pLat, lon: pLon })
+      };
+    };
     const waterBusItems = ferryPorts.filter((fp) => fp.kind === 'water_bus').map(portItem);
     const ferryItems = ferryPorts.filter((fp) => fp.kind === 'ferry').map(portItem);
 
@@ -373,13 +405,14 @@ export async function findNearbyStops(args, ctx = {}) {
           : `📍 現在地周辺: ${joined}`;
     }
 
-    // ---------- 整形テキスト（#121 の出力仕様に沿う） ----------
+    // ---------- 整形テキスト（#121 の出力仕様に沿う・#143 徒歩経路リンク付き） ----------
     const textLines = [summaryLine, ''];
+    const dirSep = lang === 'en' ? ' · ' : '・';
     if (wantStation && stationItems.length) {
       textLines.push(lang === 'en' ? '🚉 Nearest stations' : lang === 'zh' ? '🚉 最近的车站' : '🚉 最寄り駅');
       stationItems.forEach((it, i) => {
         const paren = it.lines.length ? `（${it.lines.join('・')}）` : '';
-        textLines.push(`${i + 1}. [${it.name}](${it.maps_url})${paren}${it.distance_text}・${it.walk_text}`);
+        textLines.push(`${i + 1}. [${it.name}](${it.maps_url})${paren}${it.distance_text}・${it.walk_text}${dirSep}[${dirLabel}](${it.directions_url})`);
       });
       textLines.push('');
     }
@@ -393,7 +426,7 @@ export async function findNearbyStops(args, ctx = {}) {
           ? (lang === 'en' ? ` · ${it.route_patterns} route${it.route_patterns === 1 ? '' : 's'}`
             : lang === 'zh' ? `・${it.route_patterns}条线路` : `・${it.route_patterns}系統`)
           : '';
-        textLines.push(`${i + 1}. [${it.name}](${it.maps_url})（${it.operator}${routesPart}）${it.distance_text}・${it.walk_text}`);
+        textLines.push(`${i + 1}. [${it.name}](${it.maps_url})（${it.operator}${routesPart}）${it.distance_text}・${it.walk_text}${dirSep}[${dirLabel}](${it.directions_url})`);
       });
       textLines.push('');
     }
@@ -406,7 +439,7 @@ export async function findNearbyStops(args, ctx = {}) {
           : lang === 'zh' ? `可借${it.bikes_available}辆`
             : `貸出${it.bikes_available}台`;
         const sep = lang === 'en' ? ' · ' : '・';
-        textLines.push(`${i + 1}. [${it.name}](${it.maps_url})（${it.operator}${sep}${bikesPart}）${it.distance_text}・${it.walk_text}`);
+        textLines.push(`${i + 1}. [${it.name}](${it.maps_url})（${it.operator}${sep}${bikesPart}）${it.distance_text}・${it.walk_text}${dirSep}[${dirLabel}](${it.directions_url})`);
       });
       textLines.push('');
     }
@@ -414,7 +447,7 @@ export async function findNearbyStops(args, ctx = {}) {
       textLines.push(lang === 'en' ? '🚤 Nearest water bus piers'
         : lang === 'zh' ? '🚤 最近的水上巴士乘船处' : '🚤 最寄りの水上バス乗り場');
       waterBusItems.forEach((it, i) => {
-        textLines.push(`${i + 1}. [${it.name}](${it.maps_url}) ${it.distance_text}・${it.walk_text}`);
+        textLines.push(`${i + 1}. [${it.name}](${it.maps_url}) ${it.distance_text}・${it.walk_text}${dirSep}[${dirLabel}](${it.directions_url})`);
       });
       textLines.push('');
     }
@@ -422,13 +455,21 @@ export async function findNearbyStops(args, ctx = {}) {
       textLines.push(lang === 'en' ? '⛴️ Nearest ferry terminals'
         : lang === 'zh' ? '⛴️ 最近的轮渡港口' : '⛴️ 最寄りのフェリー港');
       ferryItems.forEach((it, i) => {
-        textLines.push(`${i + 1}. [${it.name}](${it.maps_url}) ${it.distance_text}・${it.walk_text}`);
+        textLines.push(`${i + 1}. [${it.name}](${it.maps_url}) ${it.distance_text}・${it.walk_text}${dirSep}[${dirLabel}](${it.directions_url})`);
       });
       textLines.push('');
     }
 
-    // ---------- 注記（無音にしない: 拡大・乗り場・縮退を明示） ----------
+    // ---------- 注記（無音にしない: 拡大・乗り場・縮退・直線距離・精度鮮度を明示） ----------
     const notes = [];
+    notes.push(lang === 'en'
+      ? '※ Distances and walk times are straight-line estimates (80 m/min). Open the walking directions link for the actual road distance.'
+      : lang === 'zh'
+        ? '※ 距离和步行时间为直线距离估算（80米/分钟）。实际道路距离请查看步行路线链接。'
+        : '※ 距離・徒歩換算は直線距離ベースの概算（80m/分）です。実際の道のりは「徒歩経路」リンク側でご確認ください。');
+    if (locQuality?.warnings?.length) {
+      for (const w of locQuality.warnings) notes.push(`⚠️ ${w}`);
+    }
     if (wantStation && stationItems.length === 0) {
       const maxM = radiusLadder(baseRadiusM).at(-1);
       notes.push(lang === 'en'
@@ -541,7 +582,8 @@ export async function findNearbyStops(args, ctx = {}) {
     const payload = {
       status: 'SUCCESS',
       detected_language: lang,
-      query: { lat, lon, type, radius_m: baseRadiusM, limit },
+      query: { lat: rQueryLat, lon: rQueryLon, type, radius_m: baseRadiusM, limit },
+      distance_basis: 'straight_line',
       summary: summaryLine,
       stations: stationItems,
       bus_stops: busItems,
@@ -552,7 +594,8 @@ export async function findNearbyStops(args, ctx = {}) {
       bus_operators_covered: wantBus ? BUS_OPERATORS.map((o) => o.id) : undefined,
       bike_share_available: wantBike ? bikeAvailable : undefined,
       ferry_coords_available: wantFerry ? ferryAvailable : undefined,
-      station_source: stationSource || undefined
+      station_source: stationSource || undefined,
+      location_quality: locQuality || undefined
     };
     // 各種別の実効半径（見つかった段の半径）と拡大フラグ
     if (wantStation && stationRadiusM) payload.station_radius_m = stationRadiusM;
@@ -592,10 +635,7 @@ export async function findNearbyStops(args, ctx = {}) {
           : '水上バス・フェリー港の座標は現在取得できません（GTFS取得不可）。';
     }
     payload.data_source = NEARBY_DATA_SOURCE;
-    payload.privacy_note = lang === 'en'
-      ? 'Your coordinates are used only to process this request; they are not stored or logged.'
-      : lang === 'zh' ? '您提供的坐标仅用于本次检索的处理，不会被保存或记录。'
-        : '入力された緯度経度はこの検索の処理以外に保存・記録されません。';
+    payload.privacy_note = privacyNote;
 
     return jsonResponse(payload, { displayText: textLines.join('\n').trimEnd() + '\n' });
   } catch (error) {

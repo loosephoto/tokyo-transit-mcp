@@ -7,8 +7,10 @@ import { STATION_COORDS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { buildErrorResponse } from '../lib/common.mjs';
 import { kanaToRomaji, simplify, titleCase } from '../lib/kana-romaji.mjs';
-import { haversineM } from '../lib/geo.mjs';
+import { haversineM, roundCoord, directionsUrl, evaluateLocationQuality } from '../lib/geo.mjs';
 import { STATION_TO_LINES } from './route-graph.mjs';
+
+export { roundCoord, directionsUrl, evaluateLocationQuality };
 
 export const WALK_M_PER_MIN = 80;
 export const DEFAULT_RADIUS_M = 1000;
@@ -117,7 +119,9 @@ export function mapsUrl(jaName, kind, lat, lon) {
   } else {
     label = `${jaName} フェリー乗り場`;
   }
-  const query = `${label} @${lat},${lon}`;
+  const rLat = roundCoord(lat, 5);
+  const rLon = roundCoord(lon, 5);
+  const query = `${label} @${rLat},${rLon}`;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 

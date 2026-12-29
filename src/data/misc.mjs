@@ -259,6 +259,47 @@ export const OPERATOR_MAP = {
   tsukuba: 'MIR' // つくばエクスプレスの ODPT 事業者ID（首都圏新都市鉄道）
 };
 
+// ODPT odpt:RailwayFare 収録対象の事業者（fare.mjs / search-route.mjs 共用）
+export const FARE_OPERATORS = ['TokyoMetro', 'Toei', 'MIR', 'TWR', 'Yurikamome', 'YokohamaMunicipal', 'TamaMonorail'];
+
+// 路線名（日本語）→ 事業者ID の解決（運賃カバレッジ判定用）
+export function lineToOperatorId(lineName) {
+  const s = String(lineName || '').trim();
+  if (!s) return null;
+  if (/^(?:東京メトロ|丸ノ内線支線)/.test(s)) return 'TokyoMetro';
+  if (/^(?:都営|日暮里舎人ライナー|都電荒川線)/.test(s)) return 'Toei';
+  if (s.startsWith('つくばエクスプレス')) return 'MIR';
+  if (s.startsWith('りんかい線')) return 'TWR';
+  if (s.startsWith('ゆりかもめ')) return 'Yurikamome';
+  if (s.startsWith('横浜市営地下鉄')) return 'YokohamaMunicipal';
+  if (s.startsWith('多摩モノレール')) return 'TamaMonorail';
+  if (s.startsWith('JR')) return 'JR-East';
+  if (s.startsWith('小田急')) return 'Odakyu';
+  if (s.startsWith('京王')) return 'Keio';
+  if (s.startsWith('西武')) return 'Seibu';
+  if (s.startsWith('東武')) return 'Tobu';
+  if (s.startsWith('京急')) return 'Keikyu';
+  if (s.startsWith('京成')) return 'Keisei';
+  if (s.startsWith('相鉄')) return 'Sotetsu';
+  if (s.startsWith('東急')) return 'Tokyu';
+  if (s.startsWith('みなとみらい線')) return 'Minatomirai';
+  if (s.startsWith('箱根登山線')) return 'OdakyuHakone';
+  if (s.startsWith('北総鉄道')) return 'Hokuso';
+  if (s.startsWith('埼玉高速鉄道')) return 'SaitamaRailway';
+  if (s.startsWith('東葉高速鉄道')) return 'ToyoRapid';
+  if (s.startsWith('芝山鉄道')) return 'Shibayama';
+  if (s.startsWith('関東鉄道')) return 'KantoRailway';
+  if (s.startsWith('江ノ島電鉄')) return 'Enoden';
+  if (s.startsWith('東京モノレール')) return 'TokyoMonorail';
+  if (s.startsWith('湘南モノレール')) return 'ShonanMonorail';
+  if (s.startsWith('千葉都市モノレール')) return 'ChibaUrbanMonorail';
+  if (s.startsWith('埼玉新都市交通')) return 'SaitamaNewUrbanTransit';
+  if (s.startsWith('秩父鉄道')) return 'ChichibuRailway';
+  if (s.startsWith('富士急行線')) return 'Fujikyu';
+  if (s.startsWith('ディズニーリゾートライン')) return 'DisneyResortLine';
+  return null;
+}
+
 export const RAIL_OPERATOR_LABELS = {
   TokyoMetro: { ja: '東京メトロ', en: 'Tokyo Metro', zh: '东京地铁' },
   Toei: { ja: '都営地下鉄', en: 'Toei Subway', zh: '都营地铁' },

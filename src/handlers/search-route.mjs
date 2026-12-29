@@ -9,10 +9,11 @@ import { RAILWAY_LINES, AMBIGUOUS_STATION_LINES, STATION_COORDS } from '../data/
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
-import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS } from '../data/misc.mjs';
+import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId } from '../data/misc.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
-import { haversineDistance } from '../lib/geo.mjs';
+import { haversineDistance, haversineM, roundCoord, directionsUrl, evaluateLocationQuality } from '../lib/geo.mjs';
+import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
 import { parseTestMode, detectFailureType } from '../advice/transit-advice.mjs';
 import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
 import { buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
@@ -158,9 +159,43 @@ export async function findNearestBikeStations(stationName, userLocation = null, 
 }
 
 
+function parseCoordLocation(raw) {
+  let loc = null;
+  if (raw && typeof raw === 'object' && typeof raw.lat === 'number' && typeof raw.lon === 'number') {
+    loc = { lat: raw.lat, lon: raw.lon };
+    if (raw.accuracy_m !== undefined) loc.accuracy_m = raw.accuracy_m;
+    if (raw.observed_at !== undefined) loc.observed_at = raw.observed_at;
+  } else if (typeof raw === 'string') {
+    const m = raw.trim().match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+    if (m) loc = { lat: parseFloat(m[1]), lon: parseFloat(m[2]) };
+  }
+  if (!loc) return null;
+  if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon) || loc.lat < -90 || loc.lat > 90 || loc.lon < -180 || loc.lon > 180) {
+    return null;
+  }
+  return loc;
+}
+
+function getStationCoord(name) {
+  if (!name) return null;
+  if (BIKE_COORD_LOOKUP[name]) return BIKE_COORD_LOOKUP[name];
+  const base = String(name).replace(/[（(][^）)]+[）)]$/, '').trim();
+  return BIKE_COORD_LOOKUP[base] || null;
+}
+
+let _cachedBuiltInStationGeo = null;
+function getBuiltInStationGeo() {
+  if (!_cachedBuiltInStationGeo) _cachedBuiltInStationGeo = buildStationGeoMap(null);
+  return _cachedBuiltInStationGeo;
+}
+
+function resolveNearestRailCandidates(lat, lon, maxCandidates, maxRadiusM = 5000) {
+  return rankNearby(lat, lon, getBuiltInStationGeo(), maxRadiusM, maxCandidates);
+}
+
 export async function searchRoute(args, ctx = {}) {
   const signal = ctx?.signal || null;
-  const cancelLang = resolveLang(args) || detectLanguage(`${args?.from || ''} ${args?.to || ''}`) || 'ja';
+  const cancelLang = resolveLang(args) || detectLanguage(`${args?.from || ''} ${args?.to || ''} ${args?.to_name || ''}`) || 'ja';
   if (signal?.aborted) {
     return cancelledResponse(cancelLang);
   }
@@ -185,18 +220,19 @@ async function searchRouteInner(args, ctx = {}) {
   let fromInput = parsedArgs.from, toInput = parsedArgs.to;
   let simulatedFailure = parsedArgs.simulatedFailure;
 
-  // ユーザーの現在位置（GPS）: { lat, lon } 任意。指定時はシェアサイクル検索の基準にする
-  let userLocation = null;
-  if (args.user_location && typeof args.user_location.lat === 'number' && typeof args.user_location.lon === 'number') {
-    userLocation = { lat: args.user_location.lat, lon: args.user_location.lon };
-  } else if (typeof args.user_location === 'string') {
-    const m = args.user_location.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
-    if (m) userLocation = { lat: parseFloat(m[1]), lon: parseFloat(m[2]) };
-  }
-  // 🔴 緯度経度の範囲検証（lat: -90〜90 / lon: -180〜180）。範囲外は無効として無視する。
-  if (userLocation && !(userLocation.lat >= -90 && userLocation.lat <= 90 && userLocation.lon >= -180 && userLocation.lon <= 180)) {
-    userLocation = null;
-  }
+  // 座標入力（#143 / #144）: from_location / user_location / to_location / to_name
+  const parsedUserLoc = parseCoordLocation(args.user_location);
+  const parsedFromLoc = parseCoordLocation(args.from_location);
+  const parsedToLoc = parseCoordLocation(args.to_location);
+  const userLocation = parsedFromLoc || parsedUserLoc;
+  const toLocation = parsedToLoc;
+  const toNameLabel = (typeof args.to_name === 'string' && args.to_name.trim()) ? args.to_name.trim() : '';
+
+  const fromTrim = String(fromInput || '').trim();
+  const toTrim = String(toInput || '').trim();
+  const originIsCoord = !fromTrim && !!userLocation;
+  const destIsCoord = !toTrim && !!toLocation;
+  const hasCoordMode = originIsCoord || destIsCoord;
 
   let userLang = 'ja';
   // 明示的な言語指定（args.language / args.lang）が最優先。
@@ -216,43 +252,61 @@ async function searchRouteInner(args, ctx = {}) {
     // 駅名が日本語（ja）の場合は userLang を 'ja' のままにする。
     // （ja/zh 共通キーワードの場合、駅名の言語を信頼する）
   } else {
-    // 明示指定なし: from/to 双方を判定し、いずれかが zh/en ならその言語を採用（中国語/英語検索に検索言語で応答）
-    const fL = detectLanguage(fromInput);
-    const tL = detectLanguage(toInput);
+    // 明示指定なし: from/to/to_name 双方を判定し、いずれかが zh/en ならその言語を採用
+    const fL = fromTrim ? detectLanguage(fromInput) : 'ja';
+    const tL = toTrim ? detectLanguage(toInput) : (toNameLabel ? detectLanguage(toNameLabel) : 'ja');
     userLang = fL !== 'ja' ? fL : tL !== 'ja' ? tL : 'ja';
   }
+  const locQuality = evaluateLocationQuality(userLocation, { lang: userLang });
+  const privacyNote = (userLocation || toLocation)
+    ? (userLang === 'en'
+      ? 'Coordinates are rounded to 5 decimal places and used only to process this request; they are not stored or logged. Opening or sharing a directions link sends the rounded start coordinates to Google Maps.'
+      : userLang === 'zh'
+        ? '坐标会四舍五入至小数点后5位，仅用于本次检索的处理，不会被保存或记录。打开或分享步行路线链接时，舍入后的起点坐标会发送给 Google 地图。'
+        : '入力された緯度経度は小数点以下5桁に丸めたうえ、この検索の処理以外に保存・記録されません。徒歩経路リンクを開いたり共有したりすると、丸め後の起点座標が Google マップへ渡されます。')
+    : undefined;
 
   // 地震時は鉄道・トラム・バス等の通常経路を提示せず、安全確保を優先する。
   if (simulatedFailure && detectFailureType(simulatedFailure, userLang)?.adviceKey === 'earthquake') {
-    return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromInput, to: toInput });
+    return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromInput || toNameLabel, to: toInput || toNameLabel });
   }
 
   // 🚄 特急・新幹線リクエスト: 経路グラフは普通列車ベースのため、該当駅の窓口案内を返す。
   // （新幹線・特急の乗り換え対応は大規模改修が必要なため見送り。窓口案内のみ表示）
-  if (detectLimitedExpressRequest(fromInput, toInput)) {
+  if ((fromTrim || toTrim) && detectLimitedExpressRequest(fromInput, toInput)) {
     return jsonResponse(buildLimitedExpressGuidance(userLang, fromInput, toInput));
   }
 
-  if (!fromInput || !toInput) {
-    const msg = userLang === 'en' ? 'Please specify both from and to stations.' :
-                userLang === 'zh' ? '请同时指定出发站和到达站。' : '出発駅と到着駅の両方を指定してください。';
-    return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, from: fromInput, to: toInput }));
-  }
-
-  const fromName = normalizeStationName(fromInput);
-  const toName = normalizeStationName(toInput);
-  // 🔴 空白のみの入力・同一駅は INVALID_INPUT にする（main_line:null の SUCCESS を返さない）
-  if (!String(fromInput || '').trim() || !String(toInput || '').trim()) {
-    const msg = userLang === 'en' ? 'Please specify both from and to stations.' :
-                userLang === 'zh' ? '请同时指定出发站和到达站。' : '出発駅と到着駅の両方を指定してください。';
+  if ((!fromTrim && !originIsCoord) || (!toTrim && !destIsCoord)) {
+    const msg = userLang === 'en' ? 'Please specify both origin (from or from_location) and destination (to or to_location).' :
+                userLang === 'zh' ? '请同时指定出发地（from 或 from_location）和目的地（to 或 to_location）。' :
+                '出発地（from または from_location）と到着地（to または to_location）の両方を指定してください。';
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
   }
-  if (fromName === toName) {
+
+  // 座標モードの最寄り駅候補を先に抽出（天気エリア解決にも利用、通信前にエリア外を判定）
+  const originCoordCands = originIsCoord ? resolveNearestRailCandidates(userLocation.lat, userLocation.lon, 2, 5000) : [];
+  const destCoordCands = destIsCoord ? resolveNearestRailCandidates(toLocation.lat, toLocation.lon, 3, 5000) : [];
+  if (originIsCoord && originCoordCands.length === 0) {
+    const msg = userLang === 'en' ? 'No railway stations found within 5 km of the origin coordinates (outside the covered Tokyo area).'
+      : userLang === 'zh' ? '出发地坐标半径5公里内未找到铁路车站（可能位于东京圈服务范围外）。'
+        : '出発地の座標から半径5km以内に鉄道駅が見つかりませんでした（対応エリア外の可能性があります）。';
+    return jsonResponse({ status: 'NO_DATA', detected_language: userLang, message: msg, routes: [], privacy_note: privacyNote });
+  }
+  if (destIsCoord && destCoordCands.length === 0) {
+    const msg = userLang === 'en' ? 'No railway stations found within 5 km of the destination coordinates (outside the covered Tokyo area).'
+      : userLang === 'zh' ? '目的地坐标半径5公里内未找到铁路车站（可能位于东京圈服务范围外）。'
+        : '目的地の座標から半径5km以内に鉄道駅が見つかりませんでした（対応エリア外の可能性があります）。';
+    return jsonResponse({ status: 'NO_DATA', detected_language: userLang, message: msg, routes: [], privacy_note: privacyNote });
+  }
+
+  let fromName = originIsCoord ? originCoordCands[0].name : normalizeStationName(fromInput);
+  let toName = destIsCoord ? destCoordCands[0].name : normalizeStationName(toInput);
+  if (!hasCoordMode && fromName === toName) {
     const msg = userLang === 'en' ? `Departure and arrival are the same station (${fromName}).` :
                 userLang === 'zh' ? `出发站和到达站是同一个站（${fromName}）。` : `出発駅と到着駅が同じです（${fromName}）。`;
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
   }
-  const webSearchUrl = `https://transit.yahoo.co.jp/search/result?from=${encodeURIComponent(fromName)}&to=${encodeURIComponent(toName)}`;
 
   let isRainy = false, isSevereWeather = false, isSevereWind = false, weatherText = "未取得", isTrainSuspended = false, delayMessage = "";
   let busTransferDetected = false, busTransferDetail = "", isHot = false;
@@ -420,6 +474,147 @@ async function searchRouteInner(args, ctx = {}) {
   // -test 津波（failureAdviceKey='emergency'）では isSevereWeather が false のまま
   // 自転車が表示される不都合があった（実測確認）。
   const isDisasterRisk = failureAdviceKey && ['emergency', 'earthquake', 'typhoon', 'flood', 'fire'].includes(failureAdviceKey);
+  // 🗺️ 経路探索エンジン（ODPTキー不要・自己完結型）で実ルートを算出
+  let routeOperational = true;
+  let routeResult = null;
+  let candidateRoutesOut = undefined;
+  let winningOriginWalk = null;
+  let winningDestWalk = null;
+
+  if (simulatedFailure) {
+    routeResult = { error: 'TEST_MODE' };
+  } else if (hasCoordMode) {
+    const origList = originIsCoord ? originCoordCands : [{ name: fromName, lat: null, lon: null, distance_m: 0 }];
+    const destList = destIsCoord ? destCoordCands : [{ name: toName, lat: null, lon: null, distance_m: 0 }];
+    const evaluated = [];
+    const seenPairs = new Set();
+    let lastErrorResult = null;
+    for (const oc of origList) {
+      for (const dc of destList) {
+        if (oc.name === dc.name) continue;
+        const pairKey = `${oc.name}\t${dc.name}`;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+        let op = true;
+        let rr = computeRoutes(oc.name, dc.name, { blockedLines: suspendedLineNames });
+        if (suspendedLineNames.size > 0 && rr?.error === 'NO_ROUTE') {
+          const fb = computeRoutes(oc.name, dc.name);
+          if (fb?.routes) { rr = fb; op = false; }
+        }
+        if (!rr?.routes?.length) {
+          lastErrorResult = rr;
+          continue;
+        }
+        const best = rr.routes[0];
+        const oCoord = getStationCoord(rr.from || oc.name);
+        const dCoord = getStationCoord(rr.to || dc.name);
+        const origWalkM = userLocation && oCoord ? Math.round(haversineM(userLocation.lat, userLocation.lon, oCoord.lat, oCoord.lon)) : 0;
+        const origWalkMin = origWalkM > 0 ? walkMinutes(origWalkM) : 0;
+        const destWalkM = toLocation && dCoord ? Math.round(haversineM(dCoord.lat, dCoord.lon, toLocation.lat, toLocation.lon)) : 0;
+        const destWalkMin = destWalkM > 0 ? walkMinutes(destWalkM) : 0;
+        const transitMin = Number(best.summary?.estimated_minutes) || 0;
+        evaluated.push({
+          rawFrom: rr.from || oc.name,
+          rawTo: rr.to || dc.name,
+          routeResult: rr,
+          routeOperational: op,
+          oCoord,
+          dCoord,
+          origin_walk_m: origWalkM,
+          origin_walk_minutes: origWalkMin,
+          transit_minutes: transitMin,
+          dest_walk_m: destWalkM,
+          dest_walk_minutes: destWalkMin,
+          total_walk_m: origWalkM + destWalkM,
+          total_minutes: origWalkMin + transitMin + destWalkMin,
+          transfers: Number(best.summary?.transfers) || 0,
+          total_stops: Number(best.summary?.total_stops) || 0,
+          main_line: best.summary?.main_line || ''
+        });
+      }
+    }
+    if (evaluated.length > 0) {
+      evaluated.sort((a, b) =>
+        (a.total_minutes - b.total_minutes)
+        || (a.transfers - b.transfers)
+        || (a.total_walk_m - b.total_walk_m)
+      );
+      const winner = evaluated[0];
+      routeResult = winner.routeResult;
+      routeOperational = winner.routeOperational;
+      fromName = winner.rawFrom;
+      toName = winner.rawTo;
+      winningOriginWalk = { m: winner.origin_walk_m, min: winner.origin_walk_minutes, coord: winner.oCoord };
+      winningDestWalk = { m: winner.dest_walk_m, min: winner.dest_walk_minutes, coord: winner.dCoord };
+      candidateRoutesOut = evaluated.map((ev, idx) => ({
+        rank: idx + 1,
+        from: getDisplayStationName(ev.rawFrom, userLang),
+        to: getDisplayStationName(ev.rawTo, userLang),
+        origin_walk_m: ev.origin_walk_m,
+        origin_walk_minutes: ev.origin_walk_minutes,
+        origin_directions_url: (userLocation && ev.oCoord) ? directionsUrl(userLocation, ev.oCoord) : undefined,
+        transit_minutes: ev.transit_minutes,
+        dest_walk_m: ev.dest_walk_m,
+        dest_walk_minutes: ev.dest_walk_minutes,
+        dest_directions_url: (toLocation && ev.dCoord) ? directionsUrl(ev.dCoord, toLocation) : undefined,
+        total_walk_m: ev.total_walk_m,
+        total_minutes: ev.total_minutes,
+        transfers: ev.transfers,
+        total_stops: ev.total_stops,
+        main_line: getDisplayLineName(ev.main_line, userLang)
+      }));
+    } else if (originIsCoord && destIsCoord && origList[0].name === destList[0].name) {
+      // 出発・到着ともに同一最寄り駅圏内のため徒歩移動を直接案内
+      const directM = Math.round(haversineM(userLocation.lat, userLocation.lon, toLocation.lat, toLocation.lon));
+      const directMin = walkMinutes(directM);
+      const directUrl = directionsUrl(userLocation, toLocation);
+      const nearestDisp = getDisplayStationName(origList[0].name, userLang);
+      const targetDisp = toNameLabel || (userLang === 'en' ? 'Destination' : userLang === 'zh' ? '目的地' : '目的地');
+      const walkOnlyPayload = {
+        status: 'SUCCESS',
+        mode: 'LIVE',
+        detected_language: userLang,
+        detected_user_language: userLang,
+        from: nearestDisp,
+        to: targetDisp,
+        routes: [],
+        distance_basis: 'straight_line',
+        destination_place: {
+          name: toNameLabel || undefined,
+          lat: roundCoord(toLocation.lat, 5),
+          lon: roundCoord(toLocation.lon, 5),
+          nearest_station: nearestDisp,
+          walk_distance_m: directM,
+          walk_minutes: directMin,
+          directions_url: directUrl,
+          direct_directions_url: directUrl,
+          link_label: userLang === 'en' ? 'Walking directions' : userLang === 'zh' ? '步行路线' : '徒歩経路'
+        },
+        weather_text: translateWeather(weatherText, userLang),
+        ai_transit_advice: userLang === 'en'
+          ? `Both origin and ${targetDisp} are nearest to ${nearestDisp} Station; walking directly (~${directM} m straight-line, ~${directMin} min) is recommended.`
+          : userLang === 'zh'
+            ? `出发地与${targetDisp}均以${nearestDisp}站为最近车站，建议直接步行前往（直线约${directM}米，约${directMin}分钟）。`
+            : `出発地・${targetDisp}のどちらも最寄り駅は${nearestDisp}駅です。直接の徒歩移動（直線約${directM}m・約${directMin}分）をご検討ください。`,
+        location_quality: locQuality || undefined,
+        privacy_note: privacyNote
+      };
+      return jsonResponse(walkOnlyPayload, { displayText: buildDisplayText(walkOnlyPayload, userLang) });
+    } else {
+      routeResult = lastErrorResult || { error: 'NO_ROUTE', from: fromName, to: toName };
+    }
+  } else {
+    routeResult = computeRoutes(fromName, toName, { blockedLines: suspendedLineNames });
+    if (suspendedLineNames.size > 0 && routeResult?.error === 'NO_ROUTE') {
+      const fallbackRoute = computeRoutes(fromName, toName);
+      if (fallbackRoute?.routes) {
+        routeResult = fallbackRoute;
+        routeOperational = false;
+      }
+    }
+  }
+
+  const webSearchUrl = `https://transit.yahoo.co.jp/search/result?from=${encodeURIComponent(fromName)}&to=${encodeURIComponent(toName)}`;
   let bikeShareInfo = null;
   let destinationBikeShareInfo = null;
   if (isTrainSuspended && !isSevereWeather && !isSevereWind && !isSnowRisk && !isDisasterRisk) {
@@ -438,19 +633,6 @@ async function searchRouteInner(args, ctx = {}) {
     buildCommunityBusAccessBlock(toName, userLang)
   ].filter(Boolean);
   const communityBusAccessOut = communityBusAccess.length ? communityBusAccess : undefined;
-
-  // 🗺️ 経路探索エンジン（ODPTキー不要・自己完結型）で実ルートを算出
-  let routeOperational = true;
-  let routeResult = (simulatedFailure)
-    ? { error: 'TEST_MODE' }
-    : computeRoutes(fromName, toName, { blockedLines: suspendedLineNames });
-  if (!simulatedFailure && suspendedLineNames.size > 0 && routeResult?.error === 'NO_ROUTE') {
-    const fallbackRoute = computeRoutes(fromName, toName);
-    if (fallbackRoute?.routes) {
-      routeResult = fallbackRoute;
-      routeOperational = false;
-    }
-  }
 
   // ルートが見つからない場合は、エラー種別に応じた統一エラー応答を返す（SUCCESSを誤って返さない）
   if (routeResult && routeResult.error && routeResult.error !== 'TEST_MODE') {
@@ -567,12 +749,80 @@ async function searchRouteInner(args, ctx = {}) {
     }
   }
 
+  // 運賃カバレッジ判定（#144: ODPT 運賃対象外の事業者を含む経路では欠落とフォールバックを明示）
+  const primaryRawSegments = routeResult?.routes?.[0]?.segments || [];
+  const unsupportedFareLines = [...new Set(
+    primaryRawSegments
+      .filter(s => !s.walk && s.line)
+      .filter(s => {
+        const op = lineToOperatorId(s.line);
+        return !op || !FARE_OPERATORS.includes(op);
+      })
+      .map(s => s.line)
+  )];
+  const fareCovered = primaryRawSegments.length === 0 ? true : unsupportedFareLines.length === 0;
+  const unsupportedFareLinesDisp = unsupportedFareLines.map(l => getDisplayLineName(l, userLang));
+  const fareNote = fareCovered
+    ? (userLang === 'en' ? "Use search_fare tool to find station-to-station fares." :
+       userLang === 'zh' ? "使用 search_fare 工具查询车站间票价。" :
+       "search_fareツールで駅間運賃を検索できます。")
+    : (userLang === 'en'
+      ? `ODPT fare data does not cover line(s) in this route (${unsupportedFareLinesDisp.join(', ')}). Check exact fare via the fallback link.`
+      : userLang === 'zh'
+        ? `ODPT 票价数据未收录此路线中的线路（${unsupportedFareLinesDisp.join('、')}）。请通过备选链接查询准确票价。`
+        : `この経路には ODPT 運賃データ対象外の路線（${unsupportedFareLinesDisp.join('・')}）が含まれるため、正確な運賃はフォールバックリンクでご確認ください。`);
+
+  // #143: 出発駅までの徒歩経路リンク（user_location / from_location 指定時）
+  let originWalkOut = undefined;
+  const resolvedOriginName = routeResult?.from || fromName;
+  const resolvedOriginCoord = winningOriginWalk?.coord || getStationCoord(resolvedOriginName);
+  if (userLocation && resolvedOriginCoord) {
+    const owDistM = winningOriginWalk?.m ?? Math.round(haversineM(userLocation.lat, userLocation.lon, resolvedOriginCoord.lat, resolvedOriginCoord.lon));
+    const owMin = winningOriginWalk?.min ?? walkMinutes(owDistM);
+    originWalkOut = {
+      from_location: { lat: roundCoord(userLocation.lat, 5), lon: roundCoord(userLocation.lon, 5) },
+      station: displayFrom,
+      station_location: { lat: roundCoord(resolvedOriginCoord.lat, 5), lon: roundCoord(resolvedOriginCoord.lon, 5) },
+      distance_m: owDistM,
+      walk_minutes: owMin,
+      directions_url: directionsUrl(userLocation, resolvedOriginCoord),
+      link_label: userLang === 'en' ? 'Walking directions' : userLang === 'zh' ? '步行路线' : '徒歩経路'
+    };
+  }
+
+  // #144: 到着駅 → 目的地座標の徒歩経路リンク（to_location 指定時）
+  let destPlaceOut = undefined;
+  const resolvedDestName = routeResult?.to || toName;
+  const resolvedDestCoord = winningDestWalk?.coord || getStationCoord(resolvedDestName);
+  if (toLocation && resolvedDestCoord) {
+    const dwDistM = winningDestWalk?.m ?? Math.round(haversineM(resolvedDestCoord.lat, resolvedDestCoord.lon, toLocation.lat, toLocation.lon));
+    const dwMin = winningDestWalk?.min ?? walkMinutes(dwDistM);
+    destPlaceOut = {
+      name: toNameLabel || undefined,
+      lat: roundCoord(toLocation.lat, 5),
+      lon: roundCoord(toLocation.lon, 5),
+      nearest_station: displayTo,
+      station_location: { lat: roundCoord(resolvedDestCoord.lat, 5), lon: roundCoord(resolvedDestCoord.lon, 5) },
+      walk_distance_m: dwDistM,
+      walk_minutes: dwMin,
+      directions_url: directionsUrl(resolvedDestCoord, toLocation),
+      direct_directions_url: userLocation ? directionsUrl(userLocation, toLocation) : undefined,
+      link_label: userLang === 'en' ? 'Walking directions' : userLang === 'zh' ? '步行路线' : '徒歩経路'
+    };
+  }
+
   const resultPayload = {
     status: simulatedFailure ? (isEmergencyActive ? "EMERGENCY_MODE_ACTIVE" : "TEST_MODE") : (isEmergencyActive ? "EMERGENCY_MODE_ACTIVE" : "SUCCESS"),
     from: displayFrom, to: displayTo, mode: simulatedFailure ? "TEST_MODE" : "LIVE",
     detected_language: userLang,
     detected_user_language: userLang,
     degraded_mode: apiDegraded ? true : undefined,
+    // #143/#144: 徒歩経路リンク・座標候補比較・精度/直線距離注記
+    origin_walk: originWalkOut,
+    destination_place: destPlaceOut,
+    candidate_routes: candidateRoutesOut,
+    distance_basis: (originWalkOut || destPlaceOut) ? 'straight_line' : undefined,
+    location_quality: locQuality || undefined,
     // 実ルート（自己完結型経路エンジンで算出）
     routes: routesPayload,
     // LLM向けの留意（実ルートの直後に配置）
@@ -589,16 +839,17 @@ async function searchRouteInner(args, ctx = {}) {
     weather_text: translateWeather(weatherText, userLang),
     // 路線情報の外部検索URLはフォールバックとして維持
     direct_search_url: (isRainy || isEmergencyActive) ? `${webSearchUrl}&useLocalBus=true&walkSpeed=slow` : webSearchUrl,
-    // 運賃情報はsearch_fareツールで取得可能
-    fare_available: true,
-    fare_note: userLang === 'en' ? "Use search_fare tool to find station-to-station fares." :
-               userLang === 'zh' ? "使用 search_fare 工具查询车站间票价。" :
-               "search_fareツールで駅間運賃を検索できます。",
+    // 運賃情報はsearch_fareツールで取得可能（非対応事業者はフォールバックリンク付きで明示）
+    fare_available: fareCovered,
+    fare_unsupported_lines: fareCovered ? undefined : unsupportedFareLinesDisp,
+    fare_fallback_url: fareCovered ? undefined : webSearchUrl,
+    fare_note: fareNote,
     // 公的機関の検索案内: GPS共有があれば現在地、なければ到着駅名・バス停名を基準に表示する。
     // （ご老人等が「駅名」で公的機関を探すケースに対応。v2.36.3）
     gov_facility_search_support: buildGovFacilitySearchSupport(userLocation, userLang, displayTo),
     // 🚌 駅⇔コミュニティバス接続（足の悪いユーザーの駅までの足・駅からの足）
-    community_bus_access: communityBusAccessOut
+    community_bus_access: communityBusAccessOut,
+    privacy_note: privacyNote
   };
 
   if (!isSevereWeather && !isSnowRisk && destinationBikeShareInfo) {

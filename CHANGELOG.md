@@ -2,6 +2,21 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.59.0（2026-12-29）— 徒歩経路リンク（#143）＆座標指定経路検索・候補総時間比較・運賃フォールバック・バス所要時間目安（#144）
+
+イシュー #143・#144 の機能提案を実装しました。
+
+- **#143 徒歩経路リンク `directions_url`・座標・精度/鮮度注記・プライバシー**:
+  - `src/lib/geo.mjs`: `roundCoord(value, 5)`（約 1.1m 精度）、`directionsUrl(origin, dest, { mode = 'walking' })`（Google Maps URLs 公式形式・`dir_action=navigate` なし・範囲検証）、`evaluateLocationQuality`（`accuracy_m > 100m` / `observed_at` 10 分超経過の警告）を追加。
+  - `src/lib/json-safe.mjs` / `src/lib/common.mjs`: `redactApiSecrets` で `origin=` / `saddr=` 座標を `[REDACTED]` 化。`buildGovFacilitySearchSupport` の現在地座標も小数点以下 5 桁へ丸め。
+  - `src/handlers/nearby-format.mjs` / `src/handlers/nearby.mjs` / `src/index.mjs`: 全 4 種別（駅・バス停・シェアサイクル・水上バス/フェリー）の各項目に `lat` / `lon` / `directions_url` と本文の 3 言語「徒歩経路」リンクを追加。`mapsUrl`・`query` を 5 桁丸め、任意入力 `accuracy_m` / `observed_at` に対応、直線距離概算およびリンクタップ時の起点座標共有注記を明示。
+  - `src/handlers/search-route.mjs` / `src/handlers/route-format.mjs`: `user_location` / `from_location` 指定時に出発駅までの徒歩経路ブロック `origin_walk` を追加。
+- **#144 座標指定経路検索・到着候補比較・運賃対象外案内・バス所要時間目安**:
+  - `src/index.mjs` / `src/handlers/search-route.mjs` / `src/handlers/route-format.mjs`: `search_route` に `from_location` / `to_location` / `to_name` を追加（`from` / `to` は任意化）。出発候補最大 2 駅 × 到着候補最大 3 駅を評価し、徒歩込み総時間（出発徒歩＋乗車＋到着徒歩）→乗換回数→総徒歩距離の順でランキング（`candidate_routes`・`destination_place`・`direct_directions_url`）。同一最寄り駅圏内は直接徒歩を案内、エリア外は `NO_DATA`（`isError` なし）。
+  - `src/data/misc.mjs` / `src/handlers/fare.mjs` / `src/handlers/search-route.mjs`: `FARE_OPERATORS` と `lineToOperatorId()` を共通化し、ODPT 運賃対象外路線（JR・私鉄等）を含む経路では `fare_available: false`・`fare_unsupported_lines`・`fare_fallback_url`・3 言語 `fare_note` を経路結果内に明示。
+  - `src/handlers/bus.mjs`: `computeBusEstimate()` を追加し、停留所数・乗換ベースの所要時間目安（`estimated_minutes`・推定明示）および乗換 4 回以上の過多警告（`excessive_transfers` / `excessive_transfers_note`）を付与。
+- **テスト**: `tests/issue-143-144-regression.test.mjs` を新設、`tests/tools-list.test.mjs` を #144 スキーマへ同期（41/41 PASS）。
+
 ### v2.58.49（2026-12-29）— 全体精査に基づく安全性・ブレーカー・駅名解決・データ精度・多言語品質の一括改善
 
 v2.58.48 基準の 3 層精査（共通ロジック/SQLite・データ/多言語・MCP/全14ハンドラ）で実測確認した不具合・改良点を一括反映しました。

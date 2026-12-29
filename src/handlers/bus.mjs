@@ -36,6 +36,39 @@ export {
   MinHeap,
 };
 
+/**
+ * #144: バス・横断乗り継ぎの所要時間目安（停留所数＋乗換ベースの概算）と乗換過多注記を返す。
+ * 推定値であることを明示し、乗換 4 回以上を非現実的案として警告する。
+ */
+export function computeBusEstimate(segments, userLang = 'ja') {
+  const safeSegs = Array.isArray(segments) ? segments : [];
+  const pathScore = scorePath(safeSegs);
+  const transfersCount = Math.max(0, safeSegs.length - 1);
+  const estimatedMinutes = pathScore.estimated_minutes + transfersCount * 5;
+  const estimatedMinutesNote = userLang === 'en'
+    ? `Estimated ~${estimatedMinutes} min (stop-count & transfer estimate: 3 min/bus stop, 2 min/train stop, 5 min/transfer; excludes traffic and wait variations).`
+    : userLang === 'zh'
+      ? `预计约 ${estimatedMinutes} 分钟（按站数与换乘估算：公交每站3分钟、电车每站2分钟、换乘5分钟；不含路况及候车波动）。`
+      : `所要時間目安: 約${estimatedMinutes}分（停留所数・乗換ベースの概算: バス1区間3分・電車1駅2分・乗換5分。道路状況・待ち時間変動は含みません）。`;
+  const isExcessiveTransfers = transfersCount >= 4;
+  const excessiveTransfersNote = isExcessiveTransfers
+    ? (userLang === 'en'
+      ? `⚠️ Impractical route: requires ${transfersCount} transfers. Prefer a railway route (search_route) or a closer station.`
+      : userLang === 'zh'
+        ? `⚠️ 不切实际的路线：需要换乘 ${transfersCount} 次。建议优先使用铁路路线（search_route）或改用更近的车站。`
+        : `⚠️ 現実的でない案: 乗換が${transfersCount}回と多すぎます。鉄道経路（search_route）や別駅の利用をご検討ください。`)
+    : undefined;
+  return {
+    transfers: transfersCount,
+    estimated_minutes: estimatedMinutes,
+    estimated_minutes_is_estimate: true,
+    estimated_minutes_basis: 'stop_count_and_transfers',
+    estimated_minutes_note: estimatedMinutesNote,
+    excessive_transfers: isExcessiveTransfers || undefined,
+    excessive_transfers_note: excessiveTransfersNote
+  };
+}
+
 export async function searchBusTransfer(fromInput, toInput, vehiclePref, externalSignal = null) {
   const from = normalizeBusStop(fromInput);
   const to = normalizeBusStop(toInput);
@@ -546,16 +579,24 @@ export async function searchBus(args, ctx = {}) {
           route: altSegs
         };
       }
+      const est = computeBusEstimate(result.segments, userLang);
+      const combinedNote = [crossModal, est.excessive_transfers_note].filter(Boolean).join(' ') || undefined;
       return jsonResponse({
         status: 'SUCCESS', detected_language: userLang,
         transfer: true,
         found: true,
         cross_modal: result.isCrossModal || false,
         from: getDisplayStationName(result.fromNode, userLang), to: getDisplayStationName(result.toNode, userLang),
-        transfers: Math.max(0, segments.length - 1), // 🔴 同一駅なら -1 にならないようにクランプ
+        transfers: est.transfers, // 🔴 同一駅なら -1 にならないようにクランプ
+        estimated_minutes: est.estimated_minutes,
+        estimated_minutes_is_estimate: est.estimated_minutes_is_estimate,
+        estimated_minutes_basis: est.estimated_minutes_basis,
+        estimated_minutes_note: est.estimated_minutes_note,
+        excessive_transfers: est.excessive_transfers,
+        excessive_transfers_note: est.excessive_transfers_note,
         route: segments,
         barrier_free_note: barrierFreeNote,
-        note: crossModal || undefined,
+        note: combinedNote,
         no_direct_bus: result.complexBusChain || undefined,
         no_direct_bus_note: noDirectBusNote,
         vehicle_fallback: result.vehicleFallback || undefined,

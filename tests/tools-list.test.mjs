@@ -141,11 +141,16 @@ async function main() {
   if (allNoExtra) ok('全ツールの inputSchema に additionalProperties: false');
   else fail('一部ツールに additionalProperties: false がない');
 
-  // required が zod から自動計算される（必須の from/to があるツール）
+  // #144: search_route は駅名(from/to)または座標(from_location/to_location)のどちらでも検索可能
   const sr = byName['search_route'];
-  const srReqOk = Array.isArray(sr.required) && sr.required.includes('from') && sr.required.includes('to');
-  if (srReqOk) ok('search_route の required に from/to が自動付与');
-  else fail(`search_route の required が不正: ${JSON.stringify(sr.required)}`);
+  const srProps = sr && sr.properties || {};
+  const srCoordOk = srProps.from_location?.properties?.lat?.minimum === -90
+    && srProps.from_location?.properties?.lon?.maximum === 180
+    && srProps.to_location?.properties?.lat?.minimum === -90
+    && srProps.to_location?.properties?.lon?.maximum === 180
+    && !!srProps.to_name;
+  if (srCoordOk && srProps.from && srProps.to) ok('search_route が from/to および from_location/to_location/to_name に対応');
+  else fail(`search_route のスキーマが不正: ${JSON.stringify(Object.keys(srProps))}`);
 
   // search_flight は全引数 optional → required が undefined/空
   const sf = byName['search_flight'];

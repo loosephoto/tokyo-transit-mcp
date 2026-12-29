@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tokyo Transit MCP Server v2.58.49 (Production Ready)
+ * Tokyo Transit MCP Server v2.59.0 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -43,7 +43,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.49' },
+  { name: 'tokyo-transit-mcp', version: '2.59.0' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -198,15 +198,28 @@ function cancelledMessage(lang) {
 // search_route
 server.registerTool('search_route', {
   title: 'Search Route',
-  description: '乗り換えルート検索 - 出発駅から到着駅までのルートを検索。日本語・英語・中国語自動識別、天候/高温/運休を検出し、LLM向けの留意（ai_transit_advice）を返す。language（ja/en/zh）を指定すると応答言語を強制（ユーザーのクエリ言語に合わせて指定推奨）。荒天・降雪・凍結時を除き、到着地点周辺のレンタサイクル案内を表示。user_location（緯度経度）指定時は運転見合わせ時の代替シェアサイクル案内を現在地基準で表示。\n\n【出力指示/OUTPUT RULE】ツールの content には「表示済みの完成テキスト」が既に日本語・英語・中国語のどれかで含まれている。この content をそのままユーザーへ提示すること。要約・再構成・言い換え・省略・見出しの書き換えを一切しないこと。特に運転見合わせ・特別警報・緊急避難・振替輸送・シェアサイクル代替（emergency_alert / cycling_alternative / bus_transfer_alternative / suspended_lines）など運行障害時の安全情報は、原文のまま必ずすべて表示すること。\n\n【留意の扱い/NOTE HANDLING】`【留意】`（英語は [Note]）で始まる行と ai_transit_advice フィールドは、利用者向けの完成文ではなく、回答を組むための留意メモである。そのまま貼り付けず、内容を踏まえて自分の言葉で回答に織り込むこと。安全・危険・避難・振替輸送・代替手段に関する指示は省略しない。追加の説明は content の後に補足として付け加えてもよい。',
+  description: '乗り換えルート検索 - 出発駅/出発座標（from または from_location）から到着駅/到着座標（to または to_location）までのルートを検索。座標指定時は候補駅を評価し、徒歩込み総時間順（出発徒歩＋乗車＋到着徒歩）で比較して返す。日本語・英語・中国語自動識別、天候/高温/運休を検出し、LLM向けの留意（ai_transit_advice）を返す。language（ja/en/zh）を指定すると応答言語を強制（ユーザーのクエリ言語に合わせて指定推奨）。荒天・降雪・凍結時を除き、到着地点周辺のレンタサイクル案内を表示。user_location / from_location 指定時は出発駅までの徒歩経路リンクと、運転見合わせ時の代替シェアサイクル案内を現在地基準で表示。\n\n【出力指示/OUTPUT RULE】ツールの content には「表示済みの完成テキスト」が既に日本語・英語・中国語のどれかで含まれている。この content をそのままユーザーへ提示すること。要約・再構成・言い換え・省略・見出しの書き換えを一切しないこと。特に運転見合わせ・特別警報・緊急避難・振替輸送・シェアサイクル代替（emergency_alert / cycling_alternative / bus_transfer_alternative / suspended_lines）など運行障害時の安全情報は、原文のまま必ずすべて表示すること。\n\n【留意の扱い/NOTE HANDLING】`【留意】`（英語は [Note]）で始まる行と ai_transit_advice フィールドは、利用者向けの完成文ではなく、回答を組むための留意メモである。そのまま貼り付けず、内容を踏まえて自分の言葉で回答に織り込むこと。安全・危険・避難・振替輸送・代替手段に関する指示は省略しない。追加の説明は content の後に補足として付け加えてもよい。',
   inputSchema: z.object({
-    from: z.string().describe('出発駅名'),
-    to: z.string().describe('到着駅名'),
+    from: z.string().optional().describe('出発駅名（from_location 未指定時は必須）'),
+    to: z.string().optional().describe('到着駅名（to_location 未指定時は必須）'),
+    from_location: z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180),
+      accuracy_m: z.number().min(0).optional().describe('測位精度（メートル・任意）'),
+      observed_at: z.string().optional().describe('取得時刻（ISO 8601・任意）')
+    }).optional().describe('出発地の緯度経度。from 未指定時は最寄り駅候補を自動選定して総時間比較を行う（user_location の一般化）。'),
+    to_location: z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180)
+    }).optional().describe('目的地の緯度経度（店や施設など）。to 未指定時は到着駅候補を最大3駅評価し、徒歩込み総時間順に比較する。'),
+    to_name: z.string().optional().describe('目的地名の表示用ラベル（to_location 指定時に使用、例: 店名・施設名）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）。ユーザーが英語で質問した場合は en、中国語なら zh を指定すると確実にその言語で応答。'),
     user_location: z.object({
       lat: z.number().min(-90).max(90),
-      lon: z.number().min(-180).max(180)
-    }).optional().describe('ユーザーの現在位置（緯度経度）。運転見合わせ時のシェアサイクル案内を現在地基準で表示する場合に指定。例: {"lat": 35.681, "lon": 139.767}')
+      lon: z.number().min(-180).max(180),
+      accuracy_m: z.number().min(0).optional().describe('測位精度（メートル・任意）'),
+      observed_at: z.string().optional().describe('取得時刻（ISO 8601・任意）')
+    }).optional().describe('ユーザーの現在位置（緯度経度）。出発駅への徒歩経路リンクおよび運転見合わせ時のシェアサイクル案内を現在地基準で表示する場合に指定。例: {"lat": 35.681, "lon": 139.767}')
   }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
   outputSchema: TOOL_OUTPUT_SCHEMA
@@ -377,13 +390,15 @@ server.registerTool('get_running_status', {
 // find_nearby_stops（#121）
 server.registerTool('find_nearby_stops', {
   title: 'Find Nearby Stops',
-  description: '📍 最寄り駅・バス停検索 - 緯度経度（携帯電話のGPSなど位置情報）から一番近い駅・バス停・シェアサイクルポート・水上バス/フェリー乗り場を距離順で返す。各項目に距離・徒歩換算・乗り入れ路線（駅）・事業者と系統数（バス停）・貸出可能台数（シェアサイクル）・Google Maps リンクを付ける。半径内に0件のときは 1km→2km→5km に自動拡大して明示する。駅はODPT障害時も内蔵座標で縮退応答。バス停は都営・西武・横浜市営バス、シェアサイクルは docomoバイクシェア・HELLO CYCLING、水上バス/フェリーは東京クルーズ・東海汽船の乗り場が対象。language（ja/en/zh）指定で応答言語を強制可能（座標だけの入力では日本語になるため、英語/中国語で答えるときは必ず指定）。',
+  description: '📍 最寄り駅・バス停検索 - 緯度経度（携帯電話のGPSなど位置情報）から一番近い駅・バス停・シェアサイクルポート・水上バス/フェリー乗り場を距離順で返す。各項目に距離（直線概算）・徒歩換算・座標（lat/lon）・乗り入れ路線（駅）・事業者と系統数（バス停）・貸出可能台数（シェアサイクル）・Google Maps 検索リンクと徒歩経路リンク（directions_url）を付ける。半径内に0件のときは 1km→2km→5km に自動拡大して明示する。精度（accuracy_m）や取得時刻（observed_at）を指定すると粗い測位や古い位置を注意喚起する。駅はODPT障害時も内蔵座標で縮退応答。バス停は都営・西武・横浜市営バス、シェアサイクルは docomoバイクシェア・HELLO CYCLING、水上バス/フェリーは東京クルーズ・東海汽船の乗り場が対象。language（ja/en/zh）指定で応答言語を強制可能（座標だけの入力では日本語になるため、英語/中国語で答えるときは必ず指定）。',
   inputSchema: z.object({
     lat: z.number().min(-90).max(90).describe('緯度（例: 35.731）'),
     lon: z.number().min(-180).max(180).describe('経度（例: 139.8148）'),
     type: z.enum(['station', 'busstop', 'bike', 'ferry', 'all']).optional().describe('検索対象（省略時は all = 駅＋バス停＋シェアサイクル＋水上バス/フェリー。ferry は水上バスとフェリー港の両方）'),
     radius_m: z.number().min(50).max(50000).optional().describe('検索半径（メートル・省略時 1000）。0件のとき 2km→5km に自動拡大'),
     limit: z.number().min(1).max(20).optional().describe('種別ごとの最大件数（省略時 5）'),
+    accuracy_m: z.number().min(0).optional().describe('位置情報の測位精度（メートル・任意。100m 超で注意注記を表示）'),
+    observed_at: z.string().optional().describe('位置情報の取得時刻（ISO 8601・任意。10分超経過で再取得を促す注記を表示）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は日本語）')
   }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,

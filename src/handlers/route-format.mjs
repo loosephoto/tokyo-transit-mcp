@@ -122,6 +122,17 @@ export function buildDisplayText(payload, lang) {
   const add = (s) => { if (s !== undefined && s !== null && String(s).trim() !== '') lines.push(String(s).trim()); };
 
   // ① 経路本体（実ルートを最優先表示）
+  const jaSta = (n) => (/[（(]/.test(String(n || '')) || String(n || '').endsWith('駅')) ? String(n) : `${n}駅`;
+  if (payload.origin_walk?.directions_url) {
+    const ow = payload.origin_walk;
+    const owText = L === 'en'
+      ? `🚶 Walk to ${ow.station}: approx. ${ow.distance_m} m (straight-line, ~${ow.walk_minutes} min) — [${ow.link_label || 'Walking directions'}](${ow.directions_url})`
+      : L === 'zh'
+        ? `🚶 步行前往${ow.station}：约${ow.distance_m}米（直线距离，步行约${ow.walk_minutes}分钟）— [${ow.link_label || '步行路线'}](${ow.directions_url})`
+        : `🚶 ${jaSta(ow.station)}まで徒歩: 直線約${ow.distance_m}m（約${ow.walk_minutes}分）— [${ow.link_label || '徒歩経路'}](${ow.directions_url})`;
+    add(owText);
+    lines.push('');
+  }
   if (payload.routes && payload.routes.length) {
     const r = payload.routes[0];
     if (r.summary) {
@@ -149,6 +160,57 @@ export function buildDisplayText(payload, lang) {
         add(`${seg.line}: ${seg.from} → ${seg.to}${seg.stops ? stopsText : ''}`);
       }
     }
+    lines.push('');
+  }
+  if (payload.destination_place?.directions_url) {
+    const dp = payload.destination_place;
+    const targetName = dp.name || (L === 'en' ? 'Destination' : L === 'zh' ? '目的地' : '目的地');
+    const dpText = L === 'en'
+      ? `🚶 Walk from ${dp.nearest_station} to ${targetName}: approx. ${dp.walk_distance_m} m (straight-line, ~${dp.walk_minutes} min) — [${dp.link_label || 'Walking directions'}](${dp.directions_url})`
+      : L === 'zh'
+        ? `🚶 从${dp.nearest_station}步行至${targetName}：约${dp.walk_distance_m}米（直线距离，步行约${dp.walk_minutes}分钟）— [${dp.link_label || '步行路线'}](${dp.directions_url})`
+        : `🚶 ${jaSta(dp.nearest_station)}から${targetName}まで徒歩: 直線約${dp.walk_distance_m}m（約${dp.walk_minutes}分）— [${dp.link_label || '徒歩経路'}](${dp.directions_url})`;
+    add(dpText);
+    if (dp.direct_directions_url) {
+      add(L === 'en'
+        ? `[Direct walking route to ${targetName}](${dp.direct_directions_url})`
+        : L === 'zh'
+          ? `[直达${targetName}的步行路线](${dp.direct_directions_url})`
+          : `[現在地から${targetName}への徒歩経路](${dp.direct_directions_url})`);
+    }
+    lines.push('');
+  }
+  if (Array.isArray(payload.candidate_routes) && payload.candidate_routes.length > 1) {
+    add(L === 'en' ? '📊 Candidate comparison (ranked by total time incl. walking)'
+      : L === 'zh' ? '📊 候选路线比较（按含步行的总时间排序）'
+      : '📊 候補比較（徒歩込み総時間順）');
+    for (const c of payload.candidate_routes) {
+      const walkParts = [];
+      if (c.origin_walk_minutes > 0) {
+        walkParts.push(L === 'en' ? `walk ${c.origin_walk_minutes}m` : L === 'zh' ? `出发步行${c.origin_walk_minutes}分` : `発徒歩${c.origin_walk_minutes}分`);
+      }
+      walkParts.push(L === 'en' ? `ride ${c.transit_minutes}m` : L === 'zh' ? `乘车${c.transit_minutes}分` : `乗車${c.transit_minutes}分`);
+      if (c.dest_walk_minutes > 0) {
+        walkParts.push(L === 'en' ? `walk ${c.dest_walk_minutes}m` : L === 'zh' ? `到达步行${c.dest_walk_minutes}分` : `着徒歩${c.dest_walk_minutes}分`);
+      }
+      const line = L === 'en'
+        ? `${c.rank}. ${c.from} → ${c.to}: total ~${c.total_minutes} min (${walkParts.join(' + ')} / ${c.transfers} transfers)`
+        : L === 'zh'
+          ? `${c.rank}. ${c.from} → ${c.to}：总计约${c.total_minutes}分钟（${walkParts.join(' + ')} / 换乘${c.transfers}次）`
+          : `${c.rank}. ${c.from} → ${c.to}: 計約${c.total_minutes}分（${walkParts.join(' + ')} / 乗換${c.transfers}回）`;
+      add(line);
+    }
+    add(L === 'en' ? '※ Walking distances/times are straight-line estimates; check directions links for actual walking distance.'
+      : L === 'zh' ? '※ 步行距离与时间为直线距离估算，实际步行距离请以步行路线链接为准。'
+      : '※ 徒歩距離・時間は直線距離ベースの概算です。実際の道のりは徒歩経路リンクをご確認ください。');
+    lines.push('');
+  }
+  if (payload.location_quality?.warnings?.length) {
+    for (const w of payload.location_quality.warnings) add(`⚠️ ${w}`);
+    lines.push('');
+  }
+  if (payload.fare_available === false && payload.fare_note) {
+    add(`💴 ${payload.fare_note}${payload.fare_fallback_url ? ` [Yahoo! Transit](${payload.fare_fallback_url})` : ''}`);
     lines.push('');
   }
   // ①-b ランドマーク最寄り駅変換案内・縮退/運休注意
@@ -315,6 +377,9 @@ export function buildDisplayText(payload, lang) {
     add(L === 'en' ? `[Open route search in Yahoo Transit](${payload.direct_search_url})`
       : L === 'zh' ? `[在雅虎乘换案内中查看详情](${payload.direct_search_url})`
       : `[Yahoo!乗換案内で詳細を確認](${payload.direct_search_url})`);
+  }
+  if (payload.privacy_note) {
+    add(`🔒 ${payload.privacy_note}`);
   }
 
   return lines.join('\n');

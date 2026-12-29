@@ -8,6 +8,7 @@ import { API_KEY } from '../config.mjs';
 // v2.58.33: content の Markdown 化（JSON は 2 ブロック目と structuredContent に残す）
 import { toMarkdown } from './markdown.mjs';
 import { sanitizeForJson, safeJsonStringify, parseJsonResponse, redactApiSecrets } from './json-safe.mjs';
+import { roundCoord } from './geo.mjs';
 
 export { sanitizeForJson, safeJsonStringify, parseJsonResponse, redactApiSecrets };
 
@@ -294,15 +295,17 @@ export function buildGovFacilitySearchSupport(userLocation, userLang = 'ja', pla
   const disclaimer = userLang === 'en' ? "Location-based map search only; verify opening hours and services with each authority."
     : userLang === 'zh' ? "仅为基于位置的地图搜索；请向各机构确认开放时间和服务内容。"
     : "位置情報に基づく地図検索です。開庁時間・取扱業務は各機関にご確認ください。";
-  // 1) GPS共有がある場合は現在地を基準にする（従来動作）
+  // 1) GPS共有がある場合は現在地を基準にする（従来動作。座標は5桁丸め）
   if (userLocation && Number.isFinite(userLocation.lat) && Number.isFinite(userLocation.lon)) {
-    const query = `役所 出張所 公民館 市民センター @${userLocation.lat},${userLocation.lon}`;
+    const rLat = roundCoord(userLocation.lat, 5);
+    const rLon = roundCoord(userLocation.lon, 5);
+    const query = `役所 出張所 公民館 市民センター @${rLat},${rLon}`;
     return {
       note: userLang === 'en' ? "🏛️ [Public Facilities Near Your Shared Location]"
             : userLang === 'zh' ? "🏛️ 【您共享位置周边的公共设施】"
             : "🏛️ 【共有いただいた現在地周辺の公的機関】",
       based_on: 'user_location',
-      location: { lat: userLocation.lat, lon: userLocation.lon },
+      location: { lat: rLat, lon: rLon },
       link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`,
       link_label: userLang === 'en' ? "📍 Show public facilities near your shared location on Google Maps"
                   : userLang === 'zh' ? "📍 在地图上查看您共享位置周边的公共设施"
