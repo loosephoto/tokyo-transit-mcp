@@ -4,7 +4,7 @@
 
 | ドメイン | 所有ファイル | 担当エージェント |
 |:--|:--|:--|
-| 駅名・路線 | `src/data/station-names-*.mjs`（7セクション）, `src/data/station-names.mjs`（マージ再エクスポート＋RAILWAY/STATION_DISPLAY/LINE_DISPLAY）, `src/data/railway-lines.mjs`, `src/data/expected-railway-counts.mjs` | `station-data` |
+| 駅名・路線 | `src/data/station-names-*.mjs`（7セクション）, `src/data/station-names.mjs`（マージ再エクスポート＋RAILWAY/STATION_DISPLAY/LINE_DISPLAY）, `src/data/railway-lines.mjs`, `src/data/kanto-stations.mjs`, `src/data/expected-railway-counts.mjs` | `station-data` |
 | バス | `src/data/bus-routes.mjs`, `src/handlers/bus.mjs` | `bus-data` |
 | ランドマーク | `src/data/landmarks.mjs`, `src/data/misc.mjs` | `landmark-data` |
 | フェリー・フライト | `src/data/ferry-ports.mjs`, `src/handlers/ferry.mjs`, `src/handlers/flight.mjs` | `ferry-flight-data` |
@@ -17,3 +17,4 @@
 
 ## データ追加時の整合性
 - 駅・路線の駅数を変更したら `src/data/expected-railway-counts.mjs` の期待値を**必ず同期更新**（`check-railway-integrity` が壊れるため）。
+- 駅・路線を追加・変更したら `node tests/kanto-coverage.test.mjs` で、国交省の駅名を**原文のまま**検索して欠落ゼロを確認。比較前に「ヶ／ケ」等をそろえると漏れを見逃す。

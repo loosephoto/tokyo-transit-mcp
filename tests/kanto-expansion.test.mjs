@@ -18,7 +18,7 @@ console.log('-- データの整合 --');
 {
   const all = new Set(Object.values(RAILWAY_LINES).flat());
   const names = Object.keys(KANTO_STATION_COORDS);
-  check(names.length === 504, `追加駅 504（実際 ${names.length}）`);
+  check(names.length === 539, `追加駅 539（実際 ${names.length}）`);
   check(names.every(s => all.has(s)), '座標だけで路線に無い駅が無い');
   const miss = names.filter(s => !STATION_DISPLAY_NAMES[s]?.en || !STATION_DISPLAY_NAMES[s]?.zh || !STATION_READINGS[s] || !STATION_COORDS_EXTRA[s]);
   check(!miss.length, '全追加駅に英語・中国語・読み・座標がある', miss.join(','));

@@ -1,5 +1,6 @@
+#!/usr/bin/env node
 /**
- * Tokyo Transit MCP Server v2.58.44 (Production Ready)
+ * Tokyo Transit MCP Server v2.58.48 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -14,6 +15,9 @@
 
 // config.mjs は副作用（console.log の MCP stdio 保護）を持つため最初に import する
 import './config.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -39,7 +43,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.58.44' },
+  { name: 'tokyo-transit-mcp', version: '2.58.48' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -323,7 +327,8 @@ server.registerTool('get_timetable', {
     station_name: z.string().describe('駅名'),
     railway: z.string().optional().describe('路線名（省略可）'),
     calendar: z.enum(['Weekday', 'SaturdayHoliday', '平日', '土休日']).optional().describe('対象カレンダー（省略時は検索日/当日の曜日で自動判定。土日=SaturdayHoliday）'),
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('検索日 YYYY-MM-DD（省略時は当日。calendar 未指定時の曜日判定に使用）'),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('検索日 YYYY-MM-DD（省略時は当日。calendar 未指定時の曜日・祝日判定に使用）'),
+    after: z.string().regex(/^\d{1,2}:\d{2}$/).optional().describe('指定時刻以降の列車に絞り込む HH:MM（省略時は全時間帯を方面均等配分で表示。00:00〜03:59 は深夜帯 24:00〜27:59 扱い）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）')
   }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
@@ -379,6 +384,15 @@ async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
-if (import.meta.url === `file://${process.argv[1]}` || (process.argv[1] && process.argv[1].endsWith('index.mjs'))) {
+function isDirectExecution() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return import.meta.url === pathToFileURL(fs.realpathSync(entry)).href;
+  } catch {
+    return import.meta.url === pathToFileURL(path.resolve(entry)).href;
+  }
+}
+if (isDirectExecution()) {
   main().catch(error => { console.error('Failed to start server:', error); process.exit(1); });
 }

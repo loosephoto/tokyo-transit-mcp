@@ -48,7 +48,7 @@ export const RAILWAY_NAME_MAP = {
   '都営大江戸線': 'oedo', '大江戸線': 'oedo', '大江戸': 'oedo',
   'りんかい線': 'rinkai', '臨海線': 'rinkai', 'りんかい': 'rinkai',
   'ゆりかもめ': 'yurikamome', '百合海鸥': 'yurikamome',
-  'つくばエクスプレス': 'tsukuba', 'つくバエクスプレス': 'tsukuba', 'つくbaエクスプレス': 'tsukuba', 'tx': 'tsukuba', 'TX': 'tsukuba', 'TsukubaExpress': 'tsukuba', 'tsukubaexpress': 'tsukuba',
+  'つくばエクスプレス': 'tsukuba', 'つくバエクスプレス': 'tsukuba', 'つくbaエクスプレス': 'tsukuba', 'tx': 'tsukuba', 'TsukubaExpress': 'tsukuba', 'tsukubaexpress': 'tsukuba',
   // #55: 関東鉄道
   '関東鉄道常総線': 'kantetsu', '常総線': 'kantetsu', '関東鉄道竜ヶ崎線': 'kantetsu', '竜ヶ崎線': 'kantetsu', '竜ケ崎線': 'kantetsu',
   '東急東横線': 'toyoko', '東横線': 'toyoko', '東横': 'toyoko',
@@ -158,12 +158,6 @@ export const RAILWAY_NAME_MAP = {
   'ニューシャトル': '埼玉新都市交通（ニューシャトル）',
   '新都市交通': '埼玉新都市交通（ニューシャトル）',
   '伊奈線': '埼玉新都市交通（ニューシャトル）',
-  // 2026-10 v2.58.2 修正: 「大崎支線」は大崎駅構内の連絡線（正式路線ではない）で
-  // 武蔵野線支線ではない。実在する「武蔵野線大宮支線」（西浦和〜与野）に変更。
-  '武蔵野線（大崎支線）': 'JR武蔵野線大宮支線',
-  '大崎支線': 'JR武蔵野線大宮支線',
-  '武蔵野線大宮支線': 'JR武蔵野線大宮支線',
-  '大宮支線': 'JR武蔵野線大宮支線',
   '千葉都市モノレール': '千葉都市モノレール1号線',
   '千葉モノレール': '千葉都市モノレール1号線',
   'モノレール1号線': '千葉都市モノレール1号線',
@@ -189,7 +183,6 @@ export const RAILWAY_NAME_MAP = {
   '湘南モノレール線': '湘南モノレール',
   '東急目黒線': '東急目黒線',
   '東急新横浜線': '東急新横浜線',
-  '新横浜線': '東急新横浜線',
   '目黒線': '東急目黒線',
   '目黒': '東急目黒線',
   '東急大井町線': '東急大井町線',
@@ -232,9 +225,6 @@ export const RAILWAY_NAME_MAP = {
   '京成千原線': '京成千原線',
   '千原線': '京成千原線',
   'ちはら線': '京成千原線',
-  '新京成線': '新京成線',
-  '新京成': '新京成線',
-  '新京成電鉄': '新京成線',
   '京成松戸線': '京成松戸線',
   '松戸線': '京成松戸線',
   '新京成線': '京成松戸線', // 2025-04-01 京成電鉄へ吸収合併・京成松戸線に改称（旧名も検索可）
@@ -254,7 +244,6 @@ export const RAILWAY_NAME_MAP = {
   '西武拝島線': '西武拝島線',
   '拝島線': '西武拝島線',
   '西武秩父線': '西武秩父線',
-  '秩父線': '西武秩父線',
   '西武狭山線': '西武狭山線',
   '狭山線': '西武狭山線',
   '西武有楽町線': '西武有楽町線',
@@ -448,6 +437,17 @@ export const RAILWAY_NAME_MAP = {
   '大雄山線': '伊豆箱根鉄道大雄山線',
   '我孫子支線': 'JR成田線（我孫子支線）',
   '中央本線': 'JR中央本線（高尾以西）',
+  '東武スカイツリーライン（半蔵門線直通）': '東武スカイツリーライン（半蔵門線直通）',
+  'JR武蔵野線（京葉線直通・東京方面）': 'JR武蔵野線（京葉線直通・東京方面）',
+  'JR武蔵野線（京葉線直通・海浜幕張方面）': 'JR武蔵野線（京葉線直通・海浜幕張方面）',
+  'JR伊東線': 'JR伊東線',
+  'JR東海道線（熱海以西）': 'JR東海道線（熱海以西）',
+  '伊豆急行線': '伊豆急行線',
+  '伊豆箱根鉄道駿豆線': '伊豆箱根鉄道駿豆線',
+  '伊東線': 'JR伊東線',
+  '伊豆急': '伊豆急行線',
+  '伊豆急行': '伊豆急行線',
+  '駿豆線': '伊豆箱根鉄道駿豆線',
 };
 
 export const STATION_DISPLAY_NAMES = {
@@ -855,7 +855,6 @@ export const STATION_DISPLAY_NAMES = {
   '町屋駅前': { en: 'Machiya-ekimae', zh: '町屋站前' },
   '朝霞台': { en: 'Asakadai', zh: '朝霞台' },
   '北朝霞': { en: 'Kita-Asaka', zh: '北朝霞' },
-  '京急蒲田': { en: 'Keikyu Kamata', zh: '京急蒲田' },
   '蒲田': { en: 'Kamata', zh: '蒲田' },
   '勝田台': { en: 'Katsutadai', zh: '胜田台' },
   '京成船橋': { en: 'Keisei Funabashi', zh: '京成船桥' },
@@ -1036,7 +1035,7 @@ export const STATION_DISPLAY_NAMES = {
   '鴨居': { en: 'Kamoi', zh: '鸭居' }, '中山': { en: 'Nakayama', zh: '中山' },
   '十日市場': { en: 'Tokaichiba', zh: '十日市场' }, '成瀬': { en: 'Naruse', zh: '成濑' },
   '古淵': { en: 'Kobuchi', zh: '古渊' }, '淵野辺': { en: 'Fuchinobe', zh: '渊野边' },
-  '矢部': { en: 'Yabe', zh: '矢部' }, '東神奈川': { en: 'Higashi-Kanagawa', zh: '东神奈川' },
+  '矢部': { en: 'Yabe', zh: '矢部' },
   '富士急ハイランド': { en: 'Fuji-Q Highland', zh: '富士急乐园' }, '河口湖': { en: 'Kawaguchiko', zh: '河口湖' },
   '富士山': { en: 'Fujisan', zh: '富士山' }, '大月': { en: 'Otsuki', zh: '大月' },
   '下吉田': { en: 'Shimoyoshida', zh: '下吉田' }, '月江寺': { en: 'Gekkoji', zh: '月江寺' },
@@ -1970,7 +1969,6 @@ export const ODPT_RAILWAY_NAME_MAP = {
   'Minatomirai.Minatomirai': 'みなとみらい線',
   'JR-East.Yamanote': 'JR山手線',
   'JR-East.ChuoRapid': 'JR中央線快速',
-  'JR-East.ChuoSobuLocal': 'JR中央総武線各停',
   'JR-East.KeihinTohokuNegishi': '京浜東北線',
   'JR-East.Keiyo': 'JR京葉線',
   'JR-East.Saikyo': 'JR埼京線',
@@ -2041,6 +2039,10 @@ export const ODPT_RAILWAY_NAME_MAP = {
   'ToyoRapid.ToyoRapid': '東葉高速鉄道',
   'Hokuso.Hokuso': '北総鉄道',
   // 関東全域への拡張
+  'JR-East.Ito': 'JR伊東線',
+  'JR-Central.Tokaido': 'JR東海道線（熱海以西）',
+  'Izukyu.Izukyu': '伊豆急行線',
+  'IzuHakone.Sunzu': '伊豆箱根鉄道駿豆線',
   'JR-East.Joetsu': 'JR上越線',
   'JR-East.Ryomo': 'JR両毛線',
   'JR-East.Agatsuma': 'JR吾妻線',
@@ -2087,6 +2089,13 @@ export const ODPT_RAILWAY_NAME_MAP = {
 };
 
 export const LINE_DISPLAY_NAMES = {
+  '東武スカイツリーライン（半蔵門線直通）': { en: "Tobu Skytree Line (Hanzomon Line through service)", zh: '东武晴空塔线（半藏门线直通）' },
+  'JR武蔵野線（京葉線直通・東京方面）': { en: "JR Musashino Line (through to Tokyo)", zh: 'JR武藏野线（京叶线直通・东京方向）' },
+  'JR武蔵野線（京葉線直通・海浜幕張方面）': { en: "JR Musashino Line (through to Kaihimmakuhari)", zh: 'JR武藏野线（京叶线直通・海滨幕张方向）' },
+  'JR伊東線': { en: "JR Ito Line", zh: 'JR伊东线' },
+  'JR東海道線（熱海以西）': { en: "JR Tokaido Line (west of Atami)", zh: 'JR东海道线（热海以西）' },
+  '伊豆急行線': { en: "Izukyu Line", zh: '伊豆急行线' },
+  '伊豆箱根鉄道駿豆線': { en: "Izuhakone Railway Sunzu Line", zh: '伊豆箱根铁道骏豆线' },
   // ===== 関東全域への拡張 =====
   'JR上越線': { en: "JR Joetsu Line", zh: 'JR上越线' },
   'JR両毛線': { en: "JR Ryomo Line", zh: 'JR两毛线' },
@@ -2176,7 +2185,6 @@ export const LINE_DISPLAY_NAMES = {
   'JR埼京線': { en: 'JR Saikyo Line', zh: 'JR埼京线' },
   'JR京葉線': { en: 'JR Keiyo Line', zh: 'JR京叶线' },
   'JR武蔵野線': { en: 'JR Musashino Line', zh: 'JR武藏野线' },
-  'JR武蔵野線大宮支線': { en: 'JR Musashino Line (Omiya Branch)', zh: 'JR武藏野线（大宫支线）' },
   'JR常磐線快速': { en: 'JR Joban Line (Rapid)', zh: 'JR常磐线快速' },
   'JR常磐線各停': { en: 'JR Joban Line (Local)', zh: 'JR常磐线各站停车' },
   'JR南武線': { en: 'JR Nambu Line', zh: 'JR南武线' },

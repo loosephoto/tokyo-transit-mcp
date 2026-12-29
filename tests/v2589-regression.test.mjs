@@ -146,8 +146,10 @@ console.log('-- D-1: JR総武線各停 --');
 console.log('-- D-2: 茅ケ崎 --');
 {
   const lines = STATION_TO_LINES['茅ケ崎'] || [];
-  if (lines.length === 5) ok(`茅ケ崎 が ${lines.length} 路線の単一ノード`);
-  else fail(`茅ケ崎 の路線数 = ${lines.length}, expected 5 (${JSON.stringify(lines.map((l) => l.line))})`);
+  // 東海道線・湘南新宿ライン（無印・高崎線直通）・上野東京ライン（宇都宮線直通・高崎線直通）・相模線。
+  // 2026-12 訂正（5→6）: 上野東京ラインを熱海まで延ばし、逗子行きの湘南新宿ライン（宇都宮線直通）を外した。
+  if (lines.length === 6) ok(`茅ケ崎 が ${lines.length} 路線の単一ノード`);
+  else fail(`茅ケ崎 の路線数 = ${lines.length}, expected 6 (${JSON.stringify(lines.map((l) => l.line))})`);
   if (!STATION_TO_LINES['茅ヶ崎']) ok('茅ヶ崎（小ヶ）ノードは存在しない');
   else fail('茅ヶ崎（小ヶ）ノードが残存している');
 }

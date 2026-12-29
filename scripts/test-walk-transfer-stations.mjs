@@ -124,7 +124,7 @@ assert(odakyuTama.includes('小田急多摩線'), '小田急多摩線の駅名�
 const yokohamaLine = STATION_TO_LINES['八王子'].map(e => e.line);
 assert(yokohamaLine.includes('JR横浜線'), '横浜線を八王子まで延長（公式20駅）');
 const keiyoLine = STATION_TO_LINES['蘇我'].map(e => e.line);
-assert(keiyoLine.includes('JR京葉線'), '京葉線を蘇我まで延長（公式19駅）');
+assert(keiyoLine.includes('JR京葉線'), '京葉線を蘇我まで延長（東京〜蘇我 18駅）');
 const kurihama = STATION_TO_LINES['久里浜'].map(e => e.line);
 assert(kurihama.includes('JR横須賀線'), '横須賀線を久里浜まで延長');
 const nambuBranch = STATION_TO_LINES['八丁畷'].map(e => e.line);
@@ -275,7 +275,7 @@ assert(kasiwa.station === '霞ケ関' && !kasiwa.ambiguous, '霞ケ関（ケ表�
 const ichigayaRoute = computeRoutes('市ヶ谷', '駒込');
 assert(ichigayaRoute.routes && ichigayaRoute.routes[0].summary.transfers === 0, '市ヶ谷→駒込: 南北線直通0乗換（表記ゆれ統合）');
 const kitaRoute = computeRoutes('北千住', '綾瀬');
-assert(kitaRoute.routes && kitaRoute.routes[0].segments.some(s => s.line === '東京メトロ千代田線' || s.line === 'JR常磐線快速'), '北千住→綾瀬: 千代田線または常磐線で直通（#14で常磐線各停・快速に綾瀬追加）');
+assert(kitaRoute.routes && kitaRoute.routes[0].segments.some(s => s.line === '東京メトロ千代田線' || s.line === 'JR常磐線各停'), '北千住→綾瀬: 千代田線または常磐線各停で直通（快速は綾瀬に停車しない）');
 const shinbashiRoute = computeRoutes('有楽町', '品川');
 assert(shinbashiRoute.routes && shinbashiRoute.routes[0].segments.some(s => (s.line === '京浜東北線' || s.line === 'JR山手線') && s.stops === 5), '有楽町→品川: 京浜東北線または山手線で新橋・浜松町・田町・高輪ゲートウェイ経由（5駅・公式駅順）');
 const asakusaBridge = computeRoutes('浅草橋', '森下');

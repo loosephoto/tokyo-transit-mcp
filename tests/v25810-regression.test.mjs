@@ -9,7 +9,7 @@
 //   S-1 get_station_info の operator enum に非鉄道 28 キーが無く zod で弾かれていた
 //   S-2 list_transit_operators の type_filter に bus / ferry が無く 18 社に到達できなかった
 //   D-1 「仙川」の en が Senkawa（千川と衝突）
-//   D-2 JR埼京線に「さいたま新都心」が欠落（19 駅 / 実際 20 駅）
+//   D-2 JR埼京線の駅列（2026-12 訂正: さいたま新都心に埼京線のホームは無く、19 駅が正しい）
 import { spawn } from 'node:child_process';
 import { parseGtfsRtFeed } from '../src/lib/gtfs-realtime.mjs';
 import { retryOnRateLimit, CircuitBreaker } from '../src/config.mjs';
@@ -149,13 +149,12 @@ console.log('-- データ整合 (D-1 / D-2) --');
   if (sengawa !== senkawa) ok('仙川と千川の英語名が衝突しない');
   else fail(`仙川と千川の英語名が衝突: ${sengawa}`);
   const saikyo = RAILWAY_LINES['JR埼京線'] || [];
-  if (saikyo.includes('さいたま新都心')) ok('JR埼京線に「さいたま新都心」がある');
-  else fail('JR埼京線に「さいたま新都心」が無い');
-  const iKitayono = saikyo.indexOf('北与野');
-  const iSaitama = saikyo.indexOf('さいたま新都心');
-  const iOmiya = saikyo.indexOf('大宮');
-  if (iKitayono >= 0 && iKitayono < iSaitama && iSaitama < iOmiya) ok('駅順は 北与野 → さいたま新都心 → 大宮');
-  else fail(`駅順が不正: 北与野=${iKitayono} さいたま新都心=${iSaitama} 大宮=${iOmiya}`);
+  // 2026-12 訂正: さいたま新都心にホームがあるのは京浜東北線・宇都宮線・高崎線だけで、埼京線には無い。
+  // 国土数値情報 N02-2024 の駅位置と、埼京線の列車時刻表（北与野の次は大宮）で確認。以前の期待値が誤りだった。
+  if (!saikyo.includes('さいたま新都心')) ok('JR埼京線に「さいたま新都心」が無い（埼京線は停車しない）');
+  else fail('JR埼京線に「さいたま新都心」が混入している');
+  if (saikyo.length === 19 && saikyo.indexOf('大宮') === saikyo.indexOf('北与野') + 1) ok('駅順は 北与野 → 大宮（19駅）');
+  else fail(`駅順が不正: ${saikyo.join(',')}`);
   eq(EXPECTED_RAILWAY_STATION_COUNTS['JR埼京線'], saikyo.length, '期待駅数が実データと一致する');
 }
 

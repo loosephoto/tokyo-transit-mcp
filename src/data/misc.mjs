@@ -269,6 +269,7 @@ export const OPERATOR_MAP = {
   kominato: 'Kominato',
   isumi: 'Isumi',
   izuhakone: 'IzuHakone',
+  izukyu: 'Izukyu',
   tsukuba: 'MIR' // つくばエクスプレスの ODPT 事業者ID（首都圏新都市鉄道）
 };
 
@@ -306,6 +307,7 @@ export const RAIL_OPERATOR_LABELS = {
   Choshi: { ja: '銚子電気鉄道', en: 'Choshi Electric Railway', zh: '铫子电气铁道' },
   Kominato: { ja: '小湊鐵道', en: 'Kominato Railway', zh: '小凑铁道' },
   Isumi: { ja: 'いすみ鉄道', en: 'Isumi Railway', zh: '夷隅铁道' },
+  Izukyu: { ja: '伊豆急行', en: 'Izukyu', zh: '伊豆急行' },
   IzuHakone: { ja: '伊豆箱根鉄道', en: 'Izuhakone Railway', zh: '伊豆箱根铁道' },
 };
 
@@ -520,7 +522,9 @@ export const TEMP_AREA_BY_SUBAREA = {
   // 栃木（090000）: 南部→宇都宮, 北部→大田原
   '090010': '宇都宮', '090020': '大田原',
   // 群馬（100000）: 南部→前橋, 北部→みなかみ
-  '100010': '前橋', '100020': 'みなかみ'
+  '100010': '前橋', '100020': 'みなかみ',
+  // 静岡（220000）: 伊豆→網代, 東部→三島 / 山梨（190000）: 東部・富士五湖→河口湖
+  '220020': '網代', '220030': '三島', '190020': '河口湖'
 };
 
 // 一次細分区域名の3言語表記（関東）
@@ -528,7 +532,8 @@ export const SUBAREA_REGION_LABELS = {
   '北部': { en: 'North', zh: '北部' }, '南部': { en: 'South', zh: '南部' },
   '東部': { en: 'East', zh: '东部' }, '西部': { en: 'West', zh: '西部' },
   '北西部': { en: 'Northwest', zh: '西北部' }, '北東部': { en: 'Northeast', zh: '东北部' },
-  '秩父地方': { en: 'Chichibu', zh: '秩父地区' }, '東京地方': { en: 'Tokyo Region', zh: '东京地区' }
+  '秩父地方': { en: 'Chichibu', zh: '秩父地区' }, '東京地方': { en: 'Tokyo Region', zh: '东京地区' },
+  '伊豆': { en: 'Izu', zh: '伊豆' }, '東部・富士五湖': { en: 'East / Fuji Five Lakes', zh: '东部・富士五湖' }
 };
 
 export const GOV_FACILITY_SEARCH_URL = "https://www.google.com/maps/search/?api=1&query=%E5%BD%B9%E6%89%80+%E5%87%BA%E5%BC%B5%E6%89%80+%E5%85%AC%E6%B0%91%E9%A4%A8+%E5%B8%82%E6%B0%91%E3%82%BB%E3%83%B3%E3%82%BF%E3%83%BC";
