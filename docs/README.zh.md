@@ -38,7 +38,7 @@
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.59.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.59.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.60.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.60.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 

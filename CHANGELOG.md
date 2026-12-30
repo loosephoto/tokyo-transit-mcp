@@ -2,6 +2,22 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.60.0（2026-12-30）— 脱線トラブル・区間運休・折り返し運転対応（駅間封鎖・終端乗換案内・JR/東武/京急/横浜市営連携・3言語詳細保持）
+
+脱線トラブルおよび区間運休・折り返し運転時の運行状況判定・経路探索・乗り換え案内・多言語アナウンスを全面強化しました。
+
+- **判定・安全性・アナウンス精度の改善（バッチ1）**:
+  - `src/lib/train-status.mjs` 新設・`src/handlers/search-route.mjs` / `running-status.mjs` / `src/lib/gtfs-realtime.mjs`: 一部区間の運転再開＋折り返し運転・別区間見合わせ継続を復旧済み／平常運転に誤分類しない判定へ統一。将来の保守工事予告を現在運休と誤認しないガードと、振替輸送の否定・終了表現（「実施していません」等）の誤検知ガードを追加。
+  - `src/handlers/search-route.mjs` / `route-format.mjs`: 座標モード（`hasCoordMode`）で運行中ルート（`routeOperational=true`）を運休フォールバックより優先ソートし、`candidate_routes` に `route_operational` と運休注記を追加。`route_operational=false` の警告を `emergency_alert` 併用時にも常時表示し、運休セグメントへ `suspended: true`・`⛔` 注記を付与。
+  - `src/data/misc.mjs` / `search-route.mjs`: `FAILURE_TYPES` / `MULTILINGUAL_ADVICE` に `derailment`（脱線）を独立定義し人身事故への誤分類を解消。`emergency_alert.detail` の `odpt.Railway:` 除去を修正し複数運休路線の詳細を統合表示。ライブ非災害時の `adviceKey` を `derailment` / `service_suspension` として避難場所リンク案内との矛盾を解消。
+- **区間運休・折り返し運転の経路探索＆終端駅乗換案内（バッチ2）**:
+  - `src/lib/train-status.mjs` / `src/handlers/route-graph.mjs` / `search-route.mjs` / `route-format.mjs`: `parseLineDisruption()` で「A〜B駅間運休」「B〜C駅間折り返し運転」を構造化抽出し、`findShortestPath()` に駅間エッジ封鎖（`blockedEdges`）を導入。折り返し区間内の直通運行・折り返し終端駅での他路線乗換ルートを自動算出し、`turnback` セグメント注記・`turnback_operations`・`suspended_sections`・`turnback_transfer_notes`（3言語）を出力。
+  - `running-status.mjs` / `gtfs-realtime.mjs` / `route-graph.mjs` / `search-route.mjs`: 脱線単体速報を `suspended` に分類。`preferredStartLine` / `preferredGoalLine` が封鎖・閉塞時は同駅の他路線ノードへフォールバック迂回。`-test` 路線指定時に迂回ルート探索を実行し、ライブ障害で経路に無関係な運休路線は `other_disrupted_lines` へ分離して誤 `EMERGENCY_MODE_ACTIVE` を防止。
+- **運行情報取得カバレッジ拡大・英語/中国語詳細保持（バッチ3）**:
+  - `src/handlers/running-status.mjs` / `search-route.mjs`: `search_route` の ODPT 取得対象に `YokohamaMunicipal` を追加し、`fetchDirectOperatorDisruptions()` 経由で JR東日本・東武・京急の公式運行状況（60秒 L1 キャッシュ共有・個社隔離）を統合。
+  - `src/data/misc.mjs` / `src/lib/lang.mjs`: `TRAIN_INFO_TERM_MAP` に脱線・折り返し運転・駅間・振替未実施語彙を拡充し、`translateTrainInfoDetail()` で駅間レンジの構造化翻訳とフォールバック時の脱線・折り返し・区間・振替未実施情報の保持を実装。
+- **テスト**: `tests/derailment-batch1-regression.test.mjs` / `batch2` / `batch3` を新設、`tests/v25834-regression.test.mjs` を 21 キー（63文）へ同期（44/44 PASS・全6データゲート exit 0）。
+
 ### v2.59.0（2026-12-29）— 徒歩経路リンク（#143）＆座標指定経路検索・候補総時間比較・運賃フォールバック・バス所要時間目安（#144）
 
 イシュー #143・#144 の機能提案を実装しました。
