@@ -139,8 +139,8 @@ console.log('\n=== 6. README 分割・数値同期・scripts 整理 ===');
     const p = path.join(root, rel);
     check(fs.existsSync(p), `${rel} が実在する`);
     const txt = fs.readFileSync(p, 'utf8');
-    check(txt.includes('1,476'), `${rel} に 1,476 駅表記がある`);
-    check(!txt.includes('1,472'), `${rel} に古い 1,472 駅表記が残っていない`);
+    check(txt.includes('1,646'), `${rel} に 1,646 駅表記がある`);
+    check(!txt.includes('1,476'), `${rel} に古い 1,476 駅表記が残っていない`);
   }
   const jaTxt = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   check(jaTxt.includes('docs/README.en.md') && jaTxt.includes('docs/README.zh.md'),

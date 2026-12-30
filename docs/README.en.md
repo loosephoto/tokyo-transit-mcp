@@ -22,7 +22,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 🚉 Integrated Transit Agencies
 
-**Covers 126 lines / 1,476 stations** (route search runs on the built-in graph without an API key):
+**Covers 141 lines / 1,646 stations** (route search runs on the built-in graph without an API key):
 
 | Type | Supported Operators (Lines) |
 |:---|:---|
@@ -38,7 +38,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.61.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.61.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.62.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.62.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 

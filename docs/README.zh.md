@@ -22,7 +22,7 @@
 
 ### 🚉 整合所有公共交通工具
 
-**共覆盖126条线路/1,476站**（路线搜索由无需 API 密钥的内置图执行）：
+**共覆盖141条线路/1,646站**（路线搜索由无需 API 密钥的内置图执行）：
 
 | 类别 | 支持的运营商（线路） |
 |:---|:---|
@@ -38,7 +38,7 @@
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.61.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.61.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.62.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.62.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 

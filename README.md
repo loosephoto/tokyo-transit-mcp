@@ -22,7 +22,7 @@
 
 ### 🚉 全交通機関を統合
 
-**計126路線・1,476駅を網羅**（経路探索はAPIキー不要の内蔵グラフで動作）：
+**計141路線・1,646駅を網羅**（経路探索はAPIキー不要の内蔵グラフで動作）：
 
 | 種別 | 対応事業者（対応路線） |
 |:---|:---|
@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.61.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.61.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.62.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.62.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 

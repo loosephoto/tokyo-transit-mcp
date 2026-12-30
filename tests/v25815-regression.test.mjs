@@ -25,8 +25,8 @@ const coverage = 1 - missing.length / uniq.length;
 console.log(`  駅 ${uniq.length} / 読み ${have.length} / 欠落 ${missing.length}（${(coverage * 100).toFixed(1)}%）`);
 if (coverage >= 0.999) ok(`カバレッジ ${(coverage * 100).toFixed(1)}%（全駅を被覆）`);
 else fail(`カバレッジが ${(coverage * 100).toFixed(1)}% に低下（欠落 ${missing.length} 駅）`);
-if (have.length >= 1476) ok(`読み ${have.length} 件（1,476 件以上）`);
-else fail(`読みが ${have.length} 件に減少（1,476 件未満）`);
+if (have.length >= 1646) ok(`読み ${have.length} 件（1,646 件以上）`);
+else fail(`読みが ${have.length} 件に減少（1,646 件未満）`);
 
 console.log('-- 読みの形式 --');
 {
