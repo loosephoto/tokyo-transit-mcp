@@ -11,6 +11,7 @@ import { getDisplayLineName, translateTrainInfoDetail, resolveLang } from '../li
 import { API_KEY, API_BASE_URL, cache, odptBreaker, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
 import { parseGtfsRtFeed } from '../lib/gtfs-realtime.mjs';
+import { hasActiveSuspensionText, hasTurnbackOperationText, isServiceResumedText } from '../lib/train-status.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
 
@@ -27,16 +28,22 @@ const STATUS_MAP = {
 
 export function classifyStatus(text) {
   const s = String(text || '');
-  // 解除・再開・否定表現を優先判定する（「運転見合わせを解除し平常通り」「運休はありません」等の誤報防止）
-  if (/(見合わせ|運休|停止|遅延|遅れ).{0,8}(解除|解消|終了|ありません|なし)/.test(s)) return 'normal';
-  if (/運転再開|運行再開/.test(s) && !/一部.*(見合わせ|運休|遅延|遅れ)/.test(s)) return 'normal';
+  // 解除・再開・否定表現を優先判定する（「運転見合わせを解除し平常通り」「運休はありません」等の誤報防止）。
+  // ただし一部区間の運転再開＋折り返し運転・別区間見合わせ継続は normal に落とさない。
+  if (/(見合わせ|運休|停止|遅延|遅れ).{0,8}(解除|解消|終了|ありません|なし)/.test(s) && !hasActiveSuspensionText(s) && !hasTurnbackOperationText(s)) {
+    return 'normal';
+  }
+  if (isServiceResumedText(s) && !/一部.*(見合わせ|運休|遅延|遅れ)/.test(s)) {
+    return 'normal';
+  }
+  if (hasTurnbackOperationText(s)) return 'partial';
   if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(s)) return 'partial';
-  if (/見合わせ|運休|運転取りやめ|運行停止|運転停止/.test(s)) return 'suspended';
+  if (hasActiveSuspensionText(s)) return 'suspended';
   if (/一部.*(遅延|遅れ|ダイヤ乱れ)|(遅延|遅れ|ダイヤ乱れ).*一部/.test(s)) return 'partial';
   if (/遅延|遅れ|ダイヤ乱れ|乱れ/.test(s)) return 'delay';
   if (/平常|通常通り|通常どおり/.test(s)) return 'normal';
   if (/振替/.test(s)) return 'transfer';
-  if (/お知らせ|案内|告知/.test(s)) return 'notice';
+  if (/お知らせ|案内|告知|保守工事|工事等?のため|計画運休|代行輸送を行います|運休となります/.test(s)) return 'notice';
   return 'unknown';
 }
 

@@ -6,6 +6,7 @@
  * 依存を増やさず（protobufjs 等を追加せず）当MCPで必要なフィールドのみ読み取る方針。
  * スキーマは gtfs-realtime.proto に準拠（フィールド番号は公式定義と一致）。
  */
+import { hasActiveSuspensionText, hasTurnbackOperationText, isServiceResumedText } from './train-status.mjs';
 
 // ---------- 汎用 protobuf wire デコーダ ----------
 function readVarint(buf, offset, end = buf.length) {
@@ -167,12 +168,18 @@ export function parseGtfsRtFeed(data) {
 }
 
 function classifyAlertStatus(alert, statusText) {
-  // 解消・再開・否定表現を優先判定し、「運転見合わせを解除し平常通り運転」を誤報しない
-  if (/(見合わせ|運休|停止|遅延|遅れ).{0,8}(解除|解消|終了|ありません|なし)/.test(statusText)
-    || /運転再開|運行再開|平常(通り|どおり|運転)/.test(statusText)) {
+  // 解消・再開・否定表現を優先判定し、「運転見合わせを解除し平常通り運転」を誤報しない。
+  // ただし一部区間の運転再開＋折り返し運転・別区間見合わせ継続は normal に落とさない。
+  if (/(見合わせ|運休|停止|遅延|遅れ).{0,8}(解除|解消|終了|ありません|なし)/.test(statusText) && !hasActiveSuspensionText(statusText) && !hasTurnbackOperationText(statusText)) {
     return 'normal';
   }
-  if (/見合わせ|運休/.test(statusText)) return 'suspended';
+  if (isServiceResumedText(statusText) && !/遅延|遅れ|ダイヤ乱れ/.test(statusText)) {
+    return 'normal';
+  }
+  if (hasTurnbackOperationText(statusText)) return 'partial';
+  if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(statusText)) return 'partial';
+  if (hasActiveSuspensionText(statusText)) return 'suspended';
+  if (/平常(通り|どおり|運転)/.test(statusText) && !/遅延|遅れ/.test(statusText)) return 'normal';
   if (/遅延|遅れ/.test(statusText)) return 'delay';
   // テキストで判定できない場合（英語のみフィード等）は GTFS-RT 標準 effect enum を参照
   if (alert.effect === 1) return 'suspended'; // NO_SERVICE

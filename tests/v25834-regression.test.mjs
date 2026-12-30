@@ -24,7 +24,7 @@ const OLD_HEADER = 'AIからのインテリジェントアドバイス';
 const OLD_EMOJI = '\u{1F916}';
 const EXPECTED_KEYS = [
   'fair', 'unavailable', 'rainy', 'hot', 'typhoon', 'fallen_tree', 'flood', 'earthquake',
-  'snow', 'accident', 'fire', 'infrastructure', 'emergency', 'service_suspension',
+  'snow', 'accident', 'derailment', 'fire', 'infrastructure', 'emergency', 'service_suspension',
   'service_resumed', 'vehicle_failure', 'vehicle_delay', 'gate_baggage_delay',
   'bus_traffic_jam', 'ferry_rough_seas'
 ];

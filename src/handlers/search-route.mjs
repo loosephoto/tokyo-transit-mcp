@@ -11,6 +11,7 @@ import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId } from '../data/misc.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
+import { isActiveDisruptionForRouting, hasSubstituteTransportText, hasDerailmentText } from '../lib/train-status.mjs';
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { haversineDistance, haversineM, roundCoord, directionsUrl, evaluateLocationQuality } from '../lib/geo.mjs';
 import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
@@ -383,15 +384,15 @@ async function searchRouteInner(args, ctx = {}) {
             const rows = parseJsonResponse(res.value.data);
             for (const info of (Array.isArray(rows) ? rows : [])) {
               if (!info['odpt:trainInformationStatus']) continue;
-              const t = info['odpt:trainInformationText']?.ja || '';
+              const t = typeof info['odpt:trainInformationText'] === 'object'
+                ? (info['odpt:trainInformationText']?.ja || '')
+                : String(info['odpt:trainInformationText'] || '');
               const rw = info['odpt:railway'];
-              // #92: 復旧検出は「運転を再開」等の肯定的表現のみ。TODO「再開は未定」は除外
-              const resumed = /(運転を再開|運転再開|再開しました|復旧しました)/.test(t) && !/(再開は未定|再開未定|再開の見込み)/.test(t);
-              if (!resumed && (t.includes("運転見合わせ") || t.includes("見合わせ") || t.includes("運休"))) {
+              if (isActiveDisruptionForRouting(t)) {
                 allDelays.push({ railway: rw, text: t });
                 for (const lineName of resolveSuspendedLineNames(rw)) suspendedLineNames.add(lineName);
               }
-              if (t.includes('バス') || t.includes('振替') || t.includes('代行') || t.includes('輸送')) {
+              if (hasSubstituteTransportText(t)) {
                 transferCandidates.push({ railway: rw, text: t });
               }
             }
@@ -437,7 +438,27 @@ async function searchRouteInner(args, ctx = {}) {
     if (trainResult.status === 'fulfilled' && trainResult.value && !trainResult.value.error) {
       const t = trainResult.value;
       for (const lineName of (t.suspendedLineNames || [])) suspendedLineNames.add(lineName);
-      if (t.delays.length > 0) { isTrainSuspended = true; delayMessage = `🚨 ${t.delays[0].railway.replace('odpt:Railway:', '')}: ${translateTrainInfoDetail(t.delays[0].text, userLang)}`; }
+      if (t.delays.length > 0) {
+        isTrainSuspended = true;
+        const seenDetails = new Set();
+        const linesOut = [];
+        for (const d of t.delays) {
+          const resolvedNames = resolveSuspendedLineNames(d.railway);
+          const lineLabel = resolvedNames.length
+            ? getDisplayLineName(resolvedNames[0], userLang)
+            : String(d.railway || '').replace(/^odpt[.:]Railway:/, '');
+          const translated = translateTrainInfoDetail(d.text, userLang);
+          const entry = `🚨 ${lineLabel}: ${translated}`;
+          if (!seenDetails.has(entry)) {
+            seenDetails.add(entry);
+            linesOut.push(entry);
+          }
+        }
+        delayMessage = linesOut.join('\n');
+        if (!failureAdviceKey && t.delays.some(d => hasDerailmentText(d.text))) {
+          failureAdviceKey = 'derailment';
+        }
+      }
       if (t.busTransfer && !delayMessage) delayMessage = `🚨 ${translateTrainInfoDetail(t.busTransferDetail, userLang)}`;
     } else if (trainResult.status === 'fulfilled' && trainResult.value?.error === 'CIRCUIT_OPEN') {
       // #93: 運行情報APIが遮断（OPEN）されても内蔵経路エンジンでルート算出を継続する（Graceful Degradation）。
@@ -447,12 +468,15 @@ async function searchRouteInner(args, ctx = {}) {
   }
 
   const isEmergencyActive = isTrainSuspended || isSevereWeather;
-  // 障害種別→アドバイス連動：failureAdviceKeyがある場合は専用アドバイス、なければ従来の天候ベース
+  // 障害種別→アドバイス連動：failureAdviceKeyがある場合は専用アドバイス、なければ災害・運転見合わせ・天候ベース
+  // ライブ運転見合わせ（非災害）では避難場所リンクを付けないため、避難場所リンクを促す emergency ではなく service_suspension を使う。
   let adviceKey;
   if (failureAdviceKey) {
     adviceKey = failureAdviceKey;
-  } else if (isEmergencyActive) {
+  } else if (isSevereWeather) {
     adviceKey = 'emergency';
+  } else if (isTrainSuspended) {
+    adviceKey = 'service_suspension';
   } else if (isSevereWind) {
     // #89: 強風・高波は typhoon（荒天）アドバイスに昇格（経路は抑止しない）
     adviceKey = 'typhoon';
@@ -535,7 +559,8 @@ async function searchRouteInner(args, ctx = {}) {
     }
     if (evaluated.length > 0) {
       evaluated.sort((a, b) =>
-        (a.total_minutes - b.total_minutes)
+        (Number(b.routeOperational) - Number(a.routeOperational))
+        || (a.total_minutes - b.total_minutes)
         || (a.transfers - b.transfers)
         || (a.total_walk_m - b.total_walk_m)
       );
@@ -550,6 +575,7 @@ async function searchRouteInner(args, ctx = {}) {
         rank: idx + 1,
         from: getDisplayStationName(ev.rawFrom, userLang),
         to: getDisplayStationName(ev.rawTo, userLang),
+        route_operational: ev.routeOperational,
         origin_walk_m: ev.origin_walk_m,
         origin_walk_minutes: ev.origin_walk_minutes,
         origin_directions_url: (userLocation && ev.oCoord) ? directionsUrl(userLocation, ev.oCoord) : undefined,
@@ -721,7 +747,8 @@ async function searchRouteInner(args, ctx = {}) {
         line: getDisplayLineName(s.line, userLang),
         from: getDisplayStationName(s.from, userLang),
         to: getDisplayStationName(s.to, userLang),
-        stops: s.stops
+        stops: s.stops,
+        ...(suspendedLineNames.has(s.line) ? { suspended: true } : {})
       })
     }));
     // ランドマーク（施設名）から変換された場合、ユーザーへの案内として付与

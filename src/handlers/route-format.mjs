@@ -157,7 +157,10 @@ export function buildDisplayText(payload, lang) {
         add(`${seg.line}: ${seg.from} → ${seg.to}${seg.walk_minutes ? walkText : ''}`);
       } else {
         const stopsText = L === 'en' ? ` (${seg.stops} stops)` : L === 'zh' ? `（${seg.stops}站）` : `（${seg.stops}駅）`;
-        add(`${seg.line}: ${seg.from} → ${seg.to}${seg.stops ? stopsText : ''}`);
+        const suspTag = seg.suspended
+          ? (L === 'en' ? ' ⛔ [Suspended]' : L === 'zh' ? ' ⛔ [停运中]' : ' ⛔ [運転見合わせ中]')
+          : '';
+        add(`${seg.line}: ${seg.from} → ${seg.to}${seg.stops ? stopsText : ''}${suspTag}`);
       }
     }
     lines.push('');
@@ -193,11 +196,14 @@ export function buildDisplayText(payload, lang) {
       if (c.dest_walk_minutes > 0) {
         walkParts.push(L === 'en' ? `walk ${c.dest_walk_minutes}m` : L === 'zh' ? `到达步行${c.dest_walk_minutes}分` : `着徒歩${c.dest_walk_minutes}分`);
       }
+      const opTag = c.route_operational === false
+        ? (L === 'en' ? ' ⚠️ includes suspended line' : L === 'zh' ? ' ⚠️ 包含停运线路' : ' ⚠️ 運休路線含む')
+        : '';
       const line = L === 'en'
-        ? `${c.rank}. ${c.from} → ${c.to}: total ~${c.total_minutes} min (${walkParts.join(' + ')} / ${c.transfers} transfers)`
+        ? `${c.rank}. ${c.from} → ${c.to}: total ~${c.total_minutes} min (${walkParts.join(' + ')} / ${c.transfers} transfers)${opTag}`
         : L === 'zh'
-          ? `${c.rank}. ${c.from} → ${c.to}：总计约${c.total_minutes}分钟（${walkParts.join(' + ')} / 换乘${c.transfers}次）`
-          : `${c.rank}. ${c.from} → ${c.to}: 計約${c.total_minutes}分（${walkParts.join(' + ')} / 乗換${c.transfers}回）`;
+          ? `${c.rank}. ${c.from} → ${c.to}：总计约${c.total_minutes}分钟（${walkParts.join(' + ')} / 换乘${c.transfers}次）${opTag}`
+          : `${c.rank}. ${c.from} → ${c.to}: 計約${c.total_minutes}分（${walkParts.join(' + ')} / 乗換${c.transfers}回）${opTag}`;
       add(line);
     }
     add(L === 'en' ? '※ Walking distances/times are straight-line estimates; check directions links for actual walking distance.'
@@ -226,7 +232,7 @@ export function buildDisplayText(payload, lang) {
       : '⚠️ 縮退モード：一部のリアルタイムAPI情報を取得できませんでした。');
     lines.push('');
   }
-  if (payload.route_operational === false && !payload.emergency_alert) {
+  if (payload.route_operational === false) {
     add(L === 'en' ? '⚠️ Notice: this route may include suspended or disrupted lines.'
       : L === 'zh' ? '⚠️ 注意：此路线可能包含停运或受影响的线路。'
       : '⚠️ 注意：この経路には運転見合わせ・障害路線が含まれる可能性があります。');

@@ -27,9 +27,19 @@ export const FAILURE_TYPES = {
   },
   'accident': {
     type: 'accident', adviceKey: 'accident', isTrainSuspended: true,
-    keywords: { ja: ['人身事故', '事故', '列車衝突事故', '列車脱線事故', '踏切障害事故', '道路障害事故', '鉄道人身事故', '鉄道物損事故'], en: ['accident', 'personal_accident', 'injury', 'person_accident', 'crash'], zh: ['人身事故', '人员伤亡', '人員傷亡', '事故'] },
+    keywords: { ja: ['人身事故', '事故', '列車衝突事故', '踏切障害事故', '道路障害事故', '鉄道人身事故', '鉄道物損事故'], en: ['accident', 'personal_accident', 'injury', 'person_accident', 'crash'], zh: ['人身事故', '人员伤亡', '人員傷亡', '事故'] },
     weatherText: { ja: "人身事故発生", en: "Personal accident occurred", zh: "发生人身事故" },
     delayMessage: { ja: "人身事故による運転見合わせ", en: "Service suspended due to a personal injury accident", zh: "因人身事故导致列车暂停运行" }
+  },
+  'derailment': {
+    type: 'accident', adviceKey: 'derailment', isTrainSuspended: true,
+    keywords: {
+      ja: ['脱線', '列車脱線事故', '脱線事故', '脱線トラブル', '車両脱線', '脱線復旧'],
+      en: ['derailment', 'derail', 'train_derailment', 'derailed'],
+      zh: ['脱轨', '脫軌', '列车脱轨', '列車脫軌', '脱轨事故']
+    },
+    weatherText: { ja: "列車脱線事故発生", en: "Train derailment occurred", zh: "发生列车脱轨事故" },
+    delayMessage: { ja: "脱線トラブルによる運転見合わせ・折り返し運転", en: "Service suspended / turn-back operation due to train derailment", zh: "因列车脱轨故障导致停运或折返运行" }
   },
   'fire': {
     type: 'disaster', adviceKey: 'fire', isTrainSuspended: true,
@@ -600,6 +610,12 @@ export const MULTILINGUAL_ADVICE = {
     ja: "【留意】人身事故で一部列車が運転見合わせ中。振替輸送がある場合は駅係員の案内に従う。急ぐ場合は代替ルート（他社線・バス）を提案する。",
     en: "[Note] A human accident has suspended some trains. Follow station staff for substitute transport; offer alternative routes (other lines or buses) if the user is in a hurry.",
     zh: "【留意】因人身事故部分列车停运。有接驳运输时听从车站工作人员安排；如赶时间，建议替代路线（其他线路或巴士）。"
+  },
+
+  derailment: {
+    ja: "【留意】脱線トラブルで運転見合わせ中（復旧に長時間かかる可能性大）。折り返し運転区間の終端駅での乗換や振替輸送・他社線迂回を案内し、最新の運行情報を確認させる。",
+    en: "[Note] Train derailment has suspended service (recovery often takes hours). Guide users to turn-back terminal transfers, substitute transport, or alternate lines, and verify live service status.",
+    zh: "【留意】因列车脱轨停运（恢复通常耗时较长）。引导用户在折返终点站换乘、使用接驳运输或改乘其他线路，并提示确认最新运行信息。"
   },
 
   fire: {
