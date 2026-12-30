@@ -836,6 +836,122 @@ export const LANDMARK_DEFS = {
     station: '高尾山口', walk_min: 5, category: '公園',
     note: { ja: '高尾山口駅から徒歩約5分（ケーブルカー乗り場・ミシュラン三つ星の山）', en: 'About 5 min walk from Takaosanguchi Stn (cable car station; Michelin 3-star mountain)', zh: '从高尾山口站步行约5分钟（缆车站・米其林三星之山）' },
     names: { ja: ['高尾山', '高尾山ケーブルカー'], en: ['Mount Takao', 'Mt. Takao'], zh: ['高尾山'] }
+  },
+  // ===== 2023〜2026年開業の首都圏新ランドマーク・大型複合施設・アリーナ（v2.61.0 追加） =====
+  takanawa_gateway_city: {
+    station: '高輪ゲートウェイ', walk_min: 1, category: '複合文化施設',
+    note: { ja: 'JR高輪ゲートウェイ駅直結（改札から徒歩約1分。泉岳寺駅A2出口からも徒歩約3分・ニュウマン高輪等）', en: 'Directly connected to JR Takanawa Gateway Stn (~1 min walk; ~3 min from Sengakuji Stn A2 Exit; includes NEWoMan Takanawa)', zh: '与JR高轮Gateway站直连（出检票口步行约1分钟；泉岳寺站A2出口步行约3分钟・含NEWoMan高轮等）' },
+    names: { ja: ['高輪ゲートウェイシティ', 'TAKANAWA GATEWAY CITY', 'ニュウマン高輪', 'NEWoMan高輪', 'THE LINKPILLAR'], en: ['TAKANAWA GATEWAY CITY', 'Takanawa Gateway City', 'NEWoMan Takanawa'], zh: ['高轮Gateway City', '高轮门户城', 'NEWoMan高轮'] }
+  },
+  mon_takanawa: {
+    station: '泉岳寺', walk_min: 3, category: '美術館',
+    note: { ja: '泉岳寺駅A4出口から徒歩約3分（JR高輪ゲートウェイ駅北改札から直結徒歩約6分・高輪ゲートウェイシティ内文化施設）', en: 'About 3 min walk from Sengakuji Stn A4 Exit (~6 min walk from JR Takanawa Gateway Stn North Gate; cultural museum in TAKANAWA GATEWAY CITY)', zh: '从泉岳寺站A4出口步行约3分钟（JR高轮Gateway站北检票口步行约6分钟・高轮Gateway City内文化设施）' },
+    names: { ja: ['MoN Takanawa', 'モンタカナワ', 'MoN Takanawa: The Museum of Narratives'], en: ['MoN Takanawa', 'MoN Takanawa: The Museum of Narratives', 'The Museum of Narratives'], zh: ['MoN Takanawa', '高轮叙事博物馆'] }
+  },
+  tofrom_yaesu: {
+    station: '東京', walk_min: 1, category: '複合文化施設',
+    note: { ja: 'JR・東京メトロ東京駅地下直結（八重洲地下街経由。日本橋駅から徒歩約3分・バスターミナル併設）', en: 'Directly connected underground to Tokyo Stn via Yaesu Shopping Mall (~3 min walk from Nihombashi Stn)', zh: '经八重洲地下街与JR・东京地铁东京站地下直连（从日本桥站步行约3分钟・附设巴士总站）' },
+    names: { ja: ['TOFROM YAESU', 'トフロム八重洲', 'トフロム ヤエス', 'TOFROM YAESU TOWER'], en: ['TOFROM YAESU', 'TOFROM YAESU TOWER'], zh: ['TOFROM YAESU', 'TOFROM八重洲'] }
+  },
+  tokyo_dream_park: {
+    station: '東京ビッグサイト', walk_min: 5, category: '複合文化施設',
+    note: { ja: 'ゆりかもめ東京ビッグサイト駅から徒歩約5分（りんかい線国際展示場駅から徒歩約9分・有明の複合エンタメ施設）', en: 'About 5 min walk from Tokyo Big Sight Stn on the Yurikamome (~9 min from Kokusai-Tenjijo Stn; Ariake entertainment complex)', zh: '从百合海鸥号东京国际展示场站步行约5分钟（临海线国际展示场站步行约9分钟・有明综合娱乐设施）' },
+    names: { ja: ['TOKYO DREAM PARK', '東京ドリームパーク'], en: ['TOKYO DREAM PARK', 'Tokyo Dream Park'], zh: ['TOKYO DREAM PARK', '东京梦想公园'] }
+  },
+  pokepark_kanto: {
+    station: '京王よみうりランド', walk_min: 10, category: 'テーマパーク',
+    note: { ja: '京王よみうりランド駅からゴンドラ「スカイシャトル」等で約10分（よみうりランド内・ポケモン屋外常設施設）', en: 'About 10 min via Sky Shuttle gondola or bus from Keio-Yomiuriland Stn (permanent outdoor Pokemon area inside Yomiuriland)', zh: '从京王读卖乐园站乘空中缆车或巴士约10分钟（位于读卖乐园内的宝可梦常设户外园区）' },
+    names: { ja: ['ポケパーク カントー', 'ポケパークカントー', 'PokéPark KANTO'], en: ['PokePark KANTO', 'PokéPark KANTO'], zh: ['宝可梦乐园 关都', '关都宝可梦乐园', 'PokéPark KANTO'] }
+  },
+  oimachi_tracks: {
+    station: '大井町', walk_min: 1, category: '複合文化施設',
+    note: { ja: 'JR京浜東北線・東急大井町線・りんかい線大井町駅直結（トラックス口・西口すぐ）', en: 'Directly connected to Oimachi Stn (JR Keihin-Tohoku, Tokyu Oimachi and Rinkai lines)', zh: '与JR京滨东北线・东急大井町线・临海线大井町站直接连通' },
+    names: { ja: ['OIMACHI TRACKS', '大井町トラックス', '大井町TRACKS'], en: ['OIMACHI TRACKS', 'Oimachi Tracks'], zh: ['OIMACHI TRACKS', '大井町TRACKS'] }
+  },
+  basegate_yokohama_kannai: {
+    station: '関内', walk_min: 1, category: '複合文化施設',
+    note: { ja: 'JR根岸線・横浜市営地下鉄ブルーライン関内駅から徒歩約1分（旧横浜市庁舎跡地・みなとみらい線日本大通り駅から徒歩約7分）', en: 'About 1 min walk from Kannai Stn on JR Negishi & Yokohama Blue Line (~7 min from Nihon-odori Stn)', zh: '从JR根岸线・横滨市营地铁蓝线关内站步行约1分钟（港未来线日本大通站步行约7分钟）' },
+    names: { ja: ['BASEGATE横浜関内', 'ベースゲート横浜関内', 'BASEGATE 横浜関内'], en: ['BASEGATE Yokohama Kannai', 'BASEGATE YOKOHAMA KANNAI'], zh: ['BASEGATE横滨关内'] }
+  },
+  wonderia_yokohama: {
+    station: '関内', walk_min: 1, category: 'テーマパーク',
+    note: { ja: '関内駅から徒歩約1分（BASEGATE横浜関内内の没入型エデュテインメント施設）', en: 'About 1 min walk from Kannai Stn (immersive edutainment facility inside BASEGATE Yokohama Kannai)', zh: '从关内站步行约1分钟（位于BASEGATE横滨关内内的沉浸式体验设施）' },
+    names: { ja: ['ワンダリア横浜', 'WONDERIA横浜'], en: ['WONDERIA Yokohama', 'Wonderia Yokohama'], zh: ['WONDERIA横滨'] }
+  },
+  toyota_arena_tokyo: {
+    station: '青海', walk_min: 4, category: 'スポーツ施設',
+    note: { ja: 'ゆりかもめ青海駅から徒歩約4分（りんかい線東京テレポート駅から徒歩約5分・収容約1万人の多目的アリーナ）', en: 'About 4 min walk from Aomi Stn on the Yurikamome (~5 min from Tokyo Teleport Stn; 10,000-seat multi-purpose arena)', zh: '从百合海鸥号青海站步行约4分钟（临海线东京电讯港站步行约5分钟・约1万人规模多功能体育馆）' },
+    names: { ja: ['TOYOTA ARENA TOKYO', 'トヨタアリーナ東京', 'トヨタアリーナ'], en: ['TOYOTA ARENA TOKYO', 'Toyota Arena Tokyo'], zh: ['TOYOTA ARENA TOKYO', '丰田体育馆东京'] }
+  },
+  blue_front_shibaura: {
+    station: '浜松町', walk_min: 6, category: '複合文化施設',
+    note: { ja: 'JR・東京モノレール浜松町駅南口から徒歩約6分（ゆりかもめ日の出駅から徒歩約7分・大門駅から徒歩約11分）', en: 'About 6 min walk from Hamamatsucho Stn South Exit (~7 min from Hinode Stn; ~11 min from Daimon Stn)', zh: '从JR・东京单轨电车滨松町站南口步行约6分钟（日出站步行约7分钟・大门站步行约11分钟）' },
+    names: { ja: ['BLUE FRONT SHIBAURA', 'ブルーフロント芝浦'], en: ['BLUE FRONT SHIBAURA', 'Blue Front Shibaura'], zh: ['BLUE FRONT SHIBAURA', '芝浦蓝岸'] }
+  },
+  azabudai_hills: {
+    station: '神谷町', walk_min: 1, category: '複合文化施設',
+    note: { ja: '東京メトロ日比谷線神谷町駅5番出口直結（南北線六本木一丁目駅4番出口から徒歩約4分）', en: 'Directly connected to Kamiyacho Stn Exit 5 (~4 min walk from Roppongi-itchome Stn Exit 4)', zh: '与东京地铁日比谷线神谷町站5号出口直连（南北线六本木一丁目站4号出口步行约4分钟）' },
+    names: { ja: ['麻布台ヒルズ', '麻布台ヒルズ森JPタワー'], en: ['Azabudai Hills', 'Azabudai Hills Mori JP Tower'], zh: ['麻布台之丘', '麻布台新城'] }
+  },
+  toranomon_hills_station_tower: {
+    station: '虎ノ門ヒルズ', walk_min: 1, category: '複合文化施設',
+    note: { ja: '東京メトロ日比谷線虎ノ門ヒルズ駅直結（銀座線虎ノ門駅とも地下通路で接続・TOKYO NODE併設）', en: 'Directly connected to Toranomon Hills Stn on the Hibiya Line (underground passage from Toranomon Stn; home to TOKYO NODE)', zh: '与东京地铁日比谷线虎之门之丘站直连（经地下通道连通虎之门站・附设TOKYO NODE）' },
+    names: { ja: ['虎ノ門ヒルズ ステーションタワー', '虎ノ門ヒルズステーションタワー', 'TOKYO NODE', '東京ノード'], en: ['Toranomon Hills Station Tower', 'TOKYO NODE'], zh: ['虎之门之丘车站大厦', 'TOKYO NODE'] }
+  },
+  toyosu_senkyaku_banrai: {
+    station: '市場前', walk_min: 4, category: '市場・食文化',
+    note: { ja: 'ゆりかもめ市場前駅から徒歩約4分（2階ペデストリアンデッキ直結・豊洲市場隣接の食と温浴施設）', en: 'About 4 min walk from Shijo-mae Stn via 2F pedestrian deck (dining & hot spring complex next to Toyosu Market)', zh: '从百合海鸥号市场前站经2层步行天桥步行约4分钟（毗邻丰洲市场的美食与温泉设施）' },
+    names: { ja: ['豊洲 千客万来', '豊洲千客万来', '千客万来', '東京豊洲 万葉倶楽部'], en: ['Toyosu Senkyaku Banrai', 'Senkyaku Banrai'], zh: ['丰洲千客万来', '千客万来'] }
+  },
+  harakado: {
+    station: '明治神宮前', walk_min: 1, category: '複合文化施設',
+    note: { ja: '東京メトロ明治神宮前〈原宿〉駅4・7番出口から徒歩約1分（JR原宿駅から徒歩約4分）', en: 'About 1 min walk from Meiji-jingumae (Harajuku) Stn Exits 4 & 7 (~4 min from JR Harajuku Stn)', zh: '从东京地铁明治神宫前〈原宿〉站4・7号出口步行约1分钟（JR原宿站步行约4分钟）' },
+    names: { ja: ['東急プラザ原宿 ハラカド', '東急プラザ原宿「ハラカド」', 'ハラカド'], en: ['Tokyu Plaza Harajuku Harakado', 'Harakado'], zh: ['东急广场原宿Harakado', 'Harakado'] }
+  },
+  shibuya_sakura_stage: {
+    station: '渋谷', walk_min: 1, category: '複合文化施設',
+    note: { ja: 'JR渋谷駅新南改札直結（徒歩約1分）', en: 'Directly connected to JR Shibuya Stn New South Gate (~1 min walk)', zh: '与JR涩谷站新南检票口直接连通（步行约1分钟）' },
+    names: { ja: ['渋谷サクラステージ', 'Shibuya Sakura Stage'], en: ['Shibuya Sakura Stage'], zh: ['涩谷樱花舞台', '涩谷Sakura Stage'] }
+  },
+  shibuya_axsh: {
+    station: '渋谷', walk_min: 1, category: '複合文化施設',
+    note: { ja: '各線渋谷駅から徒歩約1分（銀座線ヒカリエ改札付近・渋谷駅東口エリア）', en: 'About 1 min walk from Shibuya Stn (East Exit area near Ginza Line Hikarie gate)', zh: '从各线涩谷站步行约1分钟（涩谷站东口区域）' },
+    names: { ja: ['渋谷アクシュ', 'SHIBUYA AXSH'], en: ['SHIBUYA AXSH', 'Shibuya Axsh'], zh: ['涩谷AXSH'] }
+  },
+  shibuya_sky: {
+    station: '渋谷', walk_min: 1, category: '展望・建築',
+    note: { ja: '渋谷駅直結（渋谷スクランブルスクエア14F入口・屋上展望空間）', en: 'Directly connected to Shibuya Stn (inside Shibuya Scramble Square; entrance on 14F)', zh: '与涩谷站直连（位于涩谷Scramble Square内・14层入口・屋顶展望台）' },
+    names: { ja: ['渋谷スカイ', 'SHIBUYA SKY', '渋谷スクランブルスクエア'], en: ['SHIBUYA SKY', 'Shibuya Sky', 'Shibuya Scramble Square'], zh: ['涩谷SKY', '涩谷展望台', '涩谷Scramble Square'] }
+  },
+  tokyu_kabukicho_tower: {
+    station: '西武新宿', walk_min: 1, category: '複合文化施設',
+    note: { ja: '西武新宿駅から徒歩約1分（都営大江戸線新宿西口駅から徒歩約6分・JR新宿駅から徒歩約7分）', en: 'About 1 min walk from Seibu-Shinjuku Stn (~6 min from Shinjuku-nishiguchi Stn; ~7 min from JR Shinjuku Stn)', zh: '从西武新宿站步行约1分钟（新宿西口站步行约6分钟・JR新宿站步行约7分钟）' },
+    names: { ja: ['東急歌舞伎町タワー', '歌舞伎町タワー'], en: ['Tokyu Kabukicho Tower', 'Kabukicho Tower'], zh: ['东急歌舞伎町塔', '歌舞伎町塔'] }
+  },
+  tokyo_midtown_yaesu: {
+    station: '東京', walk_min: 1, category: '複合文化施設',
+    note: { ja: 'JR東京駅地下直結（八重洲地下街経由・バスターミナル東京八重洲併設）', en: 'Directly connected underground to JR Tokyo Stn via Yaesu Shopping Mall (includes Bus Terminal Tokyo Yaesu)', zh: '经八重洲地下街与JR东京站地下直连（附设东京八重洲巴士总站）' },
+    names: { ja: ['東京ミッドタウン八重洲', 'ミッドタウン八重洲', 'バスターミナル東京八重洲'], en: ['Tokyo Midtown Yaesu', 'Bus Terminal Tokyo Yaesu'], zh: ['东京中城八重洲', '东京八重洲巴士总站'] }
+  },
+  emi_terrace_tokorozawa: {
+    station: '所沢', walk_min: 4, category: '複合文化施設',
+    note: { ja: '西武池袋線・西武新宿線所沢駅西口から徒歩約4分', en: 'About 4 min walk from Tokorozawa Stn West Exit on the Seibu Ikebukuro & Shinjuku lines', zh: '从西武池袋线・西武新宿线所泽站西口步行约4分钟' },
+    names: { ja: ['エミテラス所沢', 'エミテラス'], en: ['Emi Terrace Tokorozawa'], zh: ['Emi Terrace所泽'] }
+  },
+  k_arena_yokohama: {
+    station: '新高島', walk_min: 5, category: '劇場',
+    note: { ja: 'みなとみらい線新高島駅4臨港パーク口から徒歩約5分（横浜駅東口から徒歩約9分・2万人収容音楽専用アリーナ）', en: 'About 5 min walk from Shin-Takashima Stn Exit 4 (~9 min from Yokohama Stn East Exit; 20,000-seat music arena)', zh: '从港未来线新高岛站4号临港公园口步行约5分钟（横滨站东口步行约9分钟・2万人规模音乐专用体育馆）' },
+    names: { ja: ['Kアリーナ横浜', 'Ｋアリーナ横浜', 'Kアリーナ'], en: ['K-Arena Yokohama', 'K Arena Yokohama'], zh: ['K-Arena横滨', '横滨K体育馆'] }
+  },
+  lala_arena_tokyo_bay: {
+    station: '南船橋', walk_min: 6, category: 'スポーツ施設',
+    note: { ja: 'JR京葉線・武蔵野線南船橋駅南口から徒歩約6分（京成線船橋競馬場駅から徒歩約16分・多目的アリーナ）', en: 'About 6 min walk from Minami-Funabashi Stn South Exit (~16 min from Funabashikeibajo Stn; multi-purpose arena)', zh: '从JR京叶线・武藏野线南船桥站南口步行约6分钟（多功能体育馆）' },
+    names: { ja: ['LaLa arena TOKYO-BAY', 'ららアリーナ 東京ベイ', 'ららアリーナ東京ベイ', 'ららアリーナ'], en: ['LaLa arena TOKYO-BAY', 'LaLa Arena Tokyo Bay'], zh: ['LaLa arena TOKYO-BAY', '东京湾LaLa体育馆'] }
+  },
+  ariake_urban_sports_park: {
+    station: '有明テニスの森', walk_min: 3, category: 'スポーツ施設',
+    note: { ja: 'ゆりかもめ有明テニスの森駅から徒歩約3分（りんかい線国際展示場駅から徒歩約14分・スケートボード等の複合スポーツ施設）', en: 'About 3 min walk from Ariake-tennis-no-mori Stn on the Yurikamome (~14 min from Kokusai-Tenjijo Stn)', zh: '从百合海鸥号有明网球之森站步行约3分钟（临海线国际展示场站步行约14分钟）' },
+    names: { ja: ['有明アーバンスポーツパーク', 'livedoor URBAN SPORTS PARK'], en: ['Ariake Urban Sports Park', 'livedoor URBAN SPORTS PARK'], zh: ['有明城市运动公园'] }
   }
 };
 
