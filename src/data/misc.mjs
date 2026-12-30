@@ -369,6 +369,8 @@ export function lineToOperatorId(lineName) {
   if (s.startsWith('秩父鉄道')) return 'ChichibuRailway';
   if (s.startsWith('富士急行線')) return 'Fujikyu';
   if (s.startsWith('ディズニーリゾートライン')) return 'DisneyResortLine';
+  if (s.startsWith('横浜シーサイドライン')) return 'YokohamaSeasideLine';
+  if (s.startsWith('流鉄')) return 'Ryutetsu';
   return null;
 }
 

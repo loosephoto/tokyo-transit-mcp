@@ -429,9 +429,9 @@ export const LANDMARK_DEFS = {
     names: { ja: ['横浜中華街', '中華街', '山下町公園'], en: ['Yokohama Chinatown', 'Chinatown'], zh: ['横滨中华街', '中华街'] }
   },
   hakkeijima_seaparadise: {
-    station: '金沢八景', walk_min: 30, category: '遊園地',
-    note: { ja: '金沢八景駅からシーサイドライン八景島駅へ乗換（徒歩約3分）またはバス。水族館＋遊園地', en: 'Transfer to Seaside Line Hakkeijima Stn at Kanazawa-Hakkei (about 3 min walk) or take a bus. Aquarium + amusement park', zh: '在金泽八景站换乘海岸线至八景岛站（步行约3分钟）或乘坐巴士。水族馆+游乐园' },
-    names: { ja: ['横浜・八景島シーパラダイス', '八景島シーパラダイス', 'シーパラダイス', '八景島'], en: ['Yokohama Hakkeijima Sea Paradise', 'Hakkeijima Sea Paradise', 'Sea Paradise'], zh: ['横滨八景岛海岛乐园', '八景岛海岛乐园', '海岛乐园'] }
+    station: '八景島', walk_min: 5, category: '遊園地',
+    note: { ja: '横浜シーサイドライン八景島駅から徒歩約5分（水族館＋遊園地）', en: 'About 5 min walk from Hakkeijima Stn on the Yokohama Seaside Line (aquarium + amusement park)', zh: '从横滨海滨线八景岛站步行约5分钟（水族馆+游乐园）' },
+    names: { ja: ['横浜・八景島シーパラダイス', '八景島シーパラダイス', 'シーパラダイス'], en: ['Yokohama Hakkeijima Sea Paradise', 'Hakkeijima Sea Paradise', 'Sea Paradise'], zh: ['横滨八景岛海岛乐园', '八景岛海岛乐园', '海岛乐园'] }
   },
   yokohama_zoorasia: {
     station: '鶴ヶ峰', walk_min: 30,
@@ -454,8 +454,31 @@ export const LANDMARK_DEFS = {
     names: { ja: ['横浜ベイクォーター', 'ベイクォーター', '臨港パーク'], en: ['Yokohama Bay Quarter', 'Bay Quarter', 'Rinko Park'], zh: ['横滨Bay Quarter', 'Bay Quarter', '临港公园'] }
   },
   // ===== 千葉県のテーマパーク・遊園地・レジャー =====
-  // ※ マザー牧場（最寄り: 君津駅）・東京ドイツ村（姉ケ崎駅）・市原ぞうの国（五井駅）は
-  //    JR内房線が路線グラフに未収録のため保留（グラフ拡張時に追加）
+  mother_farm: {
+    station: '君津', walk_min: 35, category: 'テーマパーク',
+    note: { ja: 'JR内房線君津駅から直通路線バスで約30〜40分（マザー牧場）', en: 'About 30-40 min by direct bus from Kimitsu Stn on the JR Uchibo Line (Mother Farm)', zh: '从JR内房线君津站乘直达巴士约30-40分钟（母亲牧场）' },
+    names: { ja: ['マザー牧場'], en: ['Mother Farm'], zh: ['母亲牧场'] }
+  },
+  tokyo_german_village: {
+    station: '袖ケ浦', walk_min: 35, category: 'テーマパーク',
+    note: { ja: 'JR内房線袖ケ浦駅から路線バスで約35分（東京ドイツ村）', en: 'About 35 min by bus from Sodegaura Stn on the JR Uchibo Line (Tokyo German Village)', zh: '从JR内房线袖浦站乘巴士约35分钟（东京德国村）' },
+    names: { ja: ['東京ドイツ村', 'ドイツ村'], en: ['Tokyo German Village'], zh: ['东京德国村'] }
+  },
+  ichihara_elephant_kingdom: {
+    station: '五井', walk_min: 45, category: '動物園',
+    note: { ja: 'JR内房線五井駅から小湊鉄道・送迎バス利用（市原ぞうの国）', en: 'Access from Goi Stn on the JR Uchibo Line via Kominato Railway / shuttle bus (Ichihara Elephant Kingdom)', zh: '从JR内房线五井站换乘小凑铁道及接驳巴士可达（市原大象王国）' },
+    names: { ja: ['市原ぞうの国', 'ぞうの国'], en: ['Ichihara Elephant Kingdom'], zh: ['市原大象王国'] }
+  },
+  kamogawa_seaworld: {
+    station: '安房鴨川', walk_min: 10, category: '水族館',
+    note: { ja: 'JR外房線・内房線安房鴨川駅から無料送迎バスで約10分（鴨川シーワールド）', en: 'About 10 min by free shuttle bus from Awa-Kamogawa Stn (Kamogawa Sea World)', zh: '从JR外房线・内房线安房鸭川站乘免费接驳巴士约10分钟（鸭川海洋世界）' },
+    names: { ja: ['鴨川シーワールド'], en: ['Kamogawa Sea World'], zh: ['鸭川海洋世界'] }
+  },
+  tokyo_racecourse: {
+    station: '府中競馬正門前', walk_min: 2, category: 'スポーツ施設',
+    note: { ja: '京王競馬場線府中競馬正門前駅から徒歩約2分（東京競馬場）', en: 'About 2 min walk from Fuchu-keiba-seimon-mae Stn on the Keio Keibajo Line (Tokyo Racecourse)', zh: '从京王竞马场线府中竞马正门前站步行约2分钟（东京竞马场）' },
+    names: { ja: ['東京競馬場', '府中競馬場'], en: ['Tokyo Racecourse'], zh: ['东京竞马场'] }
+  },
   narita_yume_farm: {
     station: '京成成田', walk_min: 30,
     note: { ja: '京成成田駅からバス約15分（成田ゆめ牧場）', en: 'About 15 min by bus from Keisei-Narita Stn (Narita Yume Farm)', zh: '从京成成田站乘坐巴士约15分钟（成田梦牧场）' },

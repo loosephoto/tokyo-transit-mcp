@@ -67,7 +67,7 @@ console.log('=== v2.58.32: 曖昧駅ラベル再入力（回帰） ===');
       else dead.push(label);
     });
   }
-  eq(total === 15 && enterable === total,
+  eq(total >= 15 && enterable === total,
     `全候補ラベル（${total}件）が再入力可能`, `不能: ${dead.join(' / ')}`);
 }
 

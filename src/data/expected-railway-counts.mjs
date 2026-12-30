@@ -38,6 +38,8 @@ export const EXPECTED_RAILWAY_STATION_COUNTS = {
   'JR鶴見線（海芝浦支線）': 3,
   'JR鶴見線（大川支線）': 2,
   'JR東海道線': 25,
+  'JR内房線': 30,
+  'JR外房線': 27,
   'JR南武支線': 5,
   'JR南武線': 26,
   'JR八高線': 16,
@@ -136,4 +138,8 @@ export const EXPECTED_RAILWAY_STATION_COUNTS = {
   '箱根登山線': 11,
   '富士急行線': 17,
   '北総鉄道': 15,
+  '横浜シーサイドライン': 14,
+  '京王競馬場線': 2,
+  '東急こどもの国線': 3,
+  '流鉄流山線': 6,
 };

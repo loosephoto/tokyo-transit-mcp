@@ -185,19 +185,19 @@ for (const [lm, expectStn] of [
   ['インスタントラーメン発明記念館', 'みなとみらい'], // #27: カップヌードルミュージアム旧名（2006年開館時）
   ['カップヌードルミュージアムパーク', 'みなとみらい'], ['新港パーク', 'みなとみらい'], ['カップヌードルパーク', 'みなとみらい'], // #27: 新規ランドマーク（旧・新港パーク）
   ['CupNoodles Museum Park', 'みなとみらい'], ['Shinko Park', 'みなとみらい'],
-  ['横浜中華街', '元町・中華街'], ['八景島シーパラダイス', '金沢八景'],
+  ['横浜中華街', '元町・中華街'], ['八景島シーパラダイス', '八景島'],
   ['ズーラシア', '鶴ヶ峰'], ['三溪園', '根岸'], ['山下公園', '元町・中華街'],
   ['横浜ベイクォーター', '新高島'], ['成田ゆめ牧場', '京成成田'],
   ['千葉市動物公園', '千葉'], ['千葉ポートタワー', '千葉みなと'],
   ['ZOZOマリンスタジアム', '海浜幕張'], ['浦安市総合公園', '新浦安'],
-  ['Yokohama Cosmo World', 'みなとみらい'], ['Hakkeijima Sea Paradise', '金沢八景'],
+  ['Yokohama Cosmo World', 'みなとみらい'], ['Hakkeijima Sea Paradise', '八景島'],
 ]) {
   const res = resolveStation(lm);
   assert(res.landmark && res.station === expectStn, `${lm}: ${expectStn}へ解決 (${res.landmark ? res.station : '未解決'})`);
 }
-// グラフ未収録路線の最寄り駅ランドマークは保留（推測しない）
+// JR内房線収録に伴いマザー牧場は君津駅へ解決
 const motherFarm = resolveStation('マザー牧場');
-assert(!motherFarm.landmark, 'マザー牧場: 内房線未収録のため保留（推測しない）');
+assert(motherFarm.landmark && motherFarm.station === '君津', `マザー牧場: 君津へ解決 (${motherFarm.station})`);
 
 // 2-2h. v2.25.3 駅名の略称/表記揺れエイリアス（resolveStation 経由）
 for (const [alias, expectStn] of [
