@@ -6,7 +6,7 @@
  * 依存を増やさず（protobufjs 等を追加せず）当MCPで必要なフィールドのみ読み取る方針。
  * スキーマは gtfs-realtime.proto に準拠（フィールド番号は公式定義と一致）。
  */
-import { hasActiveSuspensionText, hasTurnbackOperationText, isServiceResumedText } from './train-status.mjs';
+import { hasActiveSuspensionText, hasTurnbackOperationText, hasDerailmentText, isServiceResumedText } from './train-status.mjs';
 
 // ---------- 汎用 protobuf wire デコーダ ----------
 function readVarint(buf, offset, end = buf.length) {
@@ -179,6 +179,7 @@ function classifyAlertStatus(alert, statusText) {
   if (hasTurnbackOperationText(statusText)) return 'partial';
   if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(statusText)) return 'partial';
   if (hasActiveSuspensionText(statusText)) return 'suspended';
+  if (hasDerailmentText(statusText) && !/(平常|通常通り|通常どおり|復旧|解除|解消)/.test(statusText)) return 'suspended';
   if (/平常(通り|どおり|運転)/.test(statusText) && !/遅延|遅れ/.test(statusText)) return 'normal';
   if (/遅延|遅れ/.test(statusText)) return 'delay';
   // テキストで判定できない場合（英語のみフィード等）は GTFS-RT 標準 effect enum を参照

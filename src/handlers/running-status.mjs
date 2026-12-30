@@ -11,7 +11,7 @@ import { getDisplayLineName, translateTrainInfoDetail, resolveLang } from '../li
 import { API_KEY, API_BASE_URL, cache, odptBreaker, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
 import { parseGtfsRtFeed } from '../lib/gtfs-realtime.mjs';
-import { hasActiveSuspensionText, hasTurnbackOperationText, isServiceResumedText } from '../lib/train-status.mjs';
+import { hasActiveSuspensionText, hasTurnbackOperationText, hasDerailmentText, isServiceResumedText } from '../lib/train-status.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
 
@@ -39,6 +39,7 @@ export function classifyStatus(text) {
   if (hasTurnbackOperationText(s)) return 'partial';
   if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(s)) return 'partial';
   if (hasActiveSuspensionText(s)) return 'suspended';
+  if (hasDerailmentText(s) && !/(平常|通常通り|通常どおり|復旧|解除|解消)/.test(s)) return 'suspended';
   if (/一部.*(遅延|遅れ|ダイヤ乱れ)|(遅延|遅れ|ダイヤ乱れ).*一部/.test(s)) return 'partial';
   if (/遅延|遅れ|ダイヤ乱れ|乱れ/.test(s)) return 'delay';
   if (/平常|通常通り|通常どおり/.test(s)) return 'normal';

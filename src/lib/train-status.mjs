@@ -86,7 +86,216 @@ export function isActiveDisruptionForRouting(text) {
   const s = String(text || '');
   if (!s) return false;
   if (isServiceResumedText(s)) return false;
-  return hasActiveSuspensionText(s) || hasTurnbackOperationText(s);
+  if (hasActiveSuspensionText(s) || hasTurnbackOperationText(s)) return true;
+  if (hasDerailmentText(s) && !CLEAR_OR_NEGATED_RE.test(s) && !/(復旧|解除|解消|平常)/.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+const RANGE_PAIR_RE = /([^\s、。，,：:「」()（）]+?)\s*(?:〜|～|―|—|−|‐|-|から)\s*([^\s、。，,：:「」()（）]+?)(?:駅)?間/g;
+
+function normalizeKanaKe(s) {
+  return String(s || '').replace(/ヶ/g, 'ケ');
+}
+
+function matchStationOnLine(rawToken, lineStations, sortedByLen) {
+  const cleaned = String(rawToken || '').trim().replace(/駅$/, '');
+  if (!cleaned) return null;
+  // 1. 完全一致（ケ/ヶ揺れ許容）
+  const normCleaned = normalizeKanaKe(cleaned);
+  for (let i = 0; i < lineStations.length; i++) {
+    const st = lineStations[i];
+    if (st === cleaned || normalizeKanaKe(st) === normCleaned) {
+      return { name: st, index: i };
+    }
+  }
+  // 2. 前置き語付き（例: "脱線事故の影響で池袋" → endsWith("池袋")）を長い駅名優先で解決
+  for (const { st, idx, normSt } of sortedByLen) {
+    if (cleaned.endsWith(st) || normCleaned.endsWith(normSt)) {
+      return { name: st, index: idx };
+    }
+  }
+  return null;
+}
+
+function extractRangesForLine(clause, lineStations, sortedByLen) {
+  const found = [];
+  const seen = new Set();
+  for (const m of String(clause || '').matchAll(RANGE_PAIR_RE)) {
+    const a = matchStationOnLine(m[1], lineStations, sortedByLen);
+    const b = matchStationOnLine(m[2], lineStations, sortedByLen);
+    if (!a || !b || a.index === b.index) continue;
+    const key = `${a.index}:${b.index}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push({ from: a.name, to: b.name, fromIdx: a.index, toIdx: b.index });
+  }
+  return found;
+}
+
+function addEdgesForIndexRange(edgeSet, lineName, lineStations, idxA, idxB) {
+  const lo = Math.min(idxA, idxB);
+  const hi = Math.max(idxA, idxB);
+  for (let i = lo; i < hi; i++) {
+    const a = `${lineStations[i]}@${lineName}`;
+    const b = `${lineStations[i + 1]}@${lineName}`;
+    edgeSet.add(`${a}|${b}`);
+    edgeSet.add(`${b}|${a}`);
+  }
+}
+
+/**
+ * 運行情報テキストから路線内の「運転見合わせ区間」「折り返し運転区間」を構造化抽出し、
+ * グラフ探索用の駅間封鎖エッジ集合（blockedEdges）を返す。
+ *
+ * - 運休区間が解決できた場合（かつ全線運休でない）: その区間エッジのみ封鎖（折り返し区間は通行可）
+ * - 折り返し区間のみ解決できた場合: 折り返し区間外の全エッジを封鎖
+ * - 区間解決不可または全線運休の場合: fullLineSuspended = true（従来どおり路線全体封鎖）
+ */
+export function parseLineDisruption(lineName, text, lineStations, options = {}) {
+  const s = String(text || '');
+  const stations = Array.isArray(lineStations) ? lineStations : [];
+  const isCircular = !!options.isCircular;
+  const blockedEdges = new Set();
+  const suspendedSections = [];
+  const turnbackSections = [];
+
+  if (!s || stations.length < 2) {
+    return { lineName, fullLineSuspended: true, blockedEdges, suspendedSections, turnbackSections };
+  }
+
+  const sortedByLen = stations
+    .map((st, idx) => ({ st, idx, normSt: normalizeKanaKe(st) }))
+    .sort((a, b) => b.st.length - a.st.length);
+
+  // 文単位で分割し、1文内に「見合わせ」と「折り返し／再開」が同居する場合は読点・接続助詞でも分割
+  const rawSentences = s.split(/[。\n]+/).map(x => x.trim()).filter(Boolean);
+  const clauses = [];
+  for (const sent of rawSentences) {
+    if ((hasTurnbackOperationText(sent) || RESUME_POSITIVE_RE.test(sent)) && /(見合わせ|運休)/.test(sent)) {
+      const parts = sent.split(/(?:[、，]|(?<=いましたが)|(?<=おりましたが)|(?<=ましたが))/).map(x => x.trim()).filter(Boolean);
+      clauses.push(...parts);
+    } else {
+      clauses.push(sent);
+    }
+  }
+
+  let explicitFullLineSuspended = false;
+  for (const clause of clauses) {
+    // 過去形の前置き節（「全線で運転を見合わせていましたが」等）は現在の運休区間としない
+    if (PAST_SUSPENSION_RE.test(clause)) {
+      PAST_SUSPENSION_RE.lastIndex = 0;
+      const remainder = clause.replace(PAST_SUSPENSION_RE, '').trim();
+      if (!remainder || !hasActiveSuspensionText(remainder)) continue;
+    }
+    PAST_SUSPENSION_RE.lastIndex = 0;
+
+    const ranges = extractRangesForLine(clause, stations, sortedByLen);
+    if (hasTurnbackOperationText(clause)) {
+      for (const r of ranges) turnbackSections.push(r);
+      continue;
+    }
+    if (hasActiveSuspensionText(clause)) {
+      if (ranges.length > 0) {
+        for (const r of ranges) suspendedSections.push(r);
+      } else if (/全線/.test(clause)) {
+        explicitFullLineSuspended = true;
+      }
+    }
+  }
+
+  // 重複排除
+  const dedupeSections = (arr) => {
+    const out = [];
+    const seen = new Set();
+    for (const r of arr) {
+      const k = `${Math.min(r.fromIdx, r.toIdx)}-${Math.max(r.fromIdx, r.toIdx)}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(r);
+    }
+    return out;
+  };
+  const uniqSuspended = dedupeSections(suspendedSections);
+  const uniqTurnback = dedupeSections(turnbackSections);
+
+  if (explicitFullLineSuspended && uniqSuspended.length === 0 && uniqTurnback.length === 0) {
+    return { lineName, fullLineSuspended: true, blockedEdges, suspendedSections: [], turnbackSections: [] };
+  }
+
+  if (uniqSuspended.length > 0) {
+    for (const r of uniqSuspended) {
+      addEdgesForIndexRange(blockedEdges, lineName, stations, r.fromIdx, r.toIdx);
+    }
+    return {
+      lineName,
+      fullLineSuspended: false,
+      blockedEdges,
+      suspendedSections: uniqSuspended,
+      turnbackSections: uniqTurnback,
+    };
+  }
+
+  // 運休区間の明記は無いが折り返し運転区間が明記されている場合（非周回路線）:
+  // 折り返し運転区間「外」の全隣接エッジを運休エッジとして封鎖する。
+  if (uniqTurnback.length > 0 && !isCircular) {
+    const operatingEdges = new Set();
+    for (const r of uniqTurnback) {
+      addEdgesForIndexRange(operatingEdges, lineName, stations, r.fromIdx, r.toIdx);
+    }
+    for (let i = 0; i < stations.length - 1; i++) {
+      const a = `${stations[i]}@${lineName}`;
+      const b = `${stations[i + 1]}@${lineName}`;
+      if (!operatingEdges.has(`${a}|${b}`)) {
+        blockedEdges.add(`${a}|${b}`);
+        blockedEdges.add(`${b}|${a}`);
+      }
+    }
+    // 折り返し区間が全線を覆っている場合はエッジ封鎖 0 件（全線折り返し相当・部分遅延）
+    return {
+      lineName,
+      fullLineSuspended: false,
+      blockedEdges,
+      suspendedSections: [],
+      turnbackSections: uniqTurnback,
+    };
+  }
+
+  return { lineName, fullLineSuspended: true, blockedEdges, suspendedSections: [], turnbackSections: uniqTurnback };
+}
+
+/**
+ * 経路セグメント（stations 配列）の連続駅ペアのいずれかが blockedEdges に含まれるか。
+ */
+export function segmentHitsBlockedEdges(lineName, segStations, blockedEdges) {
+  if (!blockedEdges || blockedEdges.size === 0 || !Array.isArray(segStations) || segStations.length < 2) {
+    return false;
+  }
+  for (let i = 0; i < segStations.length - 1; i++) {
+    if (blockedEdges.has(`${segStations[i]}@${lineName}|${segStations[i + 1]}@${lineName}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 経路セグメント（stations 配列）が折り返し運転区間内を走行しているか。
+ */
+export function segmentUsesTurnbackSection(lineName, segStations, lineStations, turnbackSections) {
+  if (!Array.isArray(turnbackSections) || turnbackSections.length === 0) return false;
+  if (!Array.isArray(segStations) || segStations.length < 2 || !Array.isArray(lineStations)) return false;
+  const opEdges = new Set();
+  for (const r of turnbackSections) {
+    addEdgesForIndexRange(opEdges, lineName, lineStations, r.fromIdx, r.toIdx);
+  }
+  for (let i = 0; i < segStations.length - 1; i++) {
+    if (opEdges.has(`${segStations[i]}@${lineName}|${segStations[i + 1]}@${lineName}`)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

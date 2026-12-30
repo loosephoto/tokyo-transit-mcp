@@ -159,7 +159,9 @@ export function buildDisplayText(payload, lang) {
         const stopsText = L === 'en' ? ` (${seg.stops} stops)` : L === 'zh' ? `（${seg.stops}站）` : `（${seg.stops}駅）`;
         const suspTag = seg.suspended
           ? (L === 'en' ? ' ⛔ [Suspended]' : L === 'zh' ? ' ⛔ [停运中]' : ' ⛔ [運転見合わせ中]')
-          : '';
+          : seg.turnback
+            ? (L === 'en' ? ' 🔄 [Turn-back operation]' : L === 'zh' ? ' 🔄 [折返运行区间]' : ' 🔄 [折り返し運転区間]')
+            : '';
         add(`${seg.line}: ${seg.from} → ${seg.to}${seg.stops ? stopsText : ''}${suspTag}`);
       }
     }
@@ -285,10 +287,38 @@ export function buildDisplayText(payload, lang) {
     if (b.suggestion) add(b.suggestion);
     lines.push('');
   }
+  if (Array.isArray(payload.turnback_transfer_notes) && payload.turnback_transfer_notes.length) {
+    for (const note of payload.turnback_transfer_notes) add(`🔄 ${note}`);
+    lines.push('');
+  }
+  if (Array.isArray(payload.turnback_operations) && payload.turnback_operations.length) {
+    const items = payload.turnback_operations.map(tb =>
+      `${tb.line}（${(tb.sections || []).map(s => `${s.from}〜${s.to}`).join(' / ')}）`
+    );
+    add(L === 'en' ? `🔄 Turn-back operation sections: ${items.join(', ')}`
+      : L === 'zh' ? `🔄 折返运行区间：${items.join('、')}`
+      : `🔄 折り返し運転区間：${items.join('、')}`);
+    lines.push('');
+  }
+  if (Array.isArray(payload.suspended_sections) && payload.suspended_sections.length) {
+    const items = payload.suspended_sections.map(ss =>
+      `${ss.line}（${(ss.sections || []).map(s => `${s.from}〜${s.to}`).join(' / ')}）`
+    );
+    add(L === 'en' ? `⛔ Suspended sections: ${items.join(', ')}`
+      : L === 'zh' ? `⛔ 停运区间：${items.join('、')}`
+      : `⛔ 運転見合わせ区間：${items.join('、')}`);
+    lines.push('');
+  }
   if (payload.suspended_lines && payload.suspended_lines.length) {
     add(L === 'en' ? `⛔ Suspended lines: ${payload.suspended_lines.join(', ')}`
       : L === 'zh' ? `⛔ 停运线路：${payload.suspended_lines.join('、')}`
       : `⛔ 運転見合わせ路線：${payload.suspended_lines.join('、')}`);
+    lines.push('');
+  }
+  if (Array.isArray(payload.other_disrupted_lines) && payload.other_disrupted_lines.length) {
+    add(L === 'en' ? `ℹ️ Other disrupted lines (not affecting this route): ${payload.other_disrupted_lines.join(', ')}`
+      : L === 'zh' ? `ℹ️ 其他受影响线路（不影响本路线）：${payload.other_disrupted_lines.join('、')}`
+      : `ℹ️ 他路線運行情報（この経路への影響なし）：${payload.other_disrupted_lines.join('、')}`);
     lines.push('');
   }
 

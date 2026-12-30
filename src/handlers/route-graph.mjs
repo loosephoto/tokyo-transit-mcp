@@ -350,84 +350,87 @@ export function resolveStation(rawName) {
 
 export function findShortestPath(start, goal, options = {}) {
   const blockedLines = options.blockedLines instanceof Set ? options.blockedLines : new Set(options.blockedLines || []);
+  const blockedEdges = options.blockedEdges instanceof Set ? options.blockedEdges : new Set(options.blockedEdges || []);
   const startLine = options.preferredStartLine;
   const goalLine = options.preferredGoalLine;
-  let startNodes = (STATION_TO_LINES[start] || []).map(e => `${start}@${e.line}`);
-  let goalNodes = (STATION_TO_LINES[goal] || []).map(e => `${goal}@${e.line}`);
-  if (startLine) {
-    const filtered = startNodes.filter(n => n.split('@')[1] === startLine);
+  const allStartNodes = (STATION_TO_LINES[start] || []).map(e => `${start}@${e.line}`);
+  const allGoalNodes = (STATION_TO_LINES[goal] || []).map(e => `${goal}@${e.line}`);
+  let startNodes = allStartNodes;
+  let goalNodes = allGoalNodes;
+  if (startLine && !blockedLines.has(startLine)) {
+    const filtered = allStartNodes.filter(n => n.split('@')[1] === startLine);
     if (filtered.length > 0) startNodes = filtered;
   }
-  if (goalLine) {
-    const filtered = goalNodes.filter(n => n.split('@')[1] === goalLine);
+  if (goalLine && !blockedLines.has(goalLine)) {
+    const filtered = allGoalNodes.filter(n => n.split('@')[1] === goalLine);
     if (filtered.length > 0) goalNodes = filtered;
   }
   if (!startNodes.length || !goalNodes.length) return null;
-  const goalSet = new Set(goalNodes);
   if (start === goal) return { path: [start], lines: [] };
-  // best[node] = { transfers, dist }。比較: 総コスト = dist + transfers × TRANSFER_PENALTY で最小を選ぶ。
-// （v2.28.0 変更: 従来は transfers 優先の辞書順だったため、0乗換の遠回り（85分）が 1乗換の直通（25分）に
-//   常に勝ってしまう問題があった。乗換ペナルティ加算方式にすることで「乗換1回で大幅短縮」を正しく評価する。
-//   Issue #37 対応）
-const costOf = (n) => n.dist + n.transfers * TRANSFER_PENALTY;
-// 同コストなら乗換数の少ない方を優先（例: 大宮→船橋 は 野田線直通(cost34・0乗換) と
-//   湘南新宿ライン→中央線→総武線快速(cost34・2乗換) が同コストになるため、直通を選ぶ）
-const betterThan = (a, b) => {
-  const ca = costOf(a), cb = costOf(b);
-  return ca < cb || (ca === cb && a.transfers < b.transfers);
-};
-  const best = {};
-  const prev = {};
-  const visited = new Set();
-  // #93: 配列の全体ソート（O(N log N)）を二分ヒープ（MinHeap）で置換し、ダイクストラを高速化。
-  // 元の安定ソート＋shift（FIFO）と同一のタイブレークを再現するため、挿入順序 seq で
-  // コスト・乗換数が完全に等しいエントリは挿入の古い順（FIFO）に pop する。
-  // （これにより「北千住→綾瀬」のような等コスト並列ルートの選択が従来どおりになる）
-  let seq = 0;
-  const pq = new MinHeap((a, b) => costOf(a) - costOf(b) || a.transfers - b.transfers || a.seq - b.seq);
-  for (const n of startNodes) {
-    if (!blockedLines.has(n.split('@')[1])) {
-      best[n] = { transfers: 0, dist: 0 };
-      pq.push({ node: n, transfers: 0, dist: 0, seq: seq++ });
-    }
-  }
-  let bestGoal = null; // { transfers, dist, node }
-  while (pq.length) {
-    const { node, transfers, dist } = pq.pop();
-    // 確定的打ち切り: 既に見つけたゴール解が、これから pop する全ノードより優秀なら終了
-    if (bestGoal && !betterThan({ transfers, dist }, bestGoal)) break;
-    if (visited.has(node)) continue;
-    visited.add(node);
-    if (goalSet.has(node)) {
-      if (!bestGoal || betterThan({ transfers, dist }, bestGoal)) {
-        bestGoal = { transfers, dist, node };
-      }
-      continue; // ゴールノードからの先は探索しない（到着済み）
-    }
-    for (const [next, w] of Object.entries(GRAPH[node] || {})) {
-      if (blockedLines.has(node.split('@')[1]) || blockedLines.has(next.split('@')[1])) continue;
-      const isTransfer = w >= TRANSFER_PENALTY;
-      const nTransfers = transfers + (isTransfer ? 1 : 0);
-      const nDist = dist + (isTransfer ? 0 : w);
-      const cur = best[next];
-      if (!cur || betterThan({ transfers: nTransfers, dist: nDist }, cur)) {
-        best[next] = { transfers: nTransfers, dist: nDist };
-        prev[next] = node;
-        pq.push({ node: next, transfers: nTransfers, dist: nDist, seq: seq++ });
+
+  const runDijkstra = (sNodes, gNodes) => {
+    const goalSet = new Set(gNodes);
+    const costOf = (n) => n.dist + n.transfers * TRANSFER_PENALTY;
+    const betterThan = (a, b) => {
+      const ca = costOf(a), cb = costOf(b);
+      return ca < cb || (ca === cb && a.transfers < b.transfers);
+    };
+    const best = {};
+    const prev = {};
+    const visited = new Set();
+    let seq = 0;
+    const pq = new MinHeap((a, b) => costOf(a) - costOf(b) || a.transfers - b.transfers || a.seq - b.seq);
+    for (const n of sNodes) {
+      if (!blockedLines.has(n.split('@')[1])) {
+        best[n] = { transfers: 0, dist: 0 };
+        pq.push({ node: n, transfers: 0, dist: 0, seq: seq++ });
       }
     }
+    let bestGoal = null;
+    while (pq.length) {
+      const { node, transfers, dist } = pq.pop();
+      if (bestGoal && !betterThan({ transfers, dist }, bestGoal)) break;
+      if (visited.has(node)) continue;
+      visited.add(node);
+      if (goalSet.has(node)) {
+        if (!bestGoal || betterThan({ transfers, dist }, bestGoal)) {
+          bestGoal = { transfers, dist, node };
+        }
+        continue;
+      }
+      for (const [next, w] of Object.entries(GRAPH[node] || {})) {
+        if (blockedLines.has(node.split('@')[1]) || blockedLines.has(next.split('@')[1])) continue;
+        if (blockedEdges.size > 0 && blockedEdges.has(`${node}|${next}`)) continue;
+        const isTransfer = w >= TRANSFER_PENALTY;
+        const nTransfers = transfers + (isTransfer ? 1 : 0);
+        const nDist = dist + (isTransfer ? 0 : w);
+        const cur = best[next];
+        if (!cur || betterThan({ transfers: nTransfers, dist: nDist }, cur)) {
+          best[next] = { transfers: nTransfers, dist: nDist };
+          prev[next] = node;
+          pq.push({ node: next, transfers: nTransfers, dist: nDist, seq: seq++ });
+        }
+      }
+    }
+    if (!bestGoal) return null;
+    const node = bestGoal.node;
+    const nodePath = [];
+    let cur = node;
+    while (cur !== undefined) {
+      nodePath.unshift(cur);
+      if (sNodes.includes(cur)) break;
+      cur = prev[cur];
+    }
+    if (!nodePath.length || nodePath[0].split('@')[0] !== start) return null;
+    return nodePath;
+  };
+
+  let nodePath = runDijkstra(startNodes, goalNodes);
+  // 路線指定付き入力が区間運休（blockedEdges）等で通行不能になった場合は、同駅の他路線へフォールバックして迂回を探す
+  if (!nodePath && (startNodes !== allStartNodes || goalNodes !== allGoalNodes) && (blockedLines.size > 0 || blockedEdges.size > 0)) {
+    nodePath = runDijkstra(allStartNodes, allGoalNodes);
   }
-  if (!bestGoal) return null;
-  // ゴールノードからパスを復元
-  const node = bestGoal.node;
-  const nodePath = [];
-  let cur = node;
-  while (cur !== undefined) {
-    nodePath.unshift(cur);
-    if (startNodes.includes(cur)) break;
-    cur = prev[cur];
-  }
-  if (!nodePath.length || nodePath[0].split('@')[0] !== start) return null;
+  if (!nodePath) return null;
   const path = [];
   const lines = [];
   const walkEdges = [];
@@ -467,14 +470,15 @@ export function buildRouteSegments(path, lines, walkEdges = []) {
     if (!isWalk && path[i] === path[i + 1]) continue;
     const ln = lines[i];
     if (!cur) {
-      cur = isWalk ? walkInfo(i) : { line: ln, from: path[i], to: path[i + 1], count: 1 };
+      cur = isWalk ? walkInfo(i) : { line: ln, from: path[i], to: path[i + 1], count: 1, stations: [path[i], path[i + 1]] };
       curIsWalk = isWalk;
     } else if (ln === cur.line && !curIsWalk && !isWalk) {
       cur.to = path[i + 1];
       cur.count++;
+      if (cur.stations) cur.stations.push(path[i + 1]);
     } else {
       segments.push({ ...cur });
-      cur = isWalk ? walkInfo(i) : { line: ln, from: path[i], to: path[i + 1], count: 1 };
+      cur = isWalk ? walkInfo(i) : { line: ln, from: path[i], to: path[i + 1], count: 1, stations: [path[i], path[i + 1]] };
       curIsWalk = isWalk;
     }
   }
@@ -541,6 +545,7 @@ export function computeRoutes(fromRaw, toRaw, options = {}) {
       from: seg.from,
       to: seg.to,
       stops: seg.count,
+      ...(seg.stations ? { stations: seg.stations } : {}),
       // 近接異名駅（徒歩連絡）セグメントは walk フラグと徒歩時間を保持する
       ...(seg.walk ? { walk: true, minutes: seg.minutes } : {})
     })),
