@@ -345,6 +345,7 @@ export function lineToOperatorId(lineName) {
   if (s.startsWith('ゆりかもめ')) return 'Yurikamome';
   if (s.startsWith('横浜市営地下鉄')) return 'YokohamaMunicipal';
   if (s.startsWith('多摩モノレール')) return 'TamaMonorail';
+  if (s === 'JR御殿場線') return 'JR-Central';
   if (s.startsWith('JR') || s === '京浜東北線') return 'JR-East';
   if (s.startsWith('小田急')) return 'Odakyu';
   if (s.startsWith('京王')) return 'Keio';
@@ -371,6 +372,8 @@ export function lineToOperatorId(lineName) {
   if (s.startsWith('ディズニーリゾートライン')) return 'DisneyResortLine';
   if (s.startsWith('横浜シーサイドライン')) return 'YokohamaSeasideLine';
   if (s.startsWith('流鉄')) return 'Ryutetsu';
+  if (s.startsWith('山万')) return 'Yamaman';
+  if (s.startsWith('伊豆箱根鉄道')) return 'Izuhakone';
   return null;
 }
 

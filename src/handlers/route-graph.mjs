@@ -85,6 +85,10 @@ for (const [lineName, stations] of Object.entries(RAILWAY_LINES)) {
 if (RAILWAY_LINES['都営大江戸線']) {
   addEdge('都庁前@都営大江戸線', '新宿西口@都営大江戸線', stationEdgeWeight('都庁前', '新宿西口'));
 }
+// ラケット型環状運転（山万ユーカリが丘線）: 井野→公園を接続
+if (RAILWAY_LINES['山万ユーカリが丘線']) {
+  addEdge('井野@山万ユーカリが丘線', '公園@山万ユーカリが丘線', stationEdgeWeight('井野', '公園'));
+}
 // 同一駅での路線間を結ぶ（乗換エッジ）
 for (const [st, entries] of Object.entries(STATION_TO_LINES)) {
   const nodes = entries.map(e => `${st}@${e.line}`);
