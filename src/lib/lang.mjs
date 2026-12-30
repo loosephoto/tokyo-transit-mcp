@@ -295,18 +295,65 @@ function getTrainInfoMatcher(userLang) {
   return matcher;
 }
 
+const _sortedStationKeys = Object.keys(STATION_DISPLAY_NAMES).sort((a, b) => b.length - a.length);
+
+function translateStationSectionsInText(text, userLang) {
+  // 「渋谷〜新橋駅間で」「新宿〜荻窪駅間は」等の区間表現を事前に構造化翻訳し、英中でも区間情報を保持する
+  const sectionRe = /([^\s、。，,：:「」()（）]+?)\s*(?:〜|～|―|—)\s*([^\s、。，,：:「」()（）]+?)(?:駅)?間(で|は|の)?/g;
+  const resolveEnd = (raw) => {
+    const cleaned = String(raw || '').trim().replace(/駅$/, '');
+    if (!cleaned) return null;
+    if (STATION_DISPLAY_NAMES[cleaned]?.[userLang]) return { prefix: '', station: STATION_DISPLAY_NAMES[cleaned][userLang] };
+    for (const k of _sortedStationKeys) {
+      if (cleaned.endsWith(k) && STATION_DISPLAY_NAMES[k]?.[userLang]) {
+        return { prefix: cleaned.slice(0, cleaned.length - k.length), station: STATION_DISPLAY_NAMES[k][userLang] };
+      }
+    }
+    return null;
+  };
+  const sections = [];
+  const replaced = String(text || '').replace(sectionRe, (full, rawA, rawB, particle) => {
+    const a = resolveEnd(rawA);
+    const b = resolveEnd(rawB);
+    if (!a || !b) return full;
+    sections.push({ from: a.station, to: b.station });
+    if (userLang === 'en') {
+      return `${a.prefix} between ${a.station} and ${b.station} stations `;
+    }
+    return `${a.prefix}${a.station}〜${b.station}站间${particle === 'の' ? '的' : ''}`;
+  });
+  return { replaced, sections };
+}
+
 export function translateTrainInfoDetail(text, userLang) {
   if (!text || userLang === 'ja') return text;
   const { dict, regex } = getTrainInfoMatcher(userLang);
-  let t = regex ? text.replace(regex, m => dict.get(m)) : text;
-  // 日本語が残れば汎用メッセージにフォールバック（en はかな・漢字とも NG、zh はかなのみ NG）
+  const { replaced, sections } = translateStationSectionsInText(text, userLang);
+  let t = regex ? replaced.replace(regex, m => dict.get(m)) : replaced;
+  // 日本語が残れば構造化サマリー付きの汎用メッセージへフォールバック（en はかな・漢字とも NG、zh はかなのみ NG）
   if (userLang === 'en' ? /[\u3040-\u30ff\u4e00-\u9fff]/.test(t) : /[\u3040-\u30ff]/.test(t)) {
     const isNotice = /お知らせ|工事|計画|予告|メンテナンス/i.test(text);
-    const isDisruption = !isNotice && /遅れ|遅延|見合わせ|運休|乱れ|事故|トラブル|振替|disrupt|suspend/i.test(text);
+    const isDisruption = !isNotice && /遅れ|遅延|見合わせ|運休|乱れ|事故|脱線|折り返し|折返し|トラブル|振替|disrupt|suspend|derail/i.test(text);
     if (isDisruption) {
-      t = userLang === 'en'
-        ? 'Train services are disrupted; substitute bus transport may be in operation. Please follow station staff guidance.'
-        : '列车运行受到影响，可能正在实施接驳换乘巴士。请遵从车站工作人员的指引。';
+      const hasDerail = /脱線|derail/i.test(text);
+      const hasTurnback = /折り返し|折返し/.test(text);
+      const noSub = /(振替輸送|振替|代行輸送|代行バス).{0,14}(実施してい?ません|行っていません|ありません|なし|中止|終了)/.test(text);
+      const sectionHint = sections.length
+        ? (userLang === 'en'
+          ? ` Affected/turn-back section(s): ${sections.map(s => `${s.from} - ${s.to}`).join(', ')}.`
+          : ` 相关区间：${sections.map(s => `${s.from}〜${s.to}`).join('、')}。`)
+        : '';
+      if (userLang === 'en') {
+        const causePart = hasDerail ? 'Train services are disrupted due to a train derailment.' : 'Train services are disrupted.';
+        const tbPart = hasTurnback ? ' Turn-back operation is in effect.' : '';
+        const subPart = noSub ? ' Substitute bus transport is not in operation.' : ' Substitute bus transport may be in operation.';
+        t = `${causePart}${tbPart}${sectionHint}${subPart} Please follow station staff guidance.`;
+      } else {
+        const causePart = hasDerail ? '因列车脱轨故障，列车运行受到影响。' : '列车运行受到影响。';
+        const tbPart = hasTurnback ? '部分区间正在实施折返运行。' : '';
+        const subPart = noSub ? '目前未实施接驳换乘巴士。' : '可能正在实施接驳换乘巴士。';
+        t = `${causePart}${tbPart}${sectionHint}${subPart}请遵从车站工作人员的指引。`;
+      }
     } else if (isNotice) {
       t = userLang === 'en'
         ? 'Notice / planned maintenance announcement is available in Japanese (see official operator page).'
@@ -317,7 +364,7 @@ export function translateTrainInfoDetail(text, userLang) {
         : '详细运行信息请参阅官方日语公告。';
     }
   }
-  return t.replace(/[ \t]+/g, ' ').replace(/\s*([,.])\s*/g, '$1 ').trim();
+  return t.replace(/[ \t]+/g, ' ').replace(/\s*([,.])\s*/g, '$1 ').replace(/\.\s*\./g, '.').trim();
 }
 
 export function detectLanguage(text) {

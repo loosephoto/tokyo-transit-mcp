@@ -37,6 +37,7 @@ import {
   buildLimitedExpressGuidance, findCommunityBusAccess, buildCommunityBusAccessBlock,
   buildDisplayText,
 } from './route-format.mjs';
+import { fetchDirectOperatorDisruptions } from './running-status.mjs';
 
 export {
   resolveSuspendedLineNames, STATION_TO_LINES, normalizeLineHint, extractRailwayHint,
@@ -408,17 +409,23 @@ async function searchRouteInner(args, ctx = {}) {
       (async () => {
         if (!odptBreaker.canExecute()) return { error: 'CIRCUIT_OPEN' };
         try {
-          const operators = ['TokyoMetro', 'Toei', 'TamaMonorail', 'MIR', 'TWR'];
-          const results = await Promise.allSettled(operators.map(op =>
-            retryOnRateLimit(
-              () => axios.get(`${API_BASE_URL}/odpt:TrainInformation`, { params: getParams(op), timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
-              { label: `trainInfo/${op}`, signal }
-            )
-          ));
+          const operators = ['TokyoMetro', 'Toei', 'TamaMonorail', 'MIR', 'TWR', 'YokohamaMunicipal'];
+          const directPromise = Array.isArray(ctx._directOperatorDisruptions)
+            ? Promise.resolve(ctx._directOperatorDisruptions)
+            : fetchDirectOperatorDisruptions(signal).catch(() => []);
+          const [results, directDisruptions] = await Promise.all([
+            Promise.allSettled(operators.map(op =>
+              retryOnRateLimit(
+                () => axios.get(`${API_BASE_URL}/odpt:TrainInformation`, { params: getParams(op), timeout: 15000, headers: DEFAULT_HTTP_HEADERS, signal }),
+                { label: `trainInfo/${op}`, signal }
+              )
+            )),
+            directPromise
+          ]);
           const allDelays = []; let fb = false, fd = '';
           const transferCandidates = [];
           const fulfilledCount = results.filter(res => res.status === 'fulfilled').length;
-          if (fulfilledCount === 0) {
+          if (fulfilledCount === 0 && (!Array.isArray(directDisruptions) || directDisruptions.length === 0)) {
             const firstErr = results.find(res => res.status === 'rejected')?.reason;
             if (isAbortError(firstErr, signal)) {
               odptBreaker.releaseHalfOpenProbe();
@@ -444,14 +451,29 @@ async function searchRouteInner(args, ctx = {}) {
               }
             }
           }
+          // JR東日本・東武・京急（公式運行状況ページ直接取得）の障害を統合
+          for (const item of (Array.isArray(directDisruptions) ? directDisruptions : [])) {
+            const t = String(item?.text || '');
+            if (!t || !isActiveDisruptionForRouting(t)) continue;
+            const lineNames = Array.isArray(item.lineNames) ? item.lineNames : [];
+            const label = lineNames[0] || item.rawLine || item.operator || '';
+            allDelays.push({ railway: label, resolvedLineName: lineNames[0] || null, text: t });
+            for (const ln of lineNames) registerLineDisruption(ln, t);
+            if (hasSubstituteTransportText(t)) {
+              transferCandidates.push({ railway: label, lineNames, text: t });
+            }
+          }
           // 振替輸送は「現在停止中・折り返し中（disruptedLineNames に載った）路線」の情報のみ採用する。
           // 復旧済み（resumed 判定）の路線は disruptedLineNames に入らないため、
           // 無関係路線の「再開しました」案内が経路に混入する問題を防ぐ。
-          const relevantTransfer = transferCandidates.find(c =>
-            resolveSuspendedLineNames(c.railway).some(l => disruptedLineNames.has(l)));
+          const relevantTransfer = transferCandidates.find(c => {
+            const resolved = Array.isArray(c.lineNames) && c.lineNames.length ? c.lineNames : resolveSuspendedLineNames(c.railway);
+            return resolved.some(l => disruptedLineNames.has(l));
+          });
           if (relevantTransfer) { fb = true; fd = relevantTransfer.text; }
           busTransferDetected = fb; busTransferDetail = fd;
-          odptBreaker.onSuccess();
+          if (fulfilledCount > 0) odptBreaker.onSuccess();
+          else odptBreaker.releaseHalfOpenProbe();
           return { delays: allDelays, busTransfer: fb, busTransferDetail: fd, suspendedLineNames: [...suspendedLineNames] };
         } catch (e) {
           if (isAbortError(e, signal)) {
@@ -490,7 +512,7 @@ async function searchRouteInner(args, ctx = {}) {
         const seenDetails = new Set();
         const linesOut = [];
         for (const d of t.delays) {
-          const resolvedNames = resolveSuspendedLineNames(d.railway);
+          const resolvedNames = d.resolvedLineName ? [d.resolvedLineName] : resolveSuspendedLineNames(d.railway);
           const lineLabel = resolvedNames.length
             ? getDisplayLineName(resolvedNames[0], userLang)
             : String(d.railway || '').replace(/^odpt[.:]Railway:/, '');

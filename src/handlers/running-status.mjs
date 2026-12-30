@@ -488,3 +488,113 @@ export async function getRunningStatus(args, ctx = {}) {
   }
   return jsonResponse(result);
 }
+
+// ---------- search_route 連携用: 公式ページ直接取得事業者（JR東日本・東武・京急） ----------
+const DIRECT_LINE_MAP = {
+  jreast: {
+    '山手線': ['JR山手線'],
+    '京浜東北線': ['京浜東北線'],
+    '上野東京ライン': ['JR上野東京ライン（宇都宮線直通）', 'JR上野東京ライン（高崎線直通）'],
+    '湘南新宿ライン': ['JR湘南新宿ライン', 'JR湘南新宿ライン（宇都宮線直通）', 'JR湘南新宿ライン（高崎線直通）'],
+    '相鉄線直通列車': ['相鉄・JR直通線'],
+    '東海道線': ['JR東海道線'],
+    '横須賀線': ['JR横須賀線'],
+    '南武線': ['JR南武線'],
+    '横浜線': ['JR横浜線'],
+    '相模線': ['JR相模線'],
+    '鶴見線': ['JR鶴見線'],
+    '宇都宮線': ['JR宇都宮線'],
+    '高崎線': ['JR高崎線'],
+    '埼京線': ['JR埼京線'],
+    '川越線': ['JR川越線'],
+    '武蔵野線': ['JR武蔵野線'],
+    '八高線': ['JR八高線'],
+    '中央線快速電車': ['JR中央線快速'],
+    '中央・総武各駅停車': ['JR中央総武線各停', 'JR中央線各停', 'JR総武線各停'],
+    '五日市線': ['JR五日市線'],
+    '青梅線': ['JR青梅線'],
+    '常磐線快速電車': ['JR常磐線快速'],
+    '常磐線各駅停車': ['JR常磐線各停'],
+    '常磐線': ['JR常磐線快速', 'JR常磐線各停'],
+    '総武快速線': ['JR総武線快速'],
+    '京葉線': ['JR京葉線'],
+    '成田線': ['JR成田線'],
+    '東京モノレール線': ['東京モノレール'],
+  }
+};
+
+export function resolveDirectOperatorLineNames(operatorKey, rawLineName, detailText = '') {
+  const line = String(rawLineName || '').trim();
+  if (!line) return [];
+  if (operatorKey === 'jreast') {
+    return DIRECT_LINE_MAP.jreast[line] || [];
+  }
+  if (operatorKey === 'tobu') {
+    // 特急・ライナー専用枠は普通列車グラフに封鎖を波及させない
+    if (/特急|ＳＬ|ＤＬ|ライナー/.test(line)) return [];
+    if (/スカイツリーライン|伊勢崎線/.test(line)) return ['東武伊勢崎線'];
+    if (/日光線/.test(line)) return ['東武日光線'];
+    if (/亀戸線/.test(line) && /大師線/.test(line)) return ['東武亀戸線', '東武大師線'];
+    if (/亀戸線/.test(line)) return ['東武亀戸線'];
+    if (/大師線/.test(line)) return ['東武大師線'];
+    if (/アーバンパークライン|野田線/.test(line)) return ['東武野田線'];
+    if (/東上/.test(line)) return ['東武東上線'];
+    if (/越生線/.test(line)) return ['東武越生線'];
+    return [];
+  }
+  if (operatorKey === 'keikyu') {
+    const combined = `${line} ${detailText || ''}`;
+    const specific = [];
+    if (/空港線/.test(combined)) specific.push('京急空港線');
+    if (/大師線/.test(combined)) specific.push('京急大師線');
+    if (/逗子線/.test(combined)) specific.push('京急逗子線');
+    if (/久里浜線/.test(combined)) specific.push('京急久里浜線');
+    if (/本線/.test(combined)) specific.push('京急本線');
+    if (specific.length) return specific;
+    if (/全線/.test(combined)) return ['京急本線', '京急空港線', '京急大師線', '京急逗子線', '京急久里浜線'];
+    return ['京急本線'];
+  }
+  return [];
+}
+
+const DIRECT_DISRUPTION_OPERATORS = ['jreast', 'tobu', 'keikyu'];
+
+/**
+ * JR東日本・東武・京急の公式運行状況ページから、現在進行中の障害（運転見合わせ・一部運休・折り返し・脱線）を
+ * 取得して返す。get_running_status と 60 秒 L1 キャッシュを共有し、個社失敗時は例外を投げず空として縮退する。
+ */
+export async function fetchDirectOperatorDisruptions(signal = null) {
+  if (signal?.aborted) return [];
+  const results = await Promise.allSettled(DIRECT_DISRUPTION_OPERATORS.map(async (key) => {
+    const def = REGISTRY[key];
+    if (!def?.fetch) return [];
+    const opCacheKey = `${RUNNING_STATUS_CACHE_PREFIX}${key}`;
+    let data = cache.get(opCacheKey);
+    if (!data) {
+      data = await def.fetch(signal);
+      cache.set(opCacheKey, data, RUNNING_STATUS_CACHE_TTL_MS);
+    }
+    const items = [];
+    for (const l of (data?.lines || [])) {
+      const combinedText = [l.status_text, l.detail].filter(Boolean).join(' ').trim();
+      if (!combinedText) continue;
+      if (l.status !== 'suspended' && l.status !== 'partial') continue;
+      const lineNames = resolveDirectOperatorLineNames(key, l.line, combinedText);
+      items.push({
+        operator: key,
+        rawLine: l.line,
+        lineNames,
+        status: l.status,
+        text: combinedText,
+      });
+    }
+    return items;
+  }));
+  const merged = [];
+  for (const r of results) {
+    if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+      merged.push(...r.value);
+    }
+  }
+  return merged;
+}
