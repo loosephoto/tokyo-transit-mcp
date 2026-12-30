@@ -1825,6 +1825,19 @@ export const STATION_DISPLAY_NAMES = {
   "中延": { en: "Nakanobu", zh: "中延" },
   "馬込": { en: "Magome", zh: "马込" },
   "西馬込": { en: "Nishi-magome", zh: "西马込" },
+  "相模湖": { en: "Sagamiko", zh: "相模湖" },
+  "藤野": { en: "Fujino", zh: "藤野" },
+  "上野原": { en: "Uenohara", zh: "上野原" },
+  "四方津": { en: "Shiotsu", zh: "四方津" },
+  "梁川": { en: "Yanagawa", zh: "梁川" },
+  "鳥沢": { en: "Torisawa", zh: "鸟泽" },
+  "猿橋": { en: "Saruhashi", zh: "猿桥" },
+  "磯子": { en: "Isogo", zh: "矶子" },
+  "新杉田": { en: "Shin-Sugita", zh: "新杉田" },
+  "洋光台": { en: "Yokodai", zh: "洋光台" },
+  "港南台": { en: "Konandai", zh: "港南台" },
+  "本郷台": { en: "Hongodai", zh: "本乡台" },
+  "小田栄": { en: "Odasakae", zh: "小田荣" },
 };
 
 // ODPT 路線ID → 日本語標準路線名マッピング
@@ -1853,6 +1866,7 @@ export const ODPT_RAILWAY_NAME_MAP = {
   'YokohamaMunicipal.Green': '横浜市営地下鉄グリーンライン',
   'Minatomirai.Minatomirai': 'みなとみらい線',
   'JR-East.Yamanote': 'JR山手線',
+  'JR-East.Chuo': 'JR中央本線',
   'JR-East.ChuoRapid': 'JR中央線快速',
   'JR-East.KeihinTohokuNegishi': '京浜東北線',
   'JR-East.Keiyo': 'JR京葉線',
@@ -2072,5 +2086,6 @@ export const LINE_DISPLAY_NAMES = {
   '東武宇都宮線': { en: 'Tobu Utsunomiya Line', zh: '东武宇都宫线' },
   '京成千葉線': { en: 'Keisei Chiba Line', zh: '京成千叶线' },
   '京成千原線': { en: 'Keisei Chihara Line', zh: '京成千原线' },
+  'JR中央本線': { en: 'JR Chuo Main Line', zh: 'JR中央本线' },
   'ディズニーリゾートライン': { en: 'Disney Resort Line', zh: '迪士尼度假区线' }
 };

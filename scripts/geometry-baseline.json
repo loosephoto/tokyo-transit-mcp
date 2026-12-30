@@ -1,10 +1,10 @@
 {
-  "updated_at": "2026-11-14",
+  "updated_at": "2026-12-30",
   "counts": {
-    "gap": 19,
-    "cv": 18,
-    "side": 13,
-    "mono": 33,
+    "gap": 16,
+    "cv": 17,
+    "side": 2,
+    "mono": 23,
     "cross": 0,
     "coord": 0,
     "wikiMissing": 0

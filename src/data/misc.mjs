@@ -345,13 +345,13 @@ export function lineToOperatorId(lineName) {
   if (s.startsWith('ゆりかもめ')) return 'Yurikamome';
   if (s.startsWith('横浜市営地下鉄')) return 'YokohamaMunicipal';
   if (s.startsWith('多摩モノレール')) return 'TamaMonorail';
-  if (s.startsWith('JR')) return 'JR-East';
+  if (s.startsWith('JR') || s === '京浜東北線') return 'JR-East';
   if (s.startsWith('小田急')) return 'Odakyu';
   if (s.startsWith('京王')) return 'Keio';
   if (s.startsWith('西武')) return 'Seibu';
   if (s.startsWith('東武')) return 'Tobu';
   if (s.startsWith('京急')) return 'Keikyu';
-  if (s.startsWith('京成')) return 'Keisei';
+  if (s.startsWith('京成') || s === '東成田線') return 'Keisei';
   if (s.startsWith('相鉄')) return 'Sotetsu';
   if (s.startsWith('東急')) return 'Tokyu';
   if (s.startsWith('みなとみらい線')) return 'Minatomirai';

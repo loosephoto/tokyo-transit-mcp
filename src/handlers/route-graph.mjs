@@ -80,6 +80,11 @@ for (const [lineName, stations] of Object.entries(RAILWAY_LINES)) {
     addEdge(last, first, stationEdgeWeight(stations[stations.length - 1], stations[0]));
   }
 }
+// 6の字運転（都営大江戸線）: 環状部の起点・終点「都庁前」と「新宿西口」を接続する
+// （駅列内重複を避けつつ、光が丘〜西新宿五丁目〜都庁前〜新宿西口〜東新宿〜…〜都庁前の実構造を再現）
+if (RAILWAY_LINES['都営大江戸線']) {
+  addEdge('都庁前@都営大江戸線', '新宿西口@都営大江戸線', stationEdgeWeight('都庁前', '新宿西口'));
+}
 // 同一駅での路線間を結ぶ（乗換エッジ）
 for (const [st, entries] of Object.entries(STATION_TO_LINES)) {
   const nodes = entries.map(e => `${st}@${e.line}`);
