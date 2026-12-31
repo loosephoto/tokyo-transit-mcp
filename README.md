@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.64.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.64.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.65.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.65.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -597,6 +597,13 @@ Check route from Asakusa to Shibuya -test typhoon
 - **シェアサイクル代替の適否**: 直線距離が 5km を超える場合は案内せず `cycling_alternative_suppressed`（`reason: "distance_too_far"`）を返します。案内する場合は `straight_line_distance_km`・`estimated_cycling_minutes`・`caution`（道路事情・天候・体力への注意）を添え、高温（熱中症リスク）時は抑止します。
 - **未知種別・複合種別**: 未対応の種別は `unsupported_failure_type: true`（`severity_level: "unsupported"`）とし、根拠のない運休文を生成せず通常経路を返します。「台風と浸水」のような複合指定は `simulated_failure_types` に列挙し、両方の留意を併記します。
 - **留意メモの扱い**: `ai_transit_advice` は LLM 向けの【留意】メモです。本文にそのまま置かれるので、クライアントが言い換える場合も安全上の内容（避難・運転見合わせ・振替輸送等）を落とさないでください。
+
+### 代替経路がない場合の表示（#149・v2.65.0）
+
+運休・障害で運行可能な経路が見つからない場合（`route_operational: false`）、構造化出力の `routes` は互換のため残りますが `routes_are_reference_only: true` を付け、本文では「⚠️ 参考：運休区間を含む経路（現在利用できません）」と表示します（通常の「〜までの経路」見出しにはしません）。
+
+- 出発・到着駅の直線距離が 1.5km 以内なら、徒歩代替を `alternative_route`（`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`）で提示し、本文の冒頭側に距離・所要時間・注意書き付きで表示します。
+- 1.5km 超は `alternative_route: { available: false, reason: "walking_distance_too_far", note }`、重災害・特別警報時は `reason: "severe_disaster_suppression"`（徒歩代替を抑止）、座標不明等は `reason: "no_operational_route"` を返し、本文に「現在利用できる経路はありません」と表示します。
 
 ---
 

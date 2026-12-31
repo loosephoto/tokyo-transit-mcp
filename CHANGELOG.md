@@ -2,6 +2,15 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.65.0（2026-12-31）— #149: 運休区間しか経路がない短距離区間の徒歩代替と参考表示
+
+運休・障害で運行可能な代替経路がない場合（`route_operational: false`）に、運休区間を含むフォールバック経路を通常の経路見出しで出さず、徒歩代替または代替なしを明示するようにしました。
+
+- **本文の見出し**: `route_operational: false` のときは「⚠️ 参考：運休区間を含む経路（現在利用できません）：A から B」と表示（ja/en/zh）。通常の「A から B までの経路」見出しは出さない。`routes` は互換のため残し `routes_are_reference_only: true` を付与。
+- **徒歩代替**: 出発・到着駅の直線距離が 1.5km 以内なら `alternative_route`（`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`）を返し、本文冒頭側に距離・所要時間・注意書き付きで表示（悪天候時は足元注意を追記）。
+- **抑止・代替なし**: 重災害・特別警報時は徒歩代替を抑止（`reason: "severe_disaster_suppression"`）、1.5km 超は `reason: "walking_distance_too_far"`、座標不明等は `reason: "no_operational_route"`。本文に「現在利用できる経路はありません」を表示。
+- **回帰テスト**: `tests/issue-149-regression.test.mjs` を新設（#149 の再現ケース・御徒町ケース・重災害抑止・徒歩圏外・ja/en/zh・通常経路への非影響）。
+
 ### v2.64.0（2026-12-31）— #148: 障害モード総点検（安全性・明示・抑止の統一）
 
 #148 の観察項目を一括対応しました（#146/#147 は v2.63.0 で対応済み）。

@@ -133,6 +133,24 @@ export function buildDisplayText(payload, lang) {
     }
   }
 
+  // 0-b. #149: 運行可能な経路がない場合の代替（徒歩）または代替なしの明示
+  if (payload.route_operational === false && payload.alternative_route) {
+    const alt = payload.alternative_route;
+    if (alt.available && alt.type === 'walk') {
+      const waText = L === 'en'
+        ? `🚶 Alternative: walk from ${alt.from} to ${alt.to}: approx. ${alt.straight_line_distance_m} m straight-line (~${alt.walk_minutes} min) — [${alt.link_label || 'Walking directions'}](${alt.directions_url})`
+        : L === 'zh'
+          ? `🚶 替代方案：从${alt.from}步行至${alt.to}（直线约${alt.straight_line_distance_m}米，约${alt.walk_minutes}分钟）— [${alt.link_label || '步行路线'}](${alt.directions_url})`
+          : `🚶 代替案：${alt.from}から${alt.to}まで徒歩（直線約${alt.straight_line_distance_m}m・約${alt.walk_minutes}分）— [${alt.link_label || '徒歩経路'}](${alt.directions_url})`;
+      add(waText);
+      if (alt.caution) add(alt.caution);
+      lines.push('');
+    } else if (alt.available === false && alt.note) {
+      add(`⚠️ ${alt.note}`);
+      lines.push('');
+    }
+  }
+
   // ① 経路本体（実ルートを最優先表示）
   const jaSta = (n) => (/[（(]/.test(String(n || '')) || String(n || '').endsWith('駅')) ? String(n) : `${n}駅`;
   if (payload.origin_walk?.directions_url) {
@@ -149,9 +167,14 @@ export function buildDisplayText(payload, lang) {
     const r = payload.routes[0];
     if (r.summary) {
       const s_ = r.summary;
-      const label = L === 'en' ? `Route: ${s_.from} → ${s_.to}`
-        : L === 'zh' ? `路线：${s_.from} → ${s_.to}`
-        : `${s_.from} から ${s_.to} までの経路`;
+      const isRefOnly = payload.route_operational === false;
+      const label = isRefOnly
+        ? (L === 'en' ? `⚠️ Reference route (includes suspended sections; currently not usable): ${s_.from} → ${s_.to}`
+          : L === 'zh' ? `⚠️ 参考路线（包含停运区间，当前不可用）：${s_.from} → ${s_.to}`
+          : `⚠️ 参考：運休区間を含む経路（現在利用できません）：${s_.from} から ${s_.to}`)
+        : (L === 'en' ? `Route: ${s_.from} → ${s_.to}`
+          : L === 'zh' ? `路线：${s_.from} → ${s_.to}`
+          : `${s_.from} から ${s_.to} までの経路`);
       const meta = [];
       // 🔴 v2.58.14: zh でも日本語の単位（約10分 / 乗換0回）が残っていた。
       if (typeof s_.estimated_minutes === 'number') {

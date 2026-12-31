@@ -854,6 +854,71 @@ async function searchRouteInner(args, ctx = {}) {
 
   const displayFrom = getDisplayStationName(fromName, userLang);
   const displayTo = getDisplayStationName(toName, userLang);
+
+  // #149: 運行可能な代替経路がない場合（route_operational=false のフォールバック）は、
+  // 近距離なら駅間の直線距離から徒歩代替を提示し、出せない場合も「現在利用できる経路はありません」を明示する。
+  // 重災害・特別警報時は #148 の抑止基準に従って徒歩代替を出さない。
+  const WALK_ALTERNATIVE_MAX_M = 1500;
+  let alternativeRouteOut = undefined;
+  if (!routeOperational && routeResult?.routes?.length) {
+    const resolvedFromForAlt = routeResult.from || fromName;
+    const resolvedToForAlt = routeResult.to || toName;
+    const altFromCoord = getStationCoord(resolvedFromForAlt);
+    const altToCoord = getStationCoord(resolvedToForAlt);
+    const altDistM = (altFromCoord && altToCoord)
+      ? Math.round(haversineM(altFromCoord.lat, altFromCoord.lon, altToCoord.lat, altToCoord.lon))
+      : null;
+    const walkSuppressedBySevere = isSevereDisaster || isSevereWeather;
+    if (!walkSuppressedBySevere && altDistM !== null && altDistM <= WALK_ALTERNATIVE_MAX_M) {
+      const walkMin = walkMinutes(altDistM);
+      const weatherCaution = isSnowRisk
+        ? (userLang === 'en' ? ' Snow/ice: walkways are slippery; allow extra time.'
+          : userLang === 'zh' ? '降雪/结冰时路面湿滑，请预留时间。'
+          : '降雪・凍結時は足元が滑りやすいため、時間に余裕を持ってください。')
+        : isRainy
+          ? (userLang === 'en' ? ' Rain: walkways are slippery; allow extra time.'
+            : userLang === 'zh' ? '雨天路面湿滑，请预留时间。'
+            : '雨天は足元が滑りやすいため、時間に余裕を持ってください。')
+          : '';
+      alternativeRouteOut = {
+        available: true,
+        type: 'walk',
+        from: displayFrom,
+        to: displayTo,
+        straight_line_distance_m: altDistM,
+        walk_minutes: walkMin,
+        directions_url: directionsUrl(altFromCoord, altToCoord),
+        link_label: userLang === 'en' ? 'Walking directions' : userLang === 'zh' ? '步行路线' : '徒歩経路',
+        caution: userLang === 'en'
+          ? 'Walking distance/time are straight-line estimates; check the directions link for the actual route and watch for traffic signals, sidewalks, weather and luggage.' + weatherCaution
+          : userLang === 'zh'
+            ? '步行距离和时间为直线距离估算，请以步行路线链接确认实际路线，注意红绿灯、人行道、天气和行李。' + weatherCaution
+            : '徒歩距離・時間は直線距離ベースの概算です。実際の道順は徒歩経路リンクで確認し、信号・歩道・天候・荷物に注意してください。' + weatherCaution,
+      };
+    } else {
+      const reason = walkSuppressedBySevere ? 'severe_disaster_suppression'
+        : (altDistM !== null && altDistM > WALK_ALTERNATIVE_MAX_M ? 'walking_distance_too_far' : 'no_operational_route');
+      const note = reason === 'severe_disaster_suppression'
+        ? (userLang === 'en'
+          ? 'No usable alternative route is currently available, and walking alternatives are not offered during a severe disaster. Check official evacuation and service information.'
+          : userLang === 'zh'
+            ? '当前没有可用的替代路线；重大灾害期间不提示步行替代。请确认官方避难信息与运行信息。'
+            : '重災害時のため徒歩代替は案内しません。現在利用できる経路はありません。自治体の避難情報と運行情報を確認してください。')
+        : reason === 'walking_distance_too_far'
+          ? (userLang === 'en'
+            ? 'No usable route is currently available (the straight-line distance exceeds the 1.5 km walking-alternative guideline). Check service information and follow station staff instructions.'
+            : userLang === 'zh'
+              ? '当前没有可用的路线（站间直线距离超过步行替代参考值 1.5 公里）。请确认运行信息并遵从车站工作人员指示。'
+              : '現在利用できる経路はありません（駅間の直線距離が徒歩代替の目安 1.5km を超えるため）。運休・障害の情報を確認し、駅係員の案内に従ってください。')
+          : (userLang === 'en'
+            ? 'No usable route is currently available. Check service information and follow station staff instructions.'
+            : userLang === 'zh'
+              ? '当前没有可用的路线。请确认运行信息并遵从车站工作人员指示。'
+              : '現在利用できる経路はありません。運休・障害の情報を確認し、駅係員の案内に従ってください。');
+      alternativeRouteOut = { available: false, reason, note };
+    }
+  }
+
   // 🚌 駅⇔コミュニティバス接続（降車後の足＝ラストマイル。目的地＝降車駅のみを案内）
   const communityBusAccess = [
     buildCommunityBusAccessBlock(toName, userLang)
@@ -1206,6 +1271,9 @@ async function searchRouteInner(args, ctx = {}) {
     turnback_operations: turnbackOperationsOut.length ? turnbackOperationsOut : undefined,
     turnback_transfer_notes: (disruptionAffectsRoute && turnbackTransferNotes.length) ? turnbackTransferNotes : undefined,
     other_disrupted_lines: otherDisruptedLinesOut,
+    // #149: 運行可能な経路がない場合は routes が参考表示であることを示し、代替の有無を機械可読に返す
+    routes_are_reference_only: routeOperational ? undefined : true,
+    alternative_route: alternativeRouteOut,
     // ランドマーク（施設名）入力時の最寄り駅案内
     landmark_info: Object.keys(landmarkInfo).length ? landmarkInfo : undefined,
     // 降車駅周辺の文化・芸能・芸術施設（到着地側のみ表示）

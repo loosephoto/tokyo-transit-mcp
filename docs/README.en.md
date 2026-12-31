@@ -38,7 +38,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.64.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.64.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.65.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.65.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -569,6 +569,13 @@ Append `@<line>:<from>-<to>` to the disruption type (one token without spaces), 
 - **Bike-share alternative suitability**: not offered when the straight-line distance exceeds 5 km (`cycling_alternative_suppressed` with `reason: "distance_too_far"`). When offered, it includes `straight_line_distance_km`, `estimated_cycling_minutes` and `caution` (traffic, weather, fitness), and is suppressed in extreme heat.
 - **Unknown and composite types**: unsupported types set `unsupported_failure_type: true` (`severity_level: "unsupported"`) and return the normal route without fabricated suspension text. Composite input such as typhoon + flood lists both in `simulated_failure_types` and includes both notes.
 - **Advice memo handling**: `ai_transit_advice` is an LLM-facing `[Note]` memo placed verbatim in the body. If a client rephrases it, keep the safety content (evacuation, suspensions, substitute transport, etc.).
+
+### When no usable route is available (#149, v2.65.0)
+
+If no operational route can be found because of suspensions or disruptions (`route_operational: false`), `routes` is kept for compatibility but marked with `routes_are_reference_only: true`, and the body shows "⚠️ Reference route (includes suspended sections; currently not usable)" instead of the normal "Route: ..." heading.
+
+- If the origin and destination stations are within 1.5 km straight-line, a walking alternative is offered in `alternative_route` (`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`) and shown near the top of the body with distance, estimated time and a caution.
+- Otherwise `alternative_route: { available: false, reason, note }` is returned: `reason: "walking_distance_too_far"` over 1.5 km, `reason: "severe_disaster_suppression"` during a severe disaster or special warning (walking alternative withheld), and `reason: "no_operational_route"` when coordinates are unavailable. The body states that no usable route is currently available.
 
 ---
 

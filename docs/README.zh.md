@@ -38,7 +38,7 @@
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.64.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.64.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.65.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.65.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -568,6 +568,13 @@ Check route from Asakusa to Shibuya -test typhoon
 - **共享单车替代的适否**：直线距离超过 5 公里时不提示（`cycling_alternative_suppressed`，`reason: "distance_too_far"`）。提示时附带 `straight_line_distance_km`、`estimated_cycling_minutes` 和 `caution`（路况、天气、体力），高温（中暑风险）时抑制。
 - **未知与复合类型**：未支持类型设置 `unsupported_failure_type: true`（`severity_level: "unsupported"`），不生成无依据的停运文，返回正常路线。台风+积水等复合指定在 `simulated_failure_types` 中列出，并同时附上两者的留意。
 - **留意备忘的处理**：`ai_transit_advice` 是面向 LLM 的【留意】备忘，原样放在正文中。客户端改写时不要丢失安全内容（避难、停运、接驳运输等）。
+
+### 没有可用替代路线时的显示（#149・v2.65.0）
+
+因停运或故障找不到可运行路线时（`route_operational: false`），为兼容保留 `routes`，但会附加 `routes_are_reference_only: true`，正文显示「⚠️ 参考路线（包含停运区间，当前不可用）」，而不是通常的「路线：…」标题。
+
+- 出发站与到达站直线距离在 1.5 公里以内时，通过 `alternative_route`（`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`）提示步行替代，并在正文靠前位置显示距离、所需时间和注意事项。
+- 超过 1.5 公里时返回 `alternative_route: { available: false, reason: "walking_distance_too_far", note }`；重大灾害或特别警报时为 `reason: "severe_disaster_suppression"`（不提示步行替代）；坐标不明等为 `reason: "no_operational_route"`。正文会说明当前没有可用路线。
 
 ---
 
