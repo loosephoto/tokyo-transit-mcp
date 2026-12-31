@@ -38,7 +38,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.65.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.65.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.66.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.66.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -65,7 +65,7 @@ Generates a concise **note** in `ai_transit_advice` for the model to weave into 
 >
 > During an earthquake, normal routes and water routes are not presented as available; safety takes priority. For rail, tram, bus, AGT, and monorail, the guidance assumes a safety suspension and tells users to stay clear of falling objects, overhead wires, and platform edges while awaiting staff and local-authority instructions. For ferries and water buses, it tells users not to board or continue water travel; before boarding, move away from shorelines, piers, and the water toward designated shelters or higher ground. On board, do not disembark or enter the water on your own; follow the captain and crew instructions.
 >
-> For an earthquake affecting ground transport, `ground_emergency_shelters` is designed to return up to five **earthquake-designated emergency-shelter candidates** extracted from GSI municipality GeoJSON (names, addresses, common IDs, coordinates and distance, ordered by straight-line distance from the origin station). Candidates and map links do not establish the nearest safe destination, opening status, or a safe evacuation route; always follow local-authority, JMA, and on-site instructions. When candidates cannot be retrieved (location not covered or upstream fetch failure), it returns `data_available: false` with `reason` and a `note` explaining why. In the `-test earthquake` simulation no external fetch is performed, so candidates are omitted with `reason: "simulation_no_fetch"` and the reason shown in the body. Snowfall and ordinary service disruptions do not show shelter search; bike-share alternatives are also hidden during snow/ice conditions because of fall risk.
+> For an earthquake affecting ground transport, `ground_emergency_shelters` is designed to return up to five **earthquake-designated emergency-shelter candidates** extracted from GSI municipality GeoJSON (names, addresses, common IDs, coordinates and distance, ordered by straight-line distance from the origin station). Candidates and map links do not establish the nearest safe destination, opening status, or a safe evacuation route; always follow local-authority, JMA, and on-site instructions. When candidates cannot be retrieved (location not covered or upstream fetch failure), it returns `data_available: false` with `reason` and a `note` explaining why. In the `-test earthquake` simulation no external fetch is performed; **mock shelter candidates** are returned clearly marked with `mock: true`, `reason: "simulation_mock"` and `mock_data: ["ground_emergency_shelters"]`, and the body shows a mock-candidate heading and caution. Snowfall and ordinary service disruptions do not show shelter search; bike-share alternatives are also hidden during snow/ice conditions because of fall risk.
 
 ### 💬 Easy Search in Natural Language
 
@@ -584,7 +584,7 @@ Append `@<line>:<from>-<to>` to the disruption type (one token without spaces), 
 
 ### Simulation behavior (#148)
 
-- **No external API calls**: `-test` does not call ODPT, JMA, GBFS or GSI, and returns `simulated_incident.external_api_called: false` (earthquake format: `external_api_called: false`). Shelter candidates are not fetched; the reason is shown in `ground_emergency_shelters.reason` / `note` and in the body.
+- **No external API calls**: `-test` does not call ODPT, JMA, GBFS or GSI, and returns `simulated_incident.external_api_called: false` (earthquake format: `external_api_called: false`). Shelter candidates are not fetched; mock candidates are returned with `mock: true`, `reason: "simulation_mock"` and `mock_data: ["ground_emergency_shelters"]` (names include `[Mock]`, with a mock heading and caution in the body).
 - **Simulation notice at the top**: every format (including earthquake) starts with "🧪 [Simulation] This is a -test simulation result. It is not real service information." (ja/en/zh).
 - **Severity `severity_level`**: included in the structured output so clients can adapt how they present each level.
 

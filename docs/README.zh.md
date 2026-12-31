@@ -38,7 +38,7 @@
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.65.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.65.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.66.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.66.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -65,7 +65,7 @@
 >
 > 地震时不会将常规路线或水路航线显示为可用，安全优先。对铁路、有轨电车、公交、AGT 和单轨电车，系统假定正在进行安全检查而暂停运行，并提示远离高空坠物、架空电线和站台边缘，等待工作人员和当地政府指示。对轮渡和水上巴士，系统提示停止登船和水路出行；登船前应远离岸边、码头和水面，前往指定避难场所或高处。乘船中请勿自行下船或进入水中，应遵从船长和船员指示。
 >
-> 当地面交通受地震影响时，`ground_emergency_shelters` 旨在从国土地理院的自治体 GeoJSON 中提取最多5个**适用于地震的指定紧急避难场所候选**（名称、地址、共通ID、坐标和距离，按距出发站直线距离排序）。候选地点与地图链接并不代表已确认的最近安全目的地、开放状态或安全避难路线；请始终遵从当地政府、气象厅和现场工作人员的指示。无法获取候选时（超出覆盖范围或上游获取失败）会返回 `data_available: false` 以及 `reason` 和说明原因的 `note`。`-test 地震` 模拟不调用外部数据，因此不获取候选，返回 `reason: "simulation_no_fetch"` 并在正文显示原因。降雪和一般运行故障不显示避难场所搜索；考虑到冰雪路面跌倒风险，降雪/结冰时也不显示共享单车替代方案。
+> 当地面交通受地震影响时，`ground_emergency_shelters` 旨在从国土地理院的自治体 GeoJSON 中提取最多5个**适用于地震的指定紧急避难场所候选**（名称、地址、共通ID、坐标和距离，按距出发站直线距离排序）。候选地点与地图链接并不代表已确认的最近安全目的地、开放状态或安全避难路线；请始终遵从当地政府、气象厅和现场工作人员的指示。无法获取候选时（超出覆盖范围或上游获取失败）会返回 `data_available: false` 以及 `reason` 和说明原因的 `note`。`-test 地震` 模拟不进行外部获取，而是返回**模拟（mock）候选**，并标明 `mock: true`、`reason: "simulation_mock"` 和 `mock_data: ["ground_emergency_shelters"]`，正文也会显示模拟候选标题和提示。降雪和一般运行故障不显示避难场所搜索；考虑到冰雪路面跌倒风险，降雪/结冰时也不显示共享单车替代方案。
 
 ### 💬 自然语言轻松搜索
 
@@ -583,7 +583,7 @@ Check route from Asakusa to Shibuya -test typhoon
 
 ### 模拟执行的处理（#148）
 
-- **不调用外部 API**：`-test` 不调用 ODPT、气象厅、GBFS、国土地理院，返回 `simulated_incident.external_api_called: false`（地震格式为 `external_api_called: false`）。不获取避难场所候选，原因显示在 `ground_emergency_shelters.reason` / `note` 和正文中。
+- **不调用外部 API**：`-test` 不调用 ODPT、气象厅、GBFS、国土地理院，返回 `simulated_incident.external_api_called: false`（地震格式为 `external_api_called: false`）。不获取避难场所候选，而是返回标明 `mock: true`、`reason: "simulation_mock"`、`mock_data: ["ground_emergency_shelters"]` 的模拟（mock）候选（候选名带 `【模拟】`，正文显示模拟候选标题和提示）。
 - **正文开头的模拟声明**：所有格式（包括地震）开头显示「🧪 【模拟】这是 -test 模拟结果，并非实际运行信息。」（ja/en/zh）。
 - **严重度 `severity_level`**：结构化输出附带严重度，便于客户端分层次呈现。
 

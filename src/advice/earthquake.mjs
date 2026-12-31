@@ -181,6 +181,51 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
     return { ...base, data_available: false, reason: 'location_not_covered', note: failureNote('covered') };
   }
   if (options.skipNetwork) {
+    // -test 地震シミュレーション: 通信は行わないため、実データではなく模擬（モック）候補を明示付きで返す。
+    if (options.mock) {
+      const isEn = userLang === 'en';
+      const isZh = userLang === 'zh';
+      const mockNames = isEn ? ['Mock Shelter A', 'Mock Shelter B', 'Mock Shelter C']
+        : isZh ? ['模拟避难场所A', '模拟避难场所B', '模拟避难场所C']
+        : ['模擬避難場所A', '模擬避難場所B', '模擬避難場所C'];
+      const prefix = isEn ? '[Mock] ' : isZh ? '【模拟】' : '【模擬】';
+      const muni = base.municipality || '';
+      const dists = [300, 650, 1100];
+      const mockCandidates = mockNames.map((nm, i) => ({
+        name: prefix + nm,
+        address: isEn ? `${muni} (mock)` : isZh ? `${muni}（模拟）` : `${muni}（模擬）`,
+        common_id: `MOCK-SHELTER-${i + 1}`,
+        distance_m: dists[i],
+        hazard_compatible: true,
+        latitude: Number((loc.lat + (i + 1) * 0.002).toFixed(5)),
+        longitude: Number((loc.lon + (i + 1) * 0.002).toFixed(5)),
+        remarks: isEn ? 'Simulation mock data (not a real facility)'
+          : isZh ? '模拟用虚构数据（非实际设施）'
+          : 'シミュレーション用の架空データ（実在しません）',
+        mock: true,
+      }));
+      return {
+        ...base,
+        source: isEn ? 'Simulation mock (not GSI data)'
+          : isZh ? '模拟数据（非国土地理院数据）'
+          : 'シミュレーション用模擬データ（国土地理院データではありません）',
+        source_url: null,
+        candidates: mockCandidates,
+        data_available: true,
+        mock: true,
+        reason: 'simulation_mock',
+        note: isEn
+          ? 'These are mock shelter candidates for simulation only; they are not real designated emergency shelters.'
+          : isZh
+            ? '这些是仅供模拟使用的模拟避难场所候选，并非实际的指定紧急避难场所。'
+            : 'これはシミュレーション用の模擬候補であり、実際の指定緊急避難場所ではありません。',
+        disclaimer: isEn
+          ? 'Simulation-only mock data. Always verify actual designated shelters, opening status and evacuation routes with local-authority information and on-site instructions.'
+          : isZh
+            ? '仅供模拟的虚构数据。请务必通过当地政府官方信息和现场指示确认实际的指定避难场所、开放状态与避难路线。'
+            : 'シミュレーション用の模擬データです。実際の指定緊急避難場所・開設状況・避難経路は自治体の公式情報と現場の指示で必ず確認してください。',
+      };
+    }
     return { ...base, data_available: false, reason: 'simulation_no_fetch', note: failureNote('simulation') };
   }
   const data = await fetchGsiEmergencyShelters(municipalityCode);
@@ -235,15 +280,20 @@ export function buildEarthquakeDisplayText(payload, lang = 'ja') {
   const gs = payload.ground_emergency_shelters;
   if (gs) {
     if (gs.data_available && Array.isArray(gs.candidates) && gs.candidates.length) {
-      add(L === 'en' ? `🏠 Designated emergency shelter candidates near ${gs.municipality} (GSI data, nearest first)`
-        : L === 'zh' ? `🏠 ${gs.municipality}附近的指定紧急避难场所候选（国土地理院数据・按距离排序）`
-        : `🏠 ${gs.municipality}の指定緊急避難場所候補（国土地理院データ・近い順）`);
+      add(gs.mock
+        ? (L === 'en' ? '🏠 Mock shelter candidates (simulation only; not real data, nearest first)'
+          : L === 'zh' ? '🏠 模拟避难场所候选（仅供模拟・非真实数据・按距离排序）'
+          : '🏠 模擬避難場所候補（シミュレーション用・実データではありません・近い順）')
+        : (L === 'en' ? `🏠 Designated emergency shelter candidates near ${gs.municipality} (GSI data, nearest first)`
+          : L === 'zh' ? `🏠 ${gs.municipality}附近的指定紧急避难场所候选（国土地理院数据・按距离排序）`
+          : `🏠 ${gs.municipality}の指定緊急避難場所候補（国土地理院データ・近い順）`));
       for (const c of gs.candidates) {
         const d = typeof c.distance_m === 'number'
           ? (L === 'en' ? `, approx. ${c.distance_m} m` : L === 'zh' ? `，约${c.distance_m}米` : `・直線約${c.distance_m}m`)
           : '';
         add(`・${c.name || ''}${d}`);
       }
+      if (gs.mock && gs.note) add(`⚠️ ${gs.note}`);
     } else {
       add(`⚠️ ${gs.note || (L === 'en' ? 'Shelter candidates could not be retrieved. Use the shelter search link and local-authority information.'
         : L === 'zh' ? '无法获取避难场所候选。请使用避难场所搜索链接及当地政府信息。'
@@ -273,7 +323,7 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
   // 地上交通では、出発地点の自治体別GeoJSONから「地震」に対応する候補だけを抽出する。
   // -test の地震シミュレーションでは外部取得（GSI GeoJSON）を行わない（#148）
   const groundShelters = mode === 'ground'
-    ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang, { skipNetwork: true })
+    ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang, { skipNetwork: true, mock: true })
     : null;
   const payload = {
     // 安全フィールドが context により上書きされないよう、context を先に展開する
@@ -283,6 +333,8 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
     emergency_type: 'earthquake',
     transport_mode: mode,
     ground_emergency_shelters: groundShelters || undefined,
+    // #148: 通信せずに返した模擬データの種類を機械可読に明示する
+    mock_data: groundShelters?.mock ? ['ground_emergency_shelters'] : [],
     route_guidance_suspended: true,
     message,
     transport_safety: safety,

@@ -141,13 +141,22 @@ try {
     const sc = r.structuredContent;
     const txt = r.content?.[0]?.text || '';
     assert.equal(sc.test_mode, true);
-    assert.equal(sc.ground_emergency_shelters?.data_available, false);
-    assert.equal(sc.ground_emergency_shelters?.reason, 'simulation_no_fetch');
-    assert.ok((sc.ground_emergency_shelters?.note || '').includes('-test'));
+    // 通信は行わず、模擬（モック）候補を明示付きで返す
+    assert.equal(sc.ground_emergency_shelters?.data_available, true, '模擬候補を返す');
+    assert.equal(sc.ground_emergency_shelters?.mock, true, 'mock: true');
+    assert.equal(sc.ground_emergency_shelters?.reason, 'simulation_mock');
+    assert.ok(sc.ground_emergency_shelters?.candidates?.length >= 1, '模擬候補が入る');
+    assert.ok(sc.ground_emergency_shelters.candidates.every(c => c.mock === true));
+    assert.ok(sc.ground_emergency_shelters.candidates[0].name.includes('模擬'), '候補名に模擬と明記');
+    assert.ok((sc.ground_emergency_shelters?.note || '').includes('模擬候補'));
+    assert.deepEqual(sc.mock_data, ['ground_emergency_shelters'], '模擬データ種別を明示');
     assert.ok(txt.includes('シミュレーション（-test）による模擬結果'), '地震形式も冒頭に模擬明示');
     assert.ok(txt.includes('🚨 【地震時：地上交通の安全確保】'), '見出しが文章で出る');
     assert.ok(txt.includes('・揺れが収まるまで'), '行動指示が箇条書きで出る');
-    assert.ok(txt.includes('避難場所候補は取得していません'), '取得できない旨と理由を本文に出す');
+    assert.ok(txt.includes('🏠 模擬避難場所候補（シミュレーション用・実データではありません・近い順）'), '本文に模擬候補の見出し');
+    assert.ok(txt.includes('【模擬】模擬避難場所A'), '本文に模擬候補名');
+    assert.ok(txt.includes('実際の指定緊急避難場所ではありません'), '実データでない旨を本文に明示');
+    assert.ok(!txt.includes('国土地理院データから抽出'), '模擬を国土地理院データと表示しない');
     assert.ok(txt.includes('[指定緊急避難場所を検索'), '避難場所検索リンク');
     assert.ok(!txt.startsWith('# '), 'Markdown のフィールド羅列にしない');
   }

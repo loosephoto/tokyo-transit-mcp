@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.65.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.65.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.66.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.66.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -65,7 +65,7 @@
 >
 > 地震時は通常の経路・航路を「利用可能」として提示せず、安全確保を優先します。鉄道・トラム・バス・AGT・モノレールでは運転見合わせを前提に、落下物・架線・ホーム端から離れ、係員・自治体の指示を待つよう案内します。フェリー・水上バスでは乗船・水路移動を中止し、乗船前は岸辺・桟橋・水面から離れて指定避難場所または高台へ避難するよう案内します。乗船中は自己判断で下船・入水せず、船長・乗組員の指示に従うよう案内します。
 >
-> 地上交通で地震が発生した場合の `ground_emergency_shelters` は、国土地理院の自治体別GeoJSONから抽出した**地震対応の指定緊急避難場所候補**（出発駅からの直線距離順で最大5件、施設名・住所・共通ID・座標・距離）を返す設計です。避難場所候補や地図リンクは、最寄りの避難先・開設状況・安全な避難経路を確定するものではないため、必ず自治体・気象庁等の公式避難情報と現場の指示を確認してください。候補を取得できない場合（対象外地点・上流データ取得失敗）は `data_available: false` と `reason`・`note`（失敗理由）を返します。`-test 地震` のシミュレーションでは外部取得を行わないため候補は取得せず、`reason: "simulation_no_fetch"` と理由を本文に表示します。降雪・通常の運行障害では避難場所検索を表示せず、凍結時の転倒リスクを考慮してシェアサイクル代替も表示しません。
+> 地上交通で地震が発生した場合の `ground_emergency_shelters` は、国土地理院の自治体別GeoJSONから抽出した**地震対応の指定緊急避難場所候補**（出発駅からの直線距離順で最大5件、施設名・住所・共通ID・座標・距離）を返す設計です。避難場所候補や地図リンクは、最寄りの避難先・開設状況・安全な避難経路を確定するものではないため、必ず自治体・気象庁等の公式避難情報と現場の指示を確認してください。候補を取得できない場合（対象外地点・上流データ取得失敗）は `data_available: false` と `reason`・`note`（失敗理由）を返します。`-test 地震` のシミュレーションでは外部取得を行わず、**模擬（モック）の候補**を `mock: true`・`reason: "simulation_mock"`・`mock_data: ["ground_emergency_shelters"]` と明示付きで返し、本文にも模擬候補の見出しと注意を表示します。降雪・通常の運行障害では避難場所検索を表示せず、凍結時の転倒リスクを考慮してシェアサイクル代替も表示しません。
 
 ### 💬 自然言語で簡単検索
 
@@ -612,7 +612,7 @@ Check route from Asakusa to Shibuya -test typhoon
 
 ### 模擬実行の扱い（#148）
 
-- **外部APIを呼びません**: `-test` では ODPT・気象庁・GBFS・国土地理院への取得を行わず、`simulated_incident.external_api_called: false`（地震形式は `external_api_called: false`）を返します。避難場所候補は取得せず、その理由を `ground_emergency_shelters.reason` / `note` と本文に表示します。
+- **外部APIを呼びません**: `-test` では ODPT・気象庁・GBFS・国土地理院への取得を行わず、`simulated_incident.external_api_called: false`（地震形式は `external_api_called: false`）を返します。避難場所候補は外部取得せず、模擬（モック）候補を `mock: true`・`reason: "simulation_mock"`・`mock_data: ["ground_emergency_shelters"]` と明示して返します（候補名に `【模擬】`、本文に模擬候補の見出しと注意）。
 - **本文冒頭に模擬表示**: 全形式（地震を含む）で「🧪 シミュレーション（-test）による模擬結果です。実際の運行情報ではありません。」を ja/en/zh で出します。
 - **深刻度 `severity_level`**: クライアントが段階に応じて伝え分けできるよう、構造化出力に深刻度を付けます。
 

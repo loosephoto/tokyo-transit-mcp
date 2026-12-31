@@ -2,6 +2,16 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.66.0（2026-12-31）— `-test 地震` の避難場所候補を通信なしの模擬（モック）データで返す
+
+`-test 地震` では外部取得を行わない方針を保ちつつ、避難場所候補が空になっていたため、通信せずに明示付きの模擬（モック）候補を返すようにしました。
+
+- **模擬候補**: `ground_emergency_shelters` に `data_available: true`・`mock: true`・`reason: "simulation_mock"` と3件の模擬候補（`【模擬】模擬避難場所A/B/C`、距離300/650/1100m、`mock: true`）を返し、`mock_data: ["ground_emergency_shelters"]` を付与。候補名・住所・備考・出典・免責のすべてに模擬データであることを明記（ja/en/zh）。
+- **本文表示**: 「🏠 模擬避難場所候補（シミュレーション用・実データではありません・近い順）」と注意書きを表示し、国土地理院データと誤認させない。
+- **通信なし**: 外部 API 呼び出しは引き続き 0 件（`external_api_called: false`）。
+- **ドキュメント**: README 日英中の地震・`-test` の記述を、`simulation_no_fetch` から `simulation_mock` に更新。
+- **回帰テスト**: `tests/issue-148-regression.test.mjs` の地震ケースを模擬候補の検証に更新。
+
 ### v2.65.0（2026-12-31）— #149: 運休区間しか経路がない短距離区間の徒歩代替と参考表示
 
 運休・障害で運行可能な代替経路がない場合（`route_operational: false`）に、運休区間を含むフォールバック経路を通常の経路見出しで出さず、徒歩代替または代替なしを明示するようにしました。
