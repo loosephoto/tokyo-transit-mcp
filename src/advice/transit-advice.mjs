@@ -62,42 +62,61 @@ export function extractStationsFromNaturalLanguage(text) {
   return { from: null, to: null };
 }
 
-export function detectFailureType(failureText, userLang = 'ja') {
-  if (!failureText) return null;
-  const rawKey = failureText.trim().toLowerCase();
-  const textLang = detectLanguage(rawKey); // テキスト自体の言語（ja/zh 共通キーワードの判別用）
+function unknownFailureResult(rawKey, userLang = 'ja') {
+  const messages = {
+    ja: `未対応の障害種別「${rawKey}」です。運行情報への影響は反映していません。`,
+    en: `Unsupported disruption type "${rawKey}". No service impact has been applied.`,
+    zh: `未支持的障碍类型“${rawKey}”。未反映对运行信息的影响。`
+  };
+  return {
+    type: 'unknown',
+    adviceKey: null,
+    isTrainSuspended: false,
+    unsupported: true,
+    weatherText: userLang === 'en' ? 'Unsupported disruption type' : userLang === 'zh' ? '未支持的障碍类型' : '未対応の障害種別',
+    delayMessage: messages[userLang] || messages.ja,
+    matchedLang: userLang
+  };
+}
 
-  // マッチ優先度: ①完全一致 ②入力がキーワードを含む（入力の方が長い） ③キーワードが入力を含む（入力の方が短い）。
-  // ③は「遅延」⊂「ゲート遅延」のような誤マッチの元なので最弱とする。
-  // 同一優先度内では最長キーワードを優先（「人身事故が発生」→「事故」より「人身事故」）。
-  let best = null, bestType = 3, bestLen = -1;
+function collectFailureMatches(failureText) {
+  const rawKey = String(failureText || '').trim().toLowerCase();
+  if (!rawKey) return [];
+  const matches = [];
   for (const [id, config] of Object.entries(FAILURE_TYPES)) {
+    let bestForType = null;
     for (const [lang, kwList] of Object.entries(config.keywords)) {
       for (const kw of kwList) {
         const lowerKw = kw.toLowerCase();
+        // 優先度: ①完全一致 ②キーワードを含む ③キーワードが入力を含む（逆包含は最弱）
         const matchType = rawKey === lowerKw ? 0 : rawKey.includes(lowerKw) ? 1 : lowerKw.includes(rawKey) ? 2 : -1;
-        if (matchType >= 0 && (matchType < bestType || (matchType === bestType && lowerKw.length > bestLen))) {
-          bestType = matchType;
-          bestLen = lowerKw.length;
-          best = { id, config, lang };
+        if (matchType < 0) continue;
+        if (!bestForType || matchType < bestForType.matchType
+          || (matchType === bestForType.matchType && lowerKw.length > bestForType.len)) {
+          bestForType = { id, config, lang, matchType, len: lowerKw.length, kw: lowerKw };
         }
       }
     }
+    if (bestForType) matches.push(bestForType);
   }
-  if (!best) {
-    const fallbackMsg = {
-      ja: rawKey + " のため一部列車が運行停止中",
-      en: "Service partially suspended due to " + rawKey,
-      zh: "因 " + rawKey + " 导致部分列车暂停运行"
-    };
-    return {
-      type: 'unknown',
-      isTrainSuspended: true,
-      weatherText: userLang === 'en' ? "Disruption detected" : userLang === 'zh' ? "检测到交通故障" : "障害検知",
-      delayMessage: fallbackMsg[userLang] || fallbackMsg.ja
-    };
+  matches.sort((a, b) => a.matchType - b.matchType || b.len - a.len);
+  // 複合障害（例: 台風と浸水）は複数採用する。ただし長い一致の部分文字列（脱線事故→事故 等）や
+  // 同じ留意キーの重複は落とす。逆包含（③）は最初の 1 件だけを採用する。
+  const selected = [];
+  const seenAdvice = new Set();
+  for (const m of matches) {
+    if (m.matchType === 2 && selected.length > 0) continue;
+    if (selected.some(s => s.kw.includes(m.kw) || m.kw.includes(s.kw))) continue;
+    if (m.config.adviceKey && seenAdvice.has(m.config.adviceKey)) continue;
+    selected.push(m);
+    if (m.config.adviceKey) seenAdvice.add(m.config.adviceKey);
   }
+  return selected;
+}
+
+function localizeFailureMatch(best, userLang) {
   const { config, lang } = best;
+  const textLang = detectLanguage(best.kw);
   // 呼び出し側で解決済みの応答言語を最優先する。
   // 例: 「降雪」は中国語キーワード表にも存在するが、language:'ja' の詳細文まで
   // 中国語へ混在させてはならない。
@@ -113,8 +132,27 @@ export function detectFailureType(failureText, userLang = 'ja') {
     ...config,
     matchedLang: effectiveMatchedLang,
     weatherText,
-    delayMessage
+    delayMessage,
+    unsupported: false
   };
+}
+
+/**
+ * 複合障害も含めて一致した障害種別を優先度順に返す（先頭が主種別）。
+ * 一致が無い場合は unsupported:true の unknown を 1 件だけ返す。
+ */
+export function detectFailureTypes(failureText, userLang = 'ja') {
+  if (!failureText || !String(failureText).trim()) return [];
+  const rawKey = String(failureText).trim().toLowerCase();
+  const selected = collectFailureMatches(failureText);
+  if (!selected.length) return [unknownFailureResult(rawKey, userLang)];
+  return selected.map(b => localizeFailureMatch(b, userLang));
+}
+
+export function detectFailureType(failureText, userLang = 'ja') {
+  if (!failureText) return null;
+  const list = detectFailureTypes(failureText, userLang);
+  return list[0] || null;
 }
 
 export function buildTestAdvice(simulatedFailure, userLang = 'ja') {

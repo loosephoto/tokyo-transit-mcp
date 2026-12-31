@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.63.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.63.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.64.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.64.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -534,7 +534,7 @@ Find a route from Haneda Airport to Narita Airport.
 
 ## 🚨 障害シミュレーション（-testモード）
 
-開発時や動作検証時に実際の悪天候や交通障害を想定したテストが行えるよう、擬似的な障害を発生させるテストモードを用意しています。`search_route` に `-test` フラグを付けると実際の外部APIを呼ばずにシミュレーションできます。日本語・英語・中国語のキーワード入力に対応しています。
+開発時や動作検証時に実際の悪天候や交通障害を想定したテストが行えるよう、擬似的な障害を発生させるテストモードを用意しています。`search_route` に `-test` フラグを付けると、外部API（ODPT・気象庁・GBFS・国土地理院）を呼ばずにシミュレーションできます。日本語・英語・中国語のキーワード入力に対応しています。
 
 **例**:
 ```
@@ -579,6 +579,24 @@ Check route from Asakusa to Shibuya -test typhoon
 - 遅延・熱中症・再開など運転継続が前提の種別は、運休を反映せず通常経路を算出します。
 - 本文冒頭にシミュレーションである旨を表示します（ja/en/zh）。
 - `suspended_lines` は従来との互換のため全障害路線（全線＋一部）を含みます。全線運休は `full_suspended_lines`、一部区間運休・折り返しは `partially_suspended_lines` で区別できます。
+
+### 模擬実行の扱いと安全上の抑止（#148）
+
+- **外部APIを呼びません**: `-test` では ODPT・気象庁・GBFS・国土地理院への取得を行わず、`simulated_incident.external_api_called: false`（地震形式は `external_api_called: false`）を返します。避難場所候補は取得せず、その理由を `ground_emergency_shelters.reason` / `note` と本文に表示します。
+- **本文冒頭に模擬表示**: 全形式（地震を含む）で「🧪 シミュレーション（-test）による模擬結果です。実際の運行情報ではありません。」を ja/en/zh で出します。
+- **深刻度 `severity_level`**: クライアントが段階に応じて伝え分けできるよう、構造化出力に深刻度を付けます。
+
+| severity_level | 対象（例） | 挙動 |
+|:---|:---|:---|
+| `emergency` | 台風・浸水／豪雨・火災・津波・地震 | 経路案内または移動を促す補助情報を抑止し、避難・安全確保の案内を優先 |
+| `suspension` | 人身事故・脱線事故・車両故障・停電・信号故障・降雪・倒木・運転見合わせ | `EMERGENCY_MODE_ACTIVE`。代替経路・折り返し・振替輸送を案内 |
+| `advisory` | 遅延・猛暑・熱中症・再開・ゲート/手荷物遅延・バス渋滞・フェリー欠航 | `TEST_MODE`。運転継続前提で通常経路＋留意を返す |
+| `unsupported` | 未対応の障害種別 | 影響を反映せず、未対応である旨と通常経路を返す |
+
+- **重災害時の補助情報抑止**: `emergency` のときは地震形式と同基準で、コミュニティバス接続・駅周辺バス停・公的機関検索・外部乗換検索（Yahoo!乗換案内）リンク・文化施設・到着地レンタサイクル・シェアサイクル代替を抑止し、`auxiliary_info_suppressed` に理由を返します。
+- **シェアサイクル代替の適否**: 直線距離が 5km を超える場合は案内せず `cycling_alternative_suppressed`（`reason: "distance_too_far"`）を返します。案内する場合は `straight_line_distance_km`・`estimated_cycling_minutes`・`caution`（道路事情・天候・体力への注意）を添え、高温（熱中症リスク）時は抑止します。
+- **未知種別・複合種別**: 未対応の種別は `unsupported_failure_type: true`（`severity_level: "unsupported"`）とし、根拠のない運休文を生成せず通常経路を返します。「台風と浸水」のような複合指定は `simulated_failure_types` に列挙し、両方の留意を併記します。
+- **留意メモの扱い**: `ai_transit_advice` は LLM 向けの【留意】メモです。本文にそのまま置かれるので、クライアントが言い換える場合も安全上の内容（避難・運転見合わせ・振替輸送等）を落とさないでください。
 
 ---
 

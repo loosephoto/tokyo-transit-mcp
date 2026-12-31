@@ -2,6 +2,19 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.64.0（2026-12-31）— #148: 障害モード総点検（安全性・明示・抑止の統一）
+
+#148 の観察項目を一括対応しました（#146/#147 は v2.63.0 で対応済み）。
+
+- **重災害時の補助情報抑止**: 台風・浸水／豪雨・火災・津波（`severity_level: emergency`）では、地震形式と同基準でコミュニティバス接続・駅周辺バス停・公的機関検索・Yahoo!乗換案内リンク・文化施設・到着地レンタサイクル・シェアサイクル代替を抑止し、`auxiliary_info_suppressed` に理由を返す。
+- **シェアサイクル代替の適否**: 直線距離 5km 超は案内せず `cycling_alternative_suppressed`（`distance_too_far`）。案内時は `straight_line_distance_km`・`estimated_cycling_minutes`・`caution` を追加。高温時は抑止。
+- **避難場所候補の失敗理由と本文の文章化**: `ground_emergency_shelters` に `reason` / `note` / `error` を追加（`location_not_covered` / `simulation_no_fetch` / `upstream_fetch_failed`）。地震形式の本文をフィールド羅列から利用者向けの文章に変更。
+- **未知種別・複合種別**: 未知種別は `unsupported_failure_type: true`・`severity_level: unsupported` とし、根拠のない運休文を生成せず通常経路を返す。「台風と浸水」等の複合指定は `simulated_failure_types` に列挙し複数の留意を併記。
+- **`-test` の外部API非依存**: シミュレーションでは GBFS（シェアサイクル）・国土地理院 GeoJSON の取得も行わず、`external_api_called: false` を返す。
+- **深刻度の構造化**: `severity_level`（`emergency` / `suspension` / `advisory` / `unsupported`）を返し、README 日英中に定義表を記載。
+- **文言修正**: 車両故障を「機材故障」「鉄道・バス・航空機を問わない」から車両基準の表現へ、停電の「雨天警戒」を「列車停止・設備障害」へ、熱中症の留意に休息・涼しい場所・体調不良時の対応を追加。
+- **回帰テスト**: `tests/issue-148-regression.test.mjs` を新設（オフライン・全件 PASS）。
+
 ### v2.63.0（2026-12-31）— #146/#147: 部分運休の表示を全線運休と区別＋`-test` の発生路線・区間指定
 
 `-test` シミュレーションの発生場所を指定できるようにし、区間運休・折り返し運転を全線運休と誤読しない表示に直しました。

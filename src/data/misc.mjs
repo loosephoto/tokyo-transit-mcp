@@ -50,7 +50,7 @@ export const FAILURE_TYPES = {
   'power_outage': {
     type: 'infrastructure', adviceKey: 'infrastructure', isRainy: true, isTrainSuspended: true,
     keywords: { ja: ['停電'], en: ['power_outage', 'blackout', 'power_failure', 'outage'], zh: ['停电', '停電'] },
-    weatherText: { ja: "停電による雨天警戒", en: "Warning due to power outage", zh: "因停电发布警戒" },
+    weatherText: { ja: "停電による列車停止・設備障害", en: "Train stoppage due to power outage", zh: "因停电导致列车停运・设备故障" },
     delayMessage: { ja: "停電による列車停止", en: "Train stopped due to power outage", zh: "因停电导致列车停止运行" }
   },
   'signal_failure': {
@@ -92,8 +92,8 @@ export const FAILURE_TYPES = {
   'vehicle_failure': {
     type: 'equipment', adviceKey: 'vehicle_failure', isTrainSuspended: true,
     keywords: { ja: ['車両故障', '車両トラブル', '車両火災', 'ドア故障', 'ドア閉鎖不良', 'バス車両故障', 'バス故障', '機材故障', '航空機故障', '機体故障'], en: ['vehicle_failure', 'vehicle_trouble', 'train_failure', 'rolling_stock_failure', 'door_failure', 'bus_failure', 'aircraft_failure', 'equipment_failure'], zh: ['车辆故障', '車輛故障', '列车故障', '车门故障', '巴士故障', '公交故障', '飞机故障', '機材故障', '機體故障'] },
-    weatherText: { ja: "機材故障の発生", en: "Vehicle/equipment failure occurred", zh: "发生机材故障" },
-    delayMessage: { ja: "機材故障による運行見合わせ", en: "Service suspended due to equipment failure", zh: "因机材故障暂停运行" }
+    weatherText: { ja: "車両故障の発生", en: "Vehicle failure occurred", zh: "发生车辆故障" },
+    delayMessage: { ja: "車両故障による運転見合わせ", en: "Service suspended due to a vehicle failure", zh: "因车辆故障暂停运行" }
   },
   'vehicle_delay': {
     type: 'equipment', adviceKey: 'vehicle_delay', isTrainSuspended: false,
@@ -138,6 +138,26 @@ export const FAILURE_TYPES = {
     delayMessage: { ja: "運転を再開しました（遅延が残る場合があります）", en: "Services resumed (residual delays may remain)", zh: "已恢复运行（可能仍有残余晚点）" }
   }
 };
+// 障害種別の深刻度（#148: クライアントが段階に応じて伝え分けできるよう構造化する）
+// - emergency:  災害・生命安全に関わる。経路案内や移動を促す補助情報を抑止する
+// - suspension: 運転見合わせ・事故等。EMERGENCY_MODE_ACTIVE で代替経路・折返しを案内する
+// - advisory:   遅延・熱中症・再開等。運転継続が前提で通常経路＋留意を返す（TEST_MODE）
+// - unsupported: 未対応種別。運行情報への影響を反映しない
+export const FAILURE_SEVERITY_BY_ADVICE_KEY = {
+  earthquake: 'emergency', emergency: 'emergency', typhoon: 'emergency', flood: 'emergency', fire: 'emergency',
+  derailment: 'suspension', accident: 'suspension', infrastructure: 'suspension', snow: 'suspension',
+  fallen_tree: 'suspension', vehicle_failure: 'suspension', service_suspension: 'suspension',
+  hot: 'advisory', vehicle_delay: 'advisory', service_resumed: 'advisory', gate_baggage_delay: 'advisory',
+  bus_traffic_jam: 'advisory', ferry_rough_seas: 'advisory'
+};
+
+// 未対応の障害種別に対する LLM 向け留意メモ（MULTILINGUAL_ADVICE のキー集合には追加しない）
+export const UNSUPPORTED_FAILURE_ADVICE = {
+  ja: "【留意】未対応の障害種別のため、運行情報への影響は反映していない。台風・地震・人身事故・脱線事故など対応種別の指定を検討させる。",
+  en: "[Note] This disruption type is not supported, so no service impact is applied. Ask the user to choose a supported type (typhoon, earthquake, accident, derailment, etc.).",
+  zh: "【留意】未対応的障碍类型，因此未反映对运行信息的影响。请提示改用支持的类型（台风、地震、人身事故、脱轨等）。"
+};
+
 
 export const GSI_MUNICIPALITY_CODES = {
   '東京': '13101', '大手町': '13101', '秋葉原': '13101', '神田': '13101', '御茶ノ水': '13101',
@@ -638,9 +658,9 @@ export const MULTILINGUAL_ADVICE = {
   },
 
   hot: {
-    ja: "【留意】高温（熱中症警戒）。駅構内・車内でもこまめな水分補給を促す。",
-    en: "[Note] Extreme heat (heatstroke alert). Encourage frequent hydration, even inside stations and trains.",
-    zh: "【留意】高温（中暑警戒）。即使在站内和车内也要提示用户及时补水。"
+    ja: "【留意】高温（熱中症警戒）。駅構内・車内でもこまめな水分補給と休息、涼しい場所での休憩を促す。体調不良時は無理をせず、駅係員・救急へ連絡させる。",
+    en: "[Note] Extreme heat (heatstroke alert). Encourage frequent hydration and rest in cool places, even inside stations and trains; seek staff or emergency help if unwell.",
+    zh: "【留意】高温（中暑警戒）。即使在站内和车内也要提示及时补水、在凉爽处休息；如感不适不要勉强，请联系车站工作人员或急救。"
   },
 
   typhoon: {
@@ -716,9 +736,9 @@ export const MULTILINGUAL_ADVICE = {
   },
 
   vehicle_failure: {
-    ja: "【留意】機材故障で一部の運行が見合わせ中（鉄道・バス・航空機を問わない）。復旧に時間がかかる場合あり、振替輸送・他モードへの乗継が案内されることもある。駅係員の案内に従い、急ぐ場合は代替ルートを提案する。",
-    en: "[Note] Equipment failure has suspended some services (rail, bus or aircraft). Recovery may take time; substitute transport or cross-mode connections may be offered. Follow staff; offer alternative routes if in a hurry.",
-    zh: "【留意】因设备故障部分运行暂停（铁路、巴士、飞机均有可能）。恢复可能需要时间，也可能安排接驳运输或跨方式换乘。听从车站工作人员安排，如赶时间建议替代路线。"
+    ja: "【留意】車両故障で一部の運行が見合わせ中。復旧に時間がかかる場合あり、振替輸送が案内されることもある。駅係員の案内に従い、急ぐ場合は代替ルートを提案する。",
+    en: "[Note] A vehicle failure has suspended some services. Recovery may take time and substitute transport may be offered. Follow station staff instructions; offer alternative routes if in a hurry.",
+    zh: "【留意】因车辆故障部分运行暂停。恢复可能需要时间，也可能安排接驳运输。听从车站工作人员安排，如赶时间建议替代路线。"
   },
 
   vehicle_delay: {

@@ -38,7 +38,7 @@
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.63.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.63.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.64.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.64.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -505,7 +505,7 @@ Find a route from Haneda Airport to Narita Airport.
 
 ## 🚨 故障模拟（-test 模式）
 
-为了在开发和验证过程中模拟恶劣天气或交通中断，可使用测试模式。在 `search_route` 中指定 `-test <故障类型>` 即可触发模拟响应，无需调用实际 API。支持中文、英文、日文多语言关键字。
+为了在开发和验证过程中模拟恶劣天气或交通中断，可使用测试模式。在 `search_route` 中指定 `-test <故障类型>` 即可触发模拟响应，不调用外部 API（ODPT、气象厅、GBFS、国土地理院）。支持中文、英文、日文多语言关键字。
 
 **示例**:
 ```
@@ -550,6 +550,24 @@ Check route from Asakusa to Shibuya -test typhoon
 - 延误、中暑、恢复运行等假设运营继续的类型不反映停运，返回正常路线。
 - 正文开头会显示模拟声明（ja/en/zh）。
 - `suspended_lines` 为兼容而保留，包含全部受阻线路（全线＋部分）。全线停运用 `full_suspended_lines`、部分区间停运・折返用 `partially_suspended_lines` 区分。
+
+### 模拟执行的处理与安全抑制（#148）
+
+- **不调用外部 API**：`-test` 不调用 ODPT、气象厅、GBFS、国土地理院，返回 `simulated_incident.external_api_called: false`（地震格式为 `external_api_called: false`）。不获取避难场所候选，原因显示在 `ground_emergency_shelters.reason` / `note` 和正文中。
+- **正文开头的模拟声明**：所有格式（包括地震）开头显示「🧪 【模拟】这是 -test 模拟结果，并非实际运行信息。」（ja/en/zh）。
+- **严重度 `severity_level`**：结构化输出附带严重度，便于客户端分层次呈现。
+
+| severity_level | 示例 | 行为 |
+|:---|:---|:---|
+| `emergency` | 台风、积水/暴雨、火灾、海啸、地震 | 抑制路线指引或促进出行的辅助信息，优先避难与安全指引 |
+| `suspension` | 人身事故、脱轨事故、车辆故障、停电、信号故障、降雪、倒木、暂停运行 | `EMERGENCY_MODE_ACTIVE`，提示替代路线、折返运行和接驳运输 |
+| `advisory` | 晚点、酷暑、中暑、恢复运行、登机口/行李延误、公交拥堵、渡轮停航 | `TEST_MODE`，假设运行继续，返回正常路线与【留意】 |
+| `unsupported` | 未支持的障碍类型 | 不反映影响，说明未支持并返回正常路线 |
+
+- **重大灾害时的辅助信息抑制**：`emergency` 时与地震安全响应用同一标准，抑制社区公交接驳、车站周边巴士站、公共机构搜索、外部换乘搜索（Yahoo!乘换案内）链接、文化设施、到达地共享单车和共享单车替代，并在 `auxiliary_info_suppressed` 中给出原因。
+- **共享单车替代的适否**：直线距离超过 5 公里时不提示（`cycling_alternative_suppressed`，`reason: "distance_too_far"`）。提示时附带 `straight_line_distance_km`、`estimated_cycling_minutes` 和 `caution`（路况、天气、体力），高温（中暑风险）时抑制。
+- **未知与复合类型**：未支持类型设置 `unsupported_failure_type: true`（`severity_level: "unsupported"`），不生成无依据的停运文，返回正常路线。台风+积水等复合指定在 `simulated_failure_types` 中列出，并同时附上两者的留意。
+- **留意备忘的处理**：`ai_transit_advice` 是面向 LLM 的【留意】备忘，原样放在正文中。客户端改写时不要丢失安全内容（避难、停运、接驳运输等）。
 
 ---
 

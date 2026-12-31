@@ -139,13 +139,61 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
   }
 }
 
-export async function getGroundEmergencyShelters(location, hazardType, userLang = 'ja') {
+export async function getGroundEmergencyShelters(location, hazardType, userLang = 'ja', options = {}) {
   const normLoc = normalizeShelterLocation(location);
   const municipalityCode = getGsiMunicipalityCode(normLoc);
   const hazardField = GSI_SHELTER_HAZARD_FIELDS[hazardType];
   const loc = SHELTER_COORD_LOOKUP[normLoc];
-  if (!municipalityCode || !hazardField || !loc) return null;
+  const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', storm_surge: '风暴潮', inland_flood: '内涝', landslide: '山体滑坡', fire: '火灾' };
+  const labelTable = {
+    ja: { source: '国土地理院', hazard: hazardField, disclaimer: '国土地理院の公開データに基づく候補です。最新の指定状況、開設状況、避難経路は自治体の公式情報と現場の指示を必ず確認してください。' },
+    en: { source: 'Geospatial Information Authority of Japan', hazard: hazardType, disclaimer: 'These are candidates from GSI public data. Always verify current designation, opening status, and evacuation routes through local-authority information and on-site instructions.' },
+    zh: { source: '日本国土地理院', hazard: ZH_HAZARD_LABELS[hazardType] || hazardField, disclaimer: '这些是基于国土地理院公开数据的候选地点。请务必通过当地政府官方信息和现场指示确认最新指定、开放状态与避难路线。' }
+  };
+  const labels = labelTable[userLang] || labelTable.ja;
+  // #148: 取得できなかった理由を明示する（無言の data_available:false にしない）
+  const failureNote = (kind, detail) => {
+    if (userLang === 'en') {
+      if (kind === 'simulation') return 'Shelter candidates were not retrieved because simulation mode (-test) does not call external data sources. Use the shelter search link and local-authority information.';
+      if (kind === 'upstream') return `Shelter candidates could not be retrieved from GSI data (reason: ${detail || 'unknown error'}). Use the shelter search link and local-authority information.`;
+      return 'This location is not covered by the shelter dataset, so candidates could not be retrieved. Use the shelter search link and local-authority information.';
+    }
+    if (userLang === 'zh') {
+      if (kind === 'simulation') return '模拟模式（-test）不调用外部数据源，因此未获取避难场所候选。请使用避难场所搜索链接及当地政府信息。';
+      if (kind === 'upstream') return `无法从国土地理院数据获取避难场所候选（原因：${detail || '未知错误'}）。请使用避难场所搜索链接及当地政府信息。`;
+      return '该地点不在避难场所数据覆盖范围内，因此未能获取候选。请使用避难场所搜索链接及当地政府信息。';
+    }
+    if (kind === 'simulation') return 'シミュレーションモード（-test）では外部データを取得しないため、避難場所候補は取得していません。避難場所検索リンクと自治体の公式情報を確認してください。';
+    if (kind === 'upstream') return `国土地理院データから避難場所候補を取得できませんでした（理由: ${detail || '不明なエラー'}）。避難場所検索リンクと自治体の公式情報を確認してください。`;
+    return 'この地点は避難場所データの対象外のため、候補を取得できませんでした。避難場所検索リンクと自治体の公式情報を確認してください。';
+  };
+  const base = {
+    source: labels.source,
+    source_url: null,
+    municipality: municipalityCode ? (GSI_MUNICIPALITY_LABELS[municipalityCode] || municipalityCode) : (normLoc || null),
+    municipality_code: municipalityCode,
+    hazard_type: labels.hazard,
+    hazard_field: hazardField || null,
+    candidates: [],
+    disclaimer: labels.disclaimer,
+  };
+  if (!municipalityCode || !hazardField || !loc) {
+    return { ...base, data_available: false, reason: 'location_not_covered', note: failureNote('covered') };
+  }
+  if (options.skipNetwork) {
+    return { ...base, data_available: false, reason: 'simulation_no_fetch', note: failureNote('simulation') };
+  }
   const data = await fetchGsiEmergencyShelters(municipalityCode);
+  if (!data.available) {
+    return {
+      ...base,
+      source_url: data.source_url,
+      data_available: false,
+      reason: 'upstream_fetch_failed',
+      error: data.error || 'unknown',
+      note: failureNote('upstream', data.error),
+    };
+  }
   const candidates = data.features
     .filter(f => String(f?.properties?.[hazardField]) === '1' && Array.isArray(f?.geometry?.coordinates) && Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])))
     .map(f => {
@@ -159,17 +207,11 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
     })
     .sort((a, b) => a.distance_m - b.distance_m)
     .slice(0, 5);
-  const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', storm_surge: '风暴潮', inland_flood: '内涝', landslide: '山体滑坡', fire: '火灾' };
-  const labelTable = {
-    ja: { source: '国土地理院', hazard: hazardField, disclaimer: '国土地理院の公開データに基づく候補です。最新の指定状況、開設状況、避難経路は自治体の公式情報と現場の指示を必ず確認してください。' },
-    en: { source: 'Geospatial Information Authority of Japan', hazard: hazardType, disclaimer: 'These are candidates from GSI public data. Always verify current designation, opening status, and evacuation routes through local-authority information and on-site instructions.' },
-    zh: { source: '日本国土地理院', hazard: ZH_HAZARD_LABELS[hazardType] || hazardField, disclaimer: '这些是基于国土地理院公开数据的候选地点。请务必通过当地政府官方信息和现场指示确认最新指定、开放状态与避难路线。' }
-  };
-  const labels = labelTable[userLang] || labelTable.ja;
   return {
-    source: labels.source, source_url: data.source_url, municipality: GSI_MUNICIPALITY_LABELS[municipalityCode] || municipalityCode,
-    municipality_code: municipalityCode, hazard_type: labels.hazard, hazard_field: hazardField,
-    candidates, data_available: data.available, disclaimer: labels.disclaimer
+    ...base,
+    source_url: data.source_url,
+    candidates,
+    data_available: true,
   };
 }
 
@@ -203,9 +245,9 @@ export function buildEarthquakeDisplayText(payload, lang = 'ja') {
         add(`・${c.name || ''}${d}`);
       }
     } else {
-      add(L === 'en' ? '⚠️ Shelter candidates could not be retrieved from GSI data. Use the shelter search link and local-authority information.'
-        : L === 'zh' ? '⚠️ 无法从国土地理院数据获取避难场所候选。请使用避难场所搜索链接及当地政府信息。'
-        : '⚠️ 国土地理院データから避難場所候補を取得できませんでした。避難場所検索リンクと自治体の公式情報を確認してください。');
+      add(`⚠️ ${gs.note || (L === 'en' ? 'Shelter candidates could not be retrieved. Use the shelter search link and local-authority information.'
+        : L === 'zh' ? '无法获取避难场所候选。请使用避难场所搜索链接及当地政府信息。'
+        : '避難場所候補を取得できませんでした。避難場所検索リンクと自治体の公式情報を確認してください。')}`);
     }
     if (gs.disclaimer) add(gs.disclaimer);
     lines.push('');
@@ -229,8 +271,9 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
       ? '地震安全响应期间，已停止提供常规路线指引。'
       : '地震時の安全確保を優先するため、通常の経路・航路案内を停止しています。';
   // 地上交通では、出発地点の自治体別GeoJSONから「地震」に対応する候補だけを抽出する。
+  // -test の地震シミュレーションでは外部取得（GSI GeoJSON）を行わない（#148）
   const groundShelters = mode === 'ground'
-    ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang)
+    ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang, { skipNetwork: true })
     : null;
   const payload = {
     // 安全フィールドが context により上書きされないよう、context を先に展開する
@@ -259,7 +302,8 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
     },
     ai_transit_advice: MULTILINGUAL_ADVICE.earthquake[userLang] || MULTILINGUAL_ADVICE.earthquake.ja,
     test_mode: true,
-    simulated_failure_type: 'earthquake'
+    simulated_failure_type: 'earthquake',
+    external_api_called: false
   };
   return jsonResponse(payload, { displayText: buildEarthquakeDisplayText(payload, userLang) });
 }

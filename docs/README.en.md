@@ -38,7 +38,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.63.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.63.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.64.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.64.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -506,7 +506,7 @@ When `status` is `ERROR`, check `suggestions` in the body or wait a little and r
 
 ## 🚨 Disruption Simulation (-test mode)
 
-To test system behavior under severe weather or transit disruptions during development, a test mode is provided. Appending `-test <disruption_type>` to `search_route` triggers simulated responses without calling real APIs. Supports multilingual keywords (English, Japanese, Chinese).
+To test system behavior under severe weather or transit disruptions during development, a test mode is provided. Appending `-test <disruption_type>` to `search_route` triggers simulated responses without calling external APIs (ODPT, JMA, GBFS, GSI). Supports multilingual keywords (English, Japanese, Chinese).
 
 **Example**:
 ```
@@ -551,6 +551,24 @@ Append `@<line>:<from>-<to>` to the disruption type (one token without spaces), 
 - Disruption types that assume service continues (delay, heatstroke, resumed, etc.) return the normal route without applying a suspension.
 - The body begins with a simulation notice (ja/en/zh).
 - `suspended_lines` is kept for compatibility and lists all disrupted lines (full and partial). Use `full_suspended_lines` and `partially_suspended_lines` to distinguish full-line suspensions from section-limited suspensions and turn-back operations.
+
+### Simulation behavior and safety suppression (#148)
+
+- **No external API calls**: `-test` does not call ODPT, JMA, GBFS or GSI, and returns `simulated_incident.external_api_called: false` (earthquake format: `external_api_called: false`). Shelter candidates are not fetched; the reason is shown in `ground_emergency_shelters.reason` / `note` and in the body.
+- **Simulation notice at the top**: every format (including earthquake) starts with "🧪 [Simulation] This is a -test simulation result. It is not real service information." (ja/en/zh).
+- **Severity `severity_level`**: included in the structured output so clients can adapt how they present each level.
+
+| severity_level | Examples | Behavior |
+|:---|:---|:---|
+| `emergency` | typhoon, flood/heavy rain, fire, tsunami, earthquake | Suppresses route guidance or travel-promoting supporting information; prioritizes evacuation/safety guidance |
+| `suspension` | accident, derailment, vehicle failure, power outage, signal failure, snow, fallen tree, service suspension | `EMERGENCY_MODE_ACTIVE`; shows alternative routes, turn-back operations and substitute transport |
+| `advisory` | delay, extreme heat, heatstroke, resumed, gate/baggage delay, bus congestion, ferry cancellation | `TEST_MODE`; service assumed to continue, normal route plus [Note] |
+| `unsupported` | unknown disruption type | No service impact applied; states it is unsupported and returns the normal route |
+
+- **Supporting-information suppression in severe disasters**: for `emergency`, the same basis as the earthquake safety response suppresses community bus access, station bus stops, public-facility search, external transit search (Yahoo! Transit) links, cultural facilities, destination bike share and bike-share alternatives, with the reason in `auxiliary_info_suppressed`.
+- **Bike-share alternative suitability**: not offered when the straight-line distance exceeds 5 km (`cycling_alternative_suppressed` with `reason: "distance_too_far"`). When offered, it includes `straight_line_distance_km`, `estimated_cycling_minutes` and `caution` (traffic, weather, fitness), and is suppressed in extreme heat.
+- **Unknown and composite types**: unsupported types set `unsupported_failure_type: true` (`severity_level: "unsupported"`) and return the normal route without fabricated suspension text. Composite input such as typhoon + flood lists both in `simulated_failure_types` and includes both notes.
+- **Advice memo handling**: `ai_transit_advice` is an LLM-facing `[Note]` memo placed verbatim in the body. If a client rephrases it, keep the safety content (evacuation, suspensions, substitute transport, etc.).
 
 ---
 

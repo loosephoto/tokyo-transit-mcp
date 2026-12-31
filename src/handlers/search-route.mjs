@@ -9,7 +9,7 @@ import { RAILWAY_LINES, CIRCULAR_LINES, AMBIGUOUS_STATION_LINES, STATION_COORDS 
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
 import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
-import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId } from '../data/misc.mjs';
+import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId, FAILURE_SEVERITY_BY_ADVICE_KEY, UNSUPPORTED_FAILURE_ADVICE } from '../data/misc.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
 import {
   isActiveDisruptionForRouting,
@@ -26,7 +26,7 @@ import {
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { haversineDistance, haversineM, roundCoord, directionsUrl, evaluateLocationQuality } from '../lib/geo.mjs';
 import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
-import { parseTestMode, detectFailureType } from '../advice/transit-advice.mjs';
+import { parseTestMode, detectFailureType, detectFailureTypes } from '../advice/transit-advice.mjs';
 import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
 import { buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
 import axios from 'axios';
@@ -327,6 +327,9 @@ async function searchRouteInner(args, ctx = {}) {
   let busTransferDetected = false, busTransferDetail = "", isHot = false;
   let failureType = null, failureAdviceKey = null; // -test で指定された障害種別
   let simulatedFc = null;
+  let simulatedMatches = [];
+  let simulatedAdviceKeys = [];
+  let simulatedServiceContinues = false;
   let simulatedLine = null;
   let simulatedIncidentState = null;
   const suspendedLineNames = new Set(); // 全線封鎖する路線名
@@ -375,12 +378,16 @@ async function searchRouteInner(args, ctx = {}) {
 
   // -test シミュレーション（#147: 種別@路線[:区間] の発生場所指定に対応）
   if (simulatedFailure) {
-    const fc = detectFailureType(simSpec.failureSpec, userLang);
+    const matches = detectFailureTypes(simSpec.failureSpec, userLang);
+    simulatedMatches = matches;
+    const fc = matches[0] || detectFailureType(simSpec.failureSpec, userLang);
     simulatedFc = fc;
+    simulatedAdviceKeys = matches.map(m => m.adviceKey).filter(Boolean);
+    simulatedServiceContinues = matches.length > 0 && matches.every(m => !m.isTrainSuspended);
     // 注意: userLang は初期化部で fromInput の駅名言語に基づき決定済み。
     // ja/zh 共通キーワード（地震等）でも駅名の言語を優先するため、ここでは上書きしない。
-    isRainy = fc.isRainy || false; isSevereWeather = fc.isSevereWeather || false;
-    isHot = fc.isHot || false; isTrainSuspended = fc.isTrainSuspended || false;
+    isRainy = matches.some(m => m.isRainy); isSevereWeather = matches.some(m => m.isSevereWeather);
+    isHot = matches.some(m => m.isHot); isTrainSuspended = matches.some(m => m.isTrainSuspended);
     weatherText = fc.weatherText || (userLang === 'en' ? "Disruption detected" : userLang === 'zh' ? "检测到交通故障" : "障害検知");
     delayMessage = "🚨 " + (fc.delayMessage || (userLang === 'en' ? "Simulated disruption" : userLang === 'zh' ? "模拟交通故障" : "シミュレーション障害"));
     failureType = simulatedFailure; failureAdviceKey = fc.adviceKey || null;
@@ -627,7 +634,7 @@ async function searchRouteInner(args, ctx = {}) {
   const hasBlockingConstraints = suspendedLineNames.size > 0 || blockedEdges.size > 0;
   const routeBlockOpts = { blockedLines: suspendedLineNames, blockedEdges };
 
-  if (simulatedFailure && !simulatedLine && !(simulatedFc && simulatedFc.isTrainSuspended === false)) {
+  if (simulatedFailure && !simulatedLine && !simulatedServiceContinues) {
     routeResult = { error: 'TEST_MODE' };
   } else if (hasCoordMode) {
     const origList = originIsCoord ? originCoordCands : [{ name: fromName, lat: null, lon: null, distance_m: 0 }];
@@ -789,16 +796,59 @@ async function searchRouteInner(args, ctx = {}) {
     ? (isSevereWind ? 'typhoon' : isHot ? 'hot' : isRainy ? 'rainy' : 'fair')
     : adviceKey;
   const effectiveAiAdvice = MULTILINGUAL_ADVICE[effectiveAdviceKey]?.[userLang] || MULTILINGUAL_ADVICE[effectiveAdviceKey]?.ja || aiAdvice;
+  // #148: 複合障害は各留意を併記し、未対応種別は専用留意に差し替える
+  let finalAiAdvice = effectiveAiAdvice;
+  if (simulatedFailure && simulatedFc?.unsupported) {
+    finalAiAdvice = UNSUPPORTED_FAILURE_ADVICE[userLang] || UNSUPPORTED_FAILURE_ADVICE.ja;
+  } else if (simulatedFailure && simulatedAdviceKeys.length > 1) {
+    const advTexts = [...new Set(simulatedAdviceKeys.map(k => MULTILINGUAL_ADVICE[k]?.[userLang] || MULTILINGUAL_ADVICE[k]?.ja).filter(Boolean))];
+    if (advTexts.length) finalAiAdvice = advTexts.join('\n');
+  }
+  // #148: 重災害時は移動を促す補助情報を地震形式と同基準で抑止する
+  const isSevereDisaster = ['emergency', 'typhoon', 'flood', 'fire'].includes(effectiveAdviceKey);
+  const auxiliarySuppressedNote = userLang === 'en'
+    ? 'Severe disaster in progress: supporting information that encourages travel (community buses, nearby bus stops, public-facility search, external transit search links) is suppressed, as in the earthquake safety response. Follow official evacuation information.'
+    : userLang === 'zh'
+      ? '重大灾害期间，与地震安全响应相同，抑制促进出行的辅助信息（社区公交、车站周边巴士站、公共机构搜索、外部换乘搜索链接等）。请遵从官方避难信息。'
+      : '重災害時のため、移動を促す補助情報（コミュニティバス・駅周辺バス停・公的機関検索・外部乗換検索リンク等）を地震時の安全応答と同基準で抑止しています。自治体の避難情報に従ってください。';
 
   const webSearchUrl = `https://transit.yahoo.co.jp/search/result?from=${encodeURIComponent(fromName)}&to=${encodeURIComponent(toName)}`;
+  // #148: 自転車代替の適否（直線距離の目安）と -test での外部取得停止
+  const BIKE_ALT_MAX_KM = 5;
+  const fromCoordForBike = getStationCoord(fromName);
+  const toCoordForBike = getStationCoord(toName);
+  const bikeAltDistanceKm = (fromCoordForBike && toCoordForBike)
+    ? Math.round(haversineM(fromCoordForBike.lat, fromCoordForBike.lon, toCoordForBike.lat, toCoordForBike.lon) / 100) / 10
+    : null;
   let bikeShareInfo = null;
   let destinationBikeShareInfo = null;
-  if (effectiveTrainSuspended && !isSevereWeather && !isSevereWind && !isSnowRisk && !isDisasterRisk) {
-    bikeShareInfo = await findNearestBikeStations(fromName, userLocation, 5, 2000, signal);
+  let cyclingSuppressed = null;
+  const bikeBaseEligible = !isSevereWeather && !isSevereWind && !isSnowRisk && !isDisasterRisk && !isHot && !simulatedFailure;
+  if (effectiveTrainSuspended && bikeBaseEligible) {
+    if (bikeAltDistanceKm !== null && bikeAltDistanceKm > BIKE_ALT_MAX_KM) {
+      cyclingSuppressed = {
+        reason: 'distance_too_far',
+        straight_line_distance_km: bikeAltDistanceKm,
+        note: userLang === 'en'
+          ? `Bike-share alternative is not offered for this trip (approx. ${bikeAltDistanceKm} km straight-line, over ${BIKE_ALT_MAX_KM} km). Use rail, bus, or walking instead.`
+          : userLang === 'zh'
+            ? `本行程不提示共享单车替代（直线约${bikeAltDistanceKm}公里，超过${BIKE_ALT_MAX_KM}公里）。请改用铁路、巴士或步行。`
+            : `この経路（直線約${bikeAltDistanceKm}km）は${BIKE_ALT_MAX_KM}kmを超えるため、シェアサイクル代替は案内しません。鉄道・バス・徒歩をご検討ください。`
+      };
+    } else {
+      bikeShareInfo = await findNearestBikeStations(fromName, userLocation, 5, 2000, signal);
+    }
+  } else if (effectiveTrainSuspended && isHot && !simulatedFailure) {
+    cyclingSuppressed = {
+      reason: 'heat',
+      note: userLang === 'en' ? 'Bike-share alternative is not offered during extreme heat (heatstroke risk).'
+        : userLang === 'zh' ? '高温（中暑风险）期间不提示共享单车替代。'
+        : '高温（熱中症リスク）のため、シェアサイクル代替は案内しません。'
+    };
   }
-  // 荒天・降雪・凍結時を除き、到着地点周辺のラストワンマイル用ポートを案内する。
+  // 荒天・降雪・凍結・高温時と -test を除き、到着地点周辺のラストワンマイル用ポートを案内する。
   // リアルタイムAPIが取得できない場合は推測せず、案内ブロック自体を省略する。
-  if (!isSevereWeather && !isSevereWind && !isSnowRisk && !isDisasterRisk) {
+  if (bikeBaseEligible) {
     destinationBikeShareInfo = await findNearestBikeStations(toName, null, 5, 2000, signal);
   }
 
@@ -1067,13 +1117,22 @@ async function searchRouteInner(args, ctx = {}) {
     const tb0 = ld?.turnbackSections?.[0] || null;
     const locationSpecified = !!(ld && (ld.suspendedSections.length || ld.turnbackSections.length));
     const lineDisp = simulatedLine ? getDisplayLineName(simulatedLine, userLang) : null;
-    const serviceContinues = !!(simulatedFc && simulatedFc.isTrainSuspended === false && !simulatedLine);
-    const assumption = serviceContinues
+    const unsupportedType = !!simulatedFc?.unsupported;
+    const serviceContinues = !!(simulatedServiceContinues && !simulatedLine && !unsupportedType);
+    const assumption = unsupportedType
+      ? 'unsupported_type'
+      : serviceContinues
       ? 'service_continues'
       : !simulatedLine
         ? 'no_route_calculated'
         : locationSpecified ? 'location_specified' : 'full_line_suspended';
-    const assumptionNote = assumption === 'service_continues'
+    const assumptionNote = assumption === 'unsupported_type'
+      ? (userLang === 'en'
+        ? 'This disruption type is not supported, so no service impact is applied and the normal route is calculated.'
+        : userLang === 'zh'
+          ? '未支持的障碍类型，因此不反映对运行信息的影响，仅计算正常路线。'
+          : '未対応の障害種別のため、運行情報への影響は反映せず、通常経路のみを算出しています。')
+      : assumption === 'service_continues'
       ? (userLang === 'en'
         ? 'This disruption type assumes service continues, so the normal route is calculated. No suspension from this disruption is applied.'
         : userLang === 'zh'
@@ -1093,8 +1152,14 @@ async function searchRouteInner(args, ctx = {}) {
             : `発生区間が未指定のため、${lineDisp}の全線運休と仮定しています。区間を指定するには「-test 障害種別@路線名:起点駅-終点駅」と書きます。`)
         : null;
     const pickSec = sec0 || (assumption === 'location_specified' ? tb0 : null);
+    const SEV_RANK = { advisory: 1, suspension: 2, emergency: 3 };
+    const sevLevels = simulatedAdviceKeys.map(k => FAILURE_SEVERITY_BY_ADVICE_KEY[k] || 'advisory');
+    const severityLevel = unsupportedType ? 'unsupported' : (sevLevels.sort((a, b) => (SEV_RANK[b] || 0) - (SEV_RANK[a] || 0))[0] || undefined);
     simulatedIncidentOut = {
       failure_type: simulatedFc?.adviceKey || 'unknown',
+      failure_types: simulatedAdviceKeys.length ? simulatedAdviceKeys : (unsupportedType ? [] : undefined),
+      supported: !unsupportedType,
+      severity_level: severityLevel,
       failure_text: simSpec.failureSpec,
       line: lineDisp,
       line_raw: simulatedLine || null,
@@ -1106,6 +1171,8 @@ async function searchRouteInner(args, ctx = {}) {
       } : null,
       assumption,
       assumption_note: assumptionNote || undefined,
+      // #148: 模擬では ODPT/JMA/GBFS/GSI への外部取得を行わない
+      external_api_called: false,
     };
   }
 
@@ -1124,7 +1191,7 @@ async function searchRouteInner(args, ctx = {}) {
     // 実ルート（自己完結型経路エンジンで算出）
     routes: routesPayload,
     // LLM向けの留意（実ルートの直後に配置）
-    ai_transit_advice: effectiveAiAdvice,
+    ai_transit_advice: finalAiAdvice,
     route_operational: routeOperational && (!effectiveTrainSuspended || disruptedLineNames.size > 0),
     // #146: suspended_lines は互換のため全障害路線（全線＋一部）を残し、内訳を別フィールドで示す
     suspended_lines: disruptedRaw.length ? disruptedRaw.map(line => getDisplayLineName(line, userLang)) : undefined,
@@ -1132,6 +1199,9 @@ async function searchRouteInner(args, ctx = {}) {
     partially_suspended_lines: disruptedRaw.length ? partialSuspendedOut : undefined,
     // #147: 模擬事故の発生場所（路線・区間）と既定の仮定
     simulated_incident: simulatedIncidentOut,
+    simulated_failure_types: simulatedIncidentOut?.failure_types,
+    severity_level: simulatedIncidentOut?.severity_level,
+    unsupported_failure_type: (simulatedIncidentOut && simulatedIncidentOut.supported === false) ? true : undefined,
     suspended_sections: suspendedSectionsOut.length ? suspendedSectionsOut : undefined,
     turnback_operations: turnbackOperationsOut.length ? turnbackOperationsOut : undefined,
     turnback_transfer_notes: (disruptionAffectsRoute && turnbackTransferNotes.length) ? turnbackTransferNotes : undefined,
@@ -1139,23 +1209,24 @@ async function searchRouteInner(args, ctx = {}) {
     // ランドマーク（施設名）入力時の最寄り駅案内
     landmark_info: Object.keys(landmarkInfo).length ? landmarkInfo : undefined,
     // 降車駅周辺の文化・芸能・芸術施設（到着地側のみ表示）
-    destination_cultural_facilities: getDestinationCulturalFacilities(routeResult.to, userLang).length
+    destination_cultural_facilities: (!isSevereDisaster && getDestinationCulturalFacilities(routeResult.to, userLang).length)
       ? getDestinationCulturalFacilities(routeResult.to, userLang)
       : undefined,
     // #88: weatherText は出発・到着駅の県コードから組み立て済み（「地域名: 予報」形式）。地域プレフィックスは weatherText 側に含まれる
     weather_text: translateWeather(weatherText, userLang),
-    // 路線情報の外部検索URLはフォールバックとして維持
-    direct_search_url: (isRainy || effectiveEmergencyActive) ? `${webSearchUrl}&useLocalBus=true&walkSpeed=slow` : webSearchUrl,
+    // 路線情報の外部検索URLはフォールバックとして維持（重災害時は抑止）
+    direct_search_url: isSevereDisaster ? undefined : ((isRainy || effectiveEmergencyActive) ? `${webSearchUrl}&useLocalBus=true&walkSpeed=slow` : webSearchUrl),
     // 運賃情報はsearch_fareツールで取得可能（非対応事業者はフォールバックリンク付きで明示）
     fare_available: fareCovered,
     fare_unsupported_lines: fareCovered ? undefined : unsupportedFareLinesDisp,
-    fare_fallback_url: fareCovered ? undefined : webSearchUrl,
+    fare_fallback_url: (fareCovered || isSevereDisaster) ? undefined : webSearchUrl,
     fare_note: fareNote,
     // 公的機関の検索案内: GPS共有があれば現在地、なければ到着駅名・バス停名を基準に表示する。
     // （ご老人等が「駅名」で公的機関を探すケースに対応。v2.36.3）
-    gov_facility_search_support: buildGovFacilitySearchSupport(userLocation, userLang, displayTo),
-    // 🚌 駅⇔コミュニティバス接続（足の悪いユーザーの駅までの足・駅からの足）
-    community_bus_access: communityBusAccessOut,
+    gov_facility_search_support: isSevereDisaster ? undefined : buildGovFacilitySearchSupport(userLocation, userLang, displayTo),
+    // 🚌 駅⇔コミュニティバス接続（足の悪いユーザーの駅までの足・駅からの足。重災害時は抑止）
+    community_bus_access: isSevereDisaster ? undefined : communityBusAccessOut,
+    auxiliary_info_suppressed: isSevereDisaster ? { reason: 'severe_disaster', note: auxiliarySuppressedNote } : undefined,
     privacy_note: privacyNote
   };
 
@@ -1192,9 +1263,19 @@ async function searchRouteInner(args, ctx = {}) {
            userLang === 'zh' ? "🚲 出发站附近的共享单车停靠点：" :
            "🚲 出発駅最寄りのシェアサイクルポート："),
       based_on: isUserLoc ? 'user_location' : 'origin_station',
-      stations: bikeShareInfo, total_nearby: bikeShareInfo.length, data_source: "docomo-cycle-tokyo GBFS + HELLOCYCLING GBFS (OpenStreet, CC BY 4.0)"
+      stations: bikeShareInfo, total_nearby: bikeShareInfo.length,
+      straight_line_distance_km: bikeAltDistanceKm ?? undefined,
+      estimated_cycling_minutes: (bikeAltDistanceKm !== null && bikeAltDistanceKm !== undefined)
+        ? Math.max(1, Math.round(bikeAltDistanceKm / 12 * 60)) : undefined,
+      caution: userLang === 'en'
+        ? 'Cycling depends on traffic, weather and your fitness. Follow traffic rules, ride only if you feel able, and check availability in the official app before use.'
+        : userLang === 'zh'
+          ? '骑行受路况、天气和体力影响。请遵守交通规则，量力而行，使用前在官方应用确认可用情况。'
+          : '自転車は道路事情・天候・体力に左右されます。交通ルールを守り、無理のない範囲で利用し、利用前に公式アプリで空き状況を確認してください。',
+      data_source: "docomo-cycle-tokyo GBFS + HELLOCYCLING GBFS (OpenStreet, CC BY 4.0)"
     };
   }
+  if (cyclingSuppressed) resultPayload.cycling_alternative_suppressed = cyclingSuppressed;
 
   // フェリー代替
   if (FERRY_PORT_MAP[fromName] || FERRY_PORT_MAP[toName]) {
@@ -1210,7 +1291,7 @@ async function searchRouteInner(args, ctx = {}) {
 
   // 🚉 目的地（降車駅）周辺のバス停を案内する。降車後の移動手段として、コミュニティ
   // バスや振替輸送の有無に関わらず表示する。
-  if (toName) {
+  if (toName && !isSevereDisaster) {
     const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(toName + '駅 バス停')}`;
     resultPayload.station_bus_stops = {
       note: userLang === 'en' ? "🚉 [Bus Stops Near Your Destination]" :
@@ -1253,7 +1334,7 @@ async function searchRouteInner(args, ctx = {}) {
               userLang === 'zh' ? (effectiveTrainSuspended ? "检测到铁路线路暂停运营" : "检测到特别预警级重大灾害") :
               (effectiveTrainSuspended ? "鉄道路線の運行不能を検知" : "特別警報級の重大災害を検知"),
       detail: delayMessage,
-      note: (MULTILINGUAL_ADVICE[effectiveAdviceKey] && (MULTILINGUAL_ADVICE[effectiveAdviceKey][userLang] || MULTILINGUAL_ADVICE[effectiveAdviceKey].ja)) || MULTILINGUAL_ADVICE.emergency[userLang] || MULTILINGUAL_ADVICE.emergency.ja,
+      note: finalAiAdvice,
       evacuation_search: isDisasterEvacuationCase ? {
         type: 'external_search_only',
         link: EMERGENCY_EVACUATION_SEARCH_URL,

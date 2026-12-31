@@ -274,6 +274,10 @@ export function buildDisplayText(payload, lang) {
   }
 
   // ④ 運転見合わせ中の代替手段（シェアサイクル・振替輸送）・見合わせ路線
+  if (payload.cycling_alternative_suppressed?.note) {
+    add(`🚲 ${payload.cycling_alternative_suppressed.note}`);
+    lines.push('');
+  }
   if (payload.cycling_alternative) {
     const c = payload.cycling_alternative;
     if (c.note) add(c.note);
@@ -438,6 +442,12 @@ export function buildDisplayText(payload, lang) {
       }
     }
     if (db.caution) add(db.caution);
+    lines.push('');
+  }
+
+  // 重災害時の補助情報抑止の明示（#148）
+  if (payload.auxiliary_info_suppressed?.note) {
+    add(`⚠️ ${payload.auxiliary_info_suppressed.note}`);
     lines.push('');
   }
 
