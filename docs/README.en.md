@@ -38,7 +38,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.62.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.62.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.63.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.63.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -533,6 +533,24 @@ Check route from Asakusa to Shibuya -test earthquake
 | `fallen_tree` | `倒木` | `倒木` / `树木倒伏` | Service suspended due to fallen trees from strong winds |
 | `service_suspension` | `運転見合わせ` / `運休` | `暂停运行` / `停运` | Train service suspension |
 | `resumed` / `service_resumed` | `再開` / `復旧` | `恢复运行` / `恢复运营` | Services resumed (residual delays may remain) |
+| `derailment` | `脱線事故` / `脱線` | `脱轨` / `脱轨事故` | Train derailment service suspension / turn-back operation |
+
+### Specifying the incident line and section (derailment, etc.)
+
+Append `@<line>:<from>-<to>` to the disruption type (one token without spaces), e.g. `-test derailment@Ginza:Ginza~Akasaka-mitsuke`.
+
+| Input | Behavior |
+|:---|:---|
+| `derailment` | Line and section unspecified: no alternative route is calculated, and the reason is shown in the body and `simulated_incident.assumption` |
+| `derailment` with a line shorthand (e.g. `銀座線で脱線事故`) | Resolves the line shorthand (銀座線 → Tokyo Metro Ginza Line). The section is unspecified, so the whole line is assumed suspended and stated explicitly |
+| `脱線事故@銀座線:銀座-赤坂見附` | Suspends the given section (Ginza–Akasaka-mitsuke) and assumes turn-back operation on the remaining sections (Asakusa–Ginza / Akasaka-mitsuke–Shibuya) |
+
+- Line names accept official names, shorthands (`銀座線`, `山手線`) and English/Chinese display names (`Ginza`). Ambiguous hints return candidates.
+- Section separators: `-`, `〜`, `~`, `から`. English station names work too (`Ginza~Akasaka-mitsuke`).
+- The incident location is returned machine-readably in `simulated_incident` (`line`, `section`, `section_specified`, `assumption`).
+- Disruption types that assume service continues (delay, heatstroke, resumed, etc.) return the normal route without applying a suspension.
+- The body begins with a simulation notice (ja/en/zh).
+- `suspended_lines` is kept for compatibility and lists all disrupted lines (full and partial). Use `full_suspended_lines` and `partially_suspended_lines` to distinguish full-line suspensions from section-limited suspensions and turn-back operations.
 
 ---
 

@@ -173,6 +173,53 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
   };
 }
 
+export function buildEarthquakeDisplayText(payload, lang = 'ja') {
+  const L = lang || 'ja';
+  const lines = [];
+  const add = (s) => { if (s !== undefined && s !== null && String(s).trim() !== '') lines.push(String(s).trim()); };
+  // 模擬実行であることの明示（この応答は -test の地震シミュレーションから生成される）
+  if (payload.test_mode) {
+    add(L === 'en' ? '🧪 [Simulation] This is a -test simulation result. It is not real service information.'
+      : L === 'zh' ? '🧪 【模拟】这是 -test 模拟结果，并非实际运行信息。'
+      : '🧪 シミュレーション（-test）による模擬結果です。実際の運行情報ではありません。');
+    lines.push('');
+  }
+  const safety = payload.transport_safety || {};
+  if (safety.title) add(safety.title);
+  if (safety.action) add(safety.action);
+  for (const g of (safety.guidance || [])) add(`・${g}`);
+  lines.push('');
+  if (payload.message) add(payload.message);
+  const gs = payload.ground_emergency_shelters;
+  if (gs) {
+    if (gs.data_available && Array.isArray(gs.candidates) && gs.candidates.length) {
+      add(L === 'en' ? `🏠 Designated emergency shelter candidates near ${gs.municipality} (GSI data, nearest first)`
+        : L === 'zh' ? `🏠 ${gs.municipality}附近的指定紧急避难场所候选（国土地理院数据・按距离排序）`
+        : `🏠 ${gs.municipality}の指定緊急避難場所候補（国土地理院データ・近い順）`);
+      for (const c of gs.candidates) {
+        const d = typeof c.distance_m === 'number'
+          ? (L === 'en' ? `, approx. ${c.distance_m} m` : L === 'zh' ? `，约${c.distance_m}米` : `・直線約${c.distance_m}m`)
+          : '';
+        add(`・${c.name || ''}${d}`);
+      }
+    } else {
+      add(L === 'en' ? '⚠️ Shelter candidates could not be retrieved from GSI data. Use the shelter search link and local-authority information.'
+        : L === 'zh' ? '⚠️ 无法从国土地理院数据获取避难场所候选。请使用避难场所搜索链接及当地政府信息。'
+        : '⚠️ 国土地理院データから避難場所候補を取得できませんでした。避難場所検索リンクと自治体の公式情報を確認してください。');
+    }
+    if (gs.disclaimer) add(gs.disclaimer);
+    lines.push('');
+  }
+  const ev = payload.emergency_evacuation_search;
+  if (ev) {
+    if (ev.label && ev.link) add(`[${ev.label}](${ev.link})`);
+    if (ev.disclaimer) add(ev.disclaimer);
+    lines.push('');
+  }
+  if (typeof payload.ai_transit_advice === 'string' && payload.ai_transit_advice) add(payload.ai_transit_advice);
+  return lines.join('\n');
+}
+
 export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', context = {}) {
   const safety = buildEarthquakeTransportSafety(transport, userLang);
   const mode = transport === 'water' ? 'water' : 'ground';
@@ -185,7 +232,7 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
   const groundShelters = mode === 'ground'
     ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang)
     : null;
-  return jsonResponse({
+  const payload = {
     // 安全フィールドが context により上書きされないよう、context を先に展開する
     ...context,
     status: 'EMERGENCY_MODE_ACTIVE',
@@ -213,5 +260,6 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
     ai_transit_advice: MULTILINGUAL_ADVICE.earthquake[userLang] || MULTILINGUAL_ADVICE.earthquake.ja,
     test_mode: true,
     simulated_failure_type: 'earthquake'
-  });
+  };
+  return jsonResponse(payload, { displayText: buildEarthquakeDisplayText(payload, userLang) });
 }

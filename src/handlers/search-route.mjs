@@ -19,6 +19,10 @@ import {
   segmentHitsBlockedEdges,
   segmentUsesTurnbackSection,
 } from '../lib/train-status.mjs';
+import {
+  parseSimulatedFailureSpec, resolveLineByHint, findLinesMentionedInText,
+  resolveSectionOnLine, buildSectionDisruption,
+} from '../lib/simulated-incident.mjs';
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { haversineDistance, haversineM, roundCoord, directionsUrl, evaluateLocationQuality } from '../lib/geo.mjs';
 import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
@@ -228,6 +232,8 @@ async function searchRouteInner(args, ctx = {}) {
   const parsedArgs = parseTestMode({ from: args.from, to: args.to, '-test': args['-test'], test: args.test, test_mode: args.test_mode });
   let fromInput = parsedArgs.from, toInput = parsedArgs.to;
   let simulatedFailure = parsedArgs.simulatedFailure;
+  // #147: 種別@路線[:区間] の発生場所指定を分解する
+  const simSpec = simulatedFailure ? parseSimulatedFailureSpec(simulatedFailure) : null;
 
   // 座標入力（#143 / #144）: from_location / user_location / to_location / to_name
   const parsedUserLoc = parseCoordLocation(args.user_location);
@@ -276,7 +282,7 @@ async function searchRouteInner(args, ctx = {}) {
     : undefined;
 
   // 地震時は鉄道・トラム・バス等の通常経路を提示せず、安全確保を優先する。
-  if (simulatedFailure && detectFailureType(simulatedFailure, userLang)?.adviceKey === 'earthquake') {
+  if (simulatedFailure && detectFailureType(simSpec.failureSpec, userLang)?.adviceKey === 'earthquake') {
     return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromInput || toNameLabel, to: toInput || toNameLabel });
   }
 
@@ -320,7 +326,9 @@ async function searchRouteInner(args, ctx = {}) {
   let isRainy = false, isSevereWeather = false, isSevereWind = false, weatherText = "未取得", isTrainSuspended = false, delayMessage = "";
   let busTransferDetected = false, busTransferDetail = "", isHot = false;
   let failureType = null, failureAdviceKey = null; // -test で指定された障害種別
+  let simulatedFc = null;
   let simulatedLine = null;
+  let simulatedIncidentState = null;
   const suspendedLineNames = new Set(); // 全線封鎖する路線名
   const disruptedLineNames = new Set(); // 全線・区間・折り返しを含む全障害路線名
   const blockedEdges = new Set();       // 区間運休・折り返し区間外の駅間エッジ封鎖
@@ -330,7 +338,10 @@ async function searchRouteInner(args, ctx = {}) {
     if (!lineName) return;
     disruptedLineNames.add(lineName);
     const stations = RAILWAY_LINES[lineName];
-    const parsed = parseLineDisruption(lineName, text, stations, { isCircular: CIRCULAR_LINES.has(lineName) });
+    // #147: 区間指定から組み立てた障害オブジェクトを直接受け取ることもある
+    const parsed = (text && typeof text === 'object')
+      ? text
+      : parseLineDisruption(lineName, text, stations, { isCircular: CIRCULAR_LINES.has(lineName) });
     const prev = lineDisruptions.get(lineName);
     if (!prev) {
       lineDisruptions.set(lineName, parsed);
@@ -362,9 +373,10 @@ async function searchRouteInner(args, ctx = {}) {
     for (const e of cur.blockedEdges) blockedEdges.add(e);
   };
 
-  // -test シミュレーション
+  // -test シミュレーション（#147: 種別@路線[:区間] の発生場所指定に対応）
   if (simulatedFailure) {
-    const fc = detectFailureType(simulatedFailure, userLang);
+    const fc = detectFailureType(simSpec.failureSpec, userLang);
+    simulatedFc = fc;
     // 注意: userLang は初期化部で fromInput の駅名言語に基づき決定済み。
     // ja/zh 共通キーワード（地震等）でも駅名の言語を優先するため、ここでは上書きしない。
     isRainy = fc.isRainy || false; isSevereWeather = fc.isSevereWeather || false;
@@ -372,8 +384,47 @@ async function searchRouteInner(args, ctx = {}) {
     weatherText = fc.weatherText || (userLang === 'en' ? "Disruption detected" : userLang === 'zh' ? "检测到交通故障" : "障害検知");
     delayMessage = "🚨 " + (fc.delayMessage || (userLang === 'en' ? "Simulated disruption" : userLang === 'zh' ? "模拟交通故障" : "シミュレーション障害"));
     failureType = simulatedFailure; failureAdviceKey = fc.adviceKey || null;
-    simulatedLine = Object.keys(RAILWAY_LINES).find(line => simulatedFailure.includes(line)) || null;
-    if (simulatedLine) registerLineDisruption(simulatedLine, simulatedFailure);
+    // 路線の解決: 明示指定（@路線）または本文中の正式名・略称から特定する
+    const lineRes = simSpec.lineHint
+      ? resolveLineByHint(simSpec.lineHint)
+      : findLinesMentionedInText(simSpec.failureSpec);
+    if (lineRes.ambiguous) {
+      const cands = lineRes.candidates.map(l => getDisplayLineName(l, userLang));
+      const promptMsg = userLang === 'en'
+        ? `Multiple lines match "${simSpec.lineHint || simSpec.failureSpec}". Please choose one: ${cands.join(' / ')}`
+        : userLang === 'zh'
+          ? `“${simSpec.lineHint || simSpec.failureSpec}”匹配到多条线路。请选择其一：${cands.join(' / ')}`
+          : `「${simSpec.lineHint || simSpec.failureSpec}」に一致する路線が複数あります。どれかを選択してください：${cands.join(' / ')}`;
+      return jsonResponse(buildErrorResponse('AMBIGUOUS_LINE', promptMsg, {
+        userLang, from: fromInput, to: toInput,
+        disambiguation: {
+          hint_type: 'line',
+          input: simSpec.lineHint || simSpec.failureSpec,
+          candidates: cands,
+          candidates_raw: lineRes.candidates,
+          message: promptMsg
+        }
+      }));
+    }
+    simulatedLine = lineRes.line || null;
+    if (simulatedLine) {
+      if (simSpec.sectionSpec) {
+        const sec = resolveSectionOnLine(simulatedLine, simSpec.sectionSpec);
+        if (!sec.ok) {
+          const lineDisp = getDisplayLineName(simulatedLine, userLang);
+          const msg = userLang === 'en'
+            ? `The section "${simSpec.sectionSpec}" could not be interpreted on ${lineDisp}. Specify stations on the line as "A-B".`
+            : userLang === 'zh'
+              ? `无法在${lineDisp}上解析区间“${simSpec.sectionSpec}”。请用“A-B”格式指定该线路的车站。`
+              : `区間指定「${simSpec.sectionSpec}」を${lineDisp}の駅として解釈できませんでした。「A-B」形式で路線上の駅名を指定してください。`;
+          return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, from: fromInput, to: toInput }));
+        }
+        registerLineDisruption(simulatedLine, buildSectionDisruption(simulatedLine, sec.fromIdx, sec.toIdx));
+        simulatedIncidentState = { section_specified: true };
+      } else {
+        registerLineDisruption(simulatedLine, simSpec.failureSpec);
+      }
+    }
   }
 
   // 通常API（並列実行＋統一キャッシュ）
@@ -576,7 +627,7 @@ async function searchRouteInner(args, ctx = {}) {
   const hasBlockingConstraints = suspendedLineNames.size > 0 || blockedEdges.size > 0;
   const routeBlockOpts = { blockedLines: suspendedLineNames, blockedEdges };
 
-  if (simulatedFailure && !simulatedLine) {
+  if (simulatedFailure && !simulatedLine && !(simulatedFc && simulatedFc.isTrainSuspended === false)) {
     routeResult = { error: 'TEST_MODE' };
   } else if (hasCoordMode) {
     const origList = originIsCoord ? originCoordCands : [{ name: fromName, lat: null, lon: null, distance_m: 0 }];
@@ -1001,6 +1052,63 @@ async function searchRouteInner(args, ctx = {}) {
     }
   }
 
+  // #146: 全線運休と一部区間運休・折り返し運転を区別する（suspended_lines は互換のため全障害路線を残す）
+  const disruptedRaw = (disruptionAffectsRoute && disruptedLineNames.size) ? [...disruptedLineNames] : [];
+  const fullSuspendedRaw = disruptedRaw.filter(line => lineDisruptions.get(line)?.fullLineSuspended);
+  const partialSuspendedRaw = disruptedRaw.filter(line => { const d = lineDisruptions.get(line); return d && !d.fullLineSuspended; });
+  const fullSuspendedOut = fullSuspendedRaw.map(line => getDisplayLineName(line, userLang));
+  const partialSuspendedOut = partialSuspendedRaw.map(line => getDisplayLineName(line, userLang));
+
+  // #147: 構造化出力に模擬事故の発生場所と既定の仮定を明示する
+  let simulatedIncidentOut = undefined;
+  if (simulatedFailure) {
+    const ld = simulatedLine ? lineDisruptions.get(simulatedLine) : null;
+    const sec0 = ld?.suspendedSections?.[0] || null;
+    const tb0 = ld?.turnbackSections?.[0] || null;
+    const locationSpecified = !!(ld && (ld.suspendedSections.length || ld.turnbackSections.length));
+    const lineDisp = simulatedLine ? getDisplayLineName(simulatedLine, userLang) : null;
+    const serviceContinues = !!(simulatedFc && simulatedFc.isTrainSuspended === false && !simulatedLine);
+    const assumption = serviceContinues
+      ? 'service_continues'
+      : !simulatedLine
+        ? 'no_route_calculated'
+        : locationSpecified ? 'location_specified' : 'full_line_suspended';
+    const assumptionNote = assumption === 'service_continues'
+      ? (userLang === 'en'
+        ? 'This disruption type assumes service continues, so the normal route is calculated. No suspension from this disruption is applied.'
+        : userLang === 'zh'
+          ? '该障碍类型假设运行继续，因此计算正常路线，不反映该障碍导致的停运。'
+          : '運転継続が前提の種別のため、通常経路を算出しています（この障害による運休は反映していません）。')
+      : assumption === 'no_route_calculated'
+      ? (userLang === 'en'
+        ? 'The incident line and section were not specified, so no alternative route was calculated. This simulation does not reflect live service information.'
+        : userLang === 'zh'
+          ? '未指定事故线路和区间，因此未计算替代路线。本模拟未反映实际运行信息。'
+          : '発生路線・区間が未指定のため、代替経路は算出していません。この結果は実際の運行情報を反映していません。')
+      : assumption === 'full_line_suspended'
+        ? (userLang === 'en'
+          ? `The incident section was not specified, so the entire ${lineDisp} line is assumed suspended. To specify a section, write "-test <type>@<line>:<from>-<to>".`
+          : userLang === 'zh'
+            ? `未指定事故区间，因此假设${lineDisp}全线停运。如需指定区间，请写成“-test <类型>@<线路>:<起点>-<终点>”。`
+            : `発生区間が未指定のため、${lineDisp}の全線運休と仮定しています。区間を指定するには「-test 障害種別@路線名:起点駅-終点駅」と書きます。`)
+        : null;
+    const pickSec = sec0 || (assumption === 'location_specified' ? tb0 : null);
+    simulatedIncidentOut = {
+      failure_type: simulatedFc?.adviceKey || 'unknown',
+      failure_text: simSpec.failureSpec,
+      line: lineDisp,
+      line_raw: simulatedLine || null,
+      line_specified: !!simulatedLine,
+      section_specified: locationSpecified,
+      section: pickSec ? {
+        from: getDisplayStationName(pickSec.from, userLang),
+        to: getDisplayStationName(pickSec.to, userLang),
+      } : null,
+      assumption,
+      assumption_note: assumptionNote || undefined,
+    };
+  }
+
   const resultPayload = {
     status: simulatedFailure ? (effectiveEmergencyActive ? "EMERGENCY_MODE_ACTIVE" : "TEST_MODE") : (effectiveEmergencyActive ? "EMERGENCY_MODE_ACTIVE" : "SUCCESS"),
     from: displayFrom, to: displayTo, mode: simulatedFailure ? "TEST_MODE" : "LIVE",
@@ -1018,9 +1126,12 @@ async function searchRouteInner(args, ctx = {}) {
     // LLM向けの留意（実ルートの直後に配置）
     ai_transit_advice: effectiveAiAdvice,
     route_operational: routeOperational && (!effectiveTrainSuspended || disruptedLineNames.size > 0),
-    suspended_lines: (disruptionAffectsRoute && disruptedLineNames.size)
-      ? [...disruptedLineNames].map(line => getDisplayLineName(line, userLang))
-      : undefined,
+    // #146: suspended_lines は互換のため全障害路線（全線＋一部）を残し、内訳を別フィールドで示す
+    suspended_lines: disruptedRaw.length ? disruptedRaw.map(line => getDisplayLineName(line, userLang)) : undefined,
+    full_suspended_lines: disruptedRaw.length ? fullSuspendedOut : undefined,
+    partially_suspended_lines: disruptedRaw.length ? partialSuspendedOut : undefined,
+    // #147: 模擬事故の発生場所（路線・区間）と既定の仮定
+    simulated_incident: simulatedIncidentOut,
     suspended_sections: suspendedSectionsOut.length ? suspendedSectionsOut : undefined,
     turnback_operations: turnbackOperationsOut.length ? turnbackOperationsOut : undefined,
     turnback_transfer_notes: (disruptionAffectsRoute && turnbackTransferNotes.length) ? turnbackTransferNotes : undefined,

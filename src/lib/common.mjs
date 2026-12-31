@@ -70,6 +70,12 @@ export function buildErrorResponse(errorType, errorMessage, details = {}) {
         en: ["Multiple stations matched, so the search was paused.", "Please pick the correct station from the candidates and retry."],
         zh: ["匹配到多个车站，已暂停搜索。", "请从候补中选择正确的车站后重试。"] },
       suggestionKey: "AMBIGUOUS_STATION" },
+    AMBIGUOUS_LINE: { httpCode: 300, retryable: false,
+      suggestions: {
+        ja: ["一致する路線が複数あるため、検索を中断しました。", "提示された候補から正しい路線を選択して再度お試しください。"],
+        en: ["Multiple lines matched, so the search was paused.", "Please pick the correct line from the candidates and retry."],
+        zh: ["匹配到多条线路，已暂停搜索。", "请从候补中选择正确的线路后重试。"] },
+      suggestionKey: "AMBIGUOUS_LINE" },
     AMBIGUOUS_BUS_STOP: { httpCode: 300, retryable: false,
       suggestions: {
         ja: ["一致するバス停が複数あるため、検索を中断しました。", "提示された候補から正しいバス停を選択して再度お試しください。"],

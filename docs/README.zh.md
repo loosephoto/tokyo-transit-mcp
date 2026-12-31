@@ -38,7 +38,7 @@
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.62.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.62.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.63.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.63.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -532,6 +532,24 @@ Check route from Asakusa to Shibuya -test typhoon
 | `倒木` / `树木倒伏` | `fallen_tree` | `倒木` | 因强风倒木・暂停运行 |
 | `暂停运行` / `停运` | `service_suspension` | `運転見合わせ` / `運休` | 列车暂停运行 |
 | `恢复运行` / `恢复运营` | `service_resumed` | `再開` / `復旧` | 已恢复运行（可能仍有残余晚点） |
+| `脱轨` / `脱轨事故` | `derailment` | `脱線事故` / `脱線` | 列车脱轨事故导致暂停运营・折返运行 |
+
+### 指定事故线路与区间（脱轨等）
+
+在 `-test` 后写成 `故障类型@线路名:起点站-终点站`（中间不留空格的单个词）即可指定事故线路和区间。
+
+| 写法 | 行为 |
+|:---|:---|
+| `脱轨` | 未指定线路和区间：不计算替代路线，原因显示在正文和 `simulated_incident.assumption` 中 |
+| 带线路简称的写法（例：`銀座線で脱線事故`） | 解析线路简称（銀座線 → 东京地铁银座线）。区间未指定，因此假设全线停运并明确说明 |
+| `脱轨@银座线:银座-赤坂见附` | 停运指定区间（银座〜赤坂见附），其余区间（浅草〜银座 / 赤坂见附〜涩谷）假设折返运行 |
+
+- 线路名支持正式名称、简称（`銀座線`、`山手線`）以及英中文显示名（`Ginza` 等）。匹配到多条时会返回候选。
+- 区间分隔符可使用 `-`、`〜`、`~`、`から`，英文站名（`Ginza~Akasaka-mitsuke`）也可使用。
+- 事故地点以机器可读形式返回在 `simulated_incident`（`line`、`section`、`section_specified`、`assumption`）中。
+- 延误、中暑、恢复运行等假设运营继续的类型不反映停运，返回正常路线。
+- 正文开头会显示模拟声明（ja/en/zh）。
+- `suspended_lines` 为兼容而保留，包含全部受阻线路（全线＋部分）。全线停运用 `full_suspended_lines`、部分区间停运・折返用 `partially_suspended_lines` 区分。
 
 ---
 

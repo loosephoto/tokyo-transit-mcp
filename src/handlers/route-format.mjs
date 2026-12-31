@@ -121,6 +121,18 @@ export function buildDisplayText(payload, lang) {
   const lines = [];
   const add = (s) => { if (s !== undefined && s !== null && String(s).trim() !== '') lines.push(String(s).trim()); };
 
+  // 0. 模擬結果であることの明示（#148: 本文冒頭。実在しない緊急事態を本物として伝えない）
+  if (payload.test_mode) {
+    add(L === 'en' ? '🧪 [Simulation] This is a -test simulation result. It is not real service information.'
+      : L === 'zh' ? '🧪 【模拟】这是 -test 模拟结果，并非实际运行信息。'
+      : '🧪 シミュレーション（-test）による模擬結果です。実際の運行情報ではありません。');
+    lines.push('');
+    if (payload.simulated_incident?.assumption_note) {
+      add(`⚠️ ${payload.simulated_incident.assumption_note}`);
+      lines.push('');
+    }
+  }
+
   // ① 経路本体（実ルートを最優先表示）
   const jaSta = (n) => (/[（(]/.test(String(n || '')) || String(n || '').endsWith('駅')) ? String(n) : `${n}駅`;
   if (payload.origin_walk?.directions_url) {
@@ -234,7 +246,7 @@ export function buildDisplayText(payload, lang) {
       : '⚠️ 縮退モード：一部のリアルタイムAPI情報を取得できませんでした。');
     lines.push('');
   }
-  if (payload.route_operational === false) {
+  if (payload.route_operational === false && Array.isArray(payload.routes) && payload.routes.length) {
     add(L === 'en' ? '⚠️ Notice: this route may include suspended or disrupted lines.'
       : L === 'zh' ? '⚠️ 注意：此路线可能包含停运或受影响的线路。'
       : '⚠️ 注意：この経路には運転見合わせ・障害路線が含まれる可能性があります。');
@@ -309,11 +321,32 @@ export function buildDisplayText(payload, lang) {
       : `⛔ 運転見合わせ区間：${items.join('、')}`);
     lines.push('');
   }
-  if (payload.suspended_lines && payload.suspended_lines.length) {
-    add(L === 'en' ? `⛔ Suspended lines: ${payload.suspended_lines.join(', ')}`
-      : L === 'zh' ? `⛔ 停运线路：${payload.suspended_lines.join('、')}`
-      : `⛔ 運転見合わせ路線：${payload.suspended_lines.join('、')}`);
+  // #146: 全線運休と一部区間運休を区別する。旧ペイロード（内訳フィールドなし）は従来どおり suspended_lines を全線として表示。
+  const hasSuspendedSplit = Array.isArray(payload.full_suspended_lines) || Array.isArray(payload.partially_suspended_lines);
+  const fullSuspendedLines = hasSuspendedSplit ? (payload.full_suspended_lines || []) : (payload.suspended_lines || []);
+  if (fullSuspendedLines.length) {
+    add(L === 'en' ? `⛔ Suspended lines: ${fullSuspendedLines.join(', ')}`
+      : L === 'zh' ? `⛔ 停运线路：${fullSuspendedLines.join('、')}`
+      : `⛔ 運転見合わせ路線：${fullSuspendedLines.join('、')}`);
     lines.push('');
+  }
+  if (Array.isArray(payload.partially_suspended_lines) && payload.partially_suspended_lines.length) {
+    const rangeByLine = new Map();
+    for (const ss of (payload.suspended_sections || [])) {
+      if (ss && ss.line) {
+        rangeByLine.set(ss.line, (ss.sections || []).map(s => `${s.from}〜${s.to}`).join(' / '));
+      }
+    }
+    // 区間運休のある路線だけ「一部区間」として表示（折り返し運転のみの路線は下の折り返し区間行で示す）
+    const partialItems = payload.partially_suspended_lines
+      .filter(nm => rangeByLine.has(nm))
+      .map(nm => `${nm}（${rangeByLine.get(nm)}）`);
+    if (partialItems.length) {
+      add(L === 'en' ? `⛔ Partially suspended lines (section-limited): ${partialItems.join(', ')}`
+        : L === 'zh' ? `⛔ 部分区间停运线路：${partialItems.join('、')}`
+        : `⛔ 一部区間運転見合わせ路線：${partialItems.join('、')}`);
+      lines.push('');
+    }
   }
   if (Array.isArray(payload.other_disrupted_lines) && payload.other_disrupted_lines.length) {
     add(L === 'en' ? `ℹ️ Other disrupted lines (not affecting this route): ${payload.other_disrupted_lines.join(', ')}`

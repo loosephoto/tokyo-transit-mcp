@@ -228,4 +228,4 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
-過去の変更履歴は [CHANGELOG.md](./CHANGELOG.md) および [GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases) を参照してください（最新: v2.62.0）。
+過去の変更履歴は [CHANGELOG.md](./CHANGELOG.md) および [GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases) を参照してください（最新: v2.63.0）。
