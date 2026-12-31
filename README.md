@@ -55,7 +55,7 @@
 - **サーキットブレイカー** — 3回連続失敗で60秒クールダウン（段階的に延長）
 - **統一キャッシュ管理** — API負荷を最大80%削減（最長24時間キャッシュ）
 - **デグレードモード** — API障害時も部分稼働を継続
-- **荒天時安全ロジック** — 台風・浸水時は自転車案内を自動非表示
+- **荒天・重災害時の安全ロジック** — 台風・浸水／豪雨・火災・津波・特別警報時は移動を促す補助情報（周辺バス停・公的機関検索・外部乗換検索リンク・シェアサイクル等）を抑止し、自転車代替は直線5km超・高温時も表示しない
 - **LLMフレンドリーJSON** — 全エラーを、AIが状況・再試行可否・次の選択肢を解釈しやすい構造化データで出力
 
 - **Markdown＋JSONの二段出力** — 応答本文はそのまま読める Markdown（表・箇条書き・リンク）で返し、機械向けの完全な JSON は 2 ブロック目と `structuredContent` に残す（`TOKYO_TRANSIT_TEXT_FORMAT=json|markdown|both` で切替、既定 both）
@@ -65,7 +65,7 @@
 >
 > 地震時は通常の経路・航路を「利用可能」として提示せず、安全確保を優先します。鉄道・トラム・バス・AGT・モノレールでは運転見合わせを前提に、落下物・架線・ホーム端から離れ、係員・自治体の指示を待つよう案内します。フェリー・水上バスでは乗船・水路移動を中止し、乗船前は岸辺・桟橋・水面から離れて指定避難場所または高台へ避難するよう案内します。乗船中は自己判断で下船・入水せず、船長・乗組員の指示に従うよう案内します。
 >
-> 地上交通で地震が発生した場合は、`ground_emergency_shelters` に国土地理院の自治体別GeoJSONから抽出した**地震対応の指定緊急避難場所候補**を、出発駅からの直線距離順で最大5件表示します。施設名・住所・共通ID・座標・距離を返します。避難場所候補や地図リンクは、最寄りの避難先・開設状況・安全な避難経路を確定するものではないため、必ず自治体・気象庁等の公式避難情報と現場の指示を確認してください。降雪・通常の運行障害では避難場所検索を表示せず、凍結時の転倒リスクを考慮してシェアサイクル代替も表示しません。
+> 地上交通で地震が発生した場合の `ground_emergency_shelters` は、国土地理院の自治体別GeoJSONから抽出した**地震対応の指定緊急避難場所候補**（出発駅からの直線距離順で最大5件、施設名・住所・共通ID・座標・距離）を返す設計です。避難場所候補や地図リンクは、最寄りの避難先・開設状況・安全な避難経路を確定するものではないため、必ず自治体・気象庁等の公式避難情報と現場の指示を確認してください。候補を取得できない場合（対象外地点・上流データ取得失敗）は `data_available: false` と `reason`・`note`（失敗理由）を返します。`-test 地震` のシミュレーションでは外部取得を行わないため候補は取得せず、`reason: "simulation_no_fetch"` と理由を本文に表示します。降雪・通常の運行障害では避難場所検索を表示せず、凍結時の転倒リスクを考慮してシェアサイクル代替も表示しません。
 
 ### 💬 自然言語で簡単検索
 
@@ -114,7 +114,7 @@
     How do I get from HND to Tokyo Skytree, including the last-mile option?
     ```
 
-駅・バス停・港・ランドマークの候補が複数ある場合は、誤った地点を推測せず候補を提示して選択を求めます。ランドマーク入力時は最寄り駅を案内し、到着地点周辺では通常時にレンタサイクル情報も表示します。荒天・降雪・凍結時は安全のため自転車案内を表示しません。
+駅・バス停・港・ランドマークの候補が複数ある場合は、誤った地点を推測せず候補を提示して選択を求めます。ランドマーク入力時は最寄り駅を案内し、到着地点周辺では通常時にレンタサイクル情報も表示します。荒天・降雪・凍結・高温時は安全のため自転車案内を表示せず、シェアサイクル代替は駅間の直線距離が5kmを超える場合も案内しません。
 
 > ⚠️ **ご注意**: 本サーバーは MCP クライアント（Claude Desktop / Hermes 等）上の LLM モデルを介して応答を表示します。モデルにより、検索結果や留意メモの**表示揺れ（表現の違い・省略の有無等）が若干発生する場合があります**。検索エンジン自体のJSON出力はモデルに依存せず一定ですが、最終的な文章化はモデルに左右されます。
 
@@ -237,6 +237,7 @@ search_route(from: "渋谷", to: "新宿")
 - `from` (string) — 出発駅名（または最寄り駅に変換可能な施設名・ランドマーク名）
 - `to` (string) — 到着駅名（または最寄り駅に変換可能な施設名・ランドマーク名）
 - `language` (string, 任意) — 応答言語の強制指定 ja / en / zh。省略時は駅名から自動判定しますが、ユーザーのクエリ言語に合わせて指定すると確実にその言語で応答します（例: 英語で質問したのに駅名が日本語の場合に language: "en" を渡すと英語で返答）
+- `user_location` (object, 任意) — 利用者の現在位置 `{ lat: number, lon: number }`。指定時は運転見合わせ時のシェアサイクル案内を現在地基準で表示（未指定時は出発駅基準）
 
 > [!TIP]
 > **施設名・ランドマークからも検索できます**
@@ -261,7 +262,6 @@ search_route(from: "涩谷", to: "代代木公园", language: "zh")
 
 > [!NOTE]
 > 到着駅周辺に文化・芸術施設がある場合、`destination_cultural_facilities` に施設名・カテゴリ・徒歩目安を表示します。美術館、博物館、劇場、伝統芸能、神社仏閣、科学館、水族館などを案内します。
-- `user_location` (object, 任意) — 利用者の現在位置 `{ lat: number, lon: number }`。指定時は運転見合わせ時のシェアサイクル案内を現在地基準で表示（未指定時は出発駅基準）
 
 **レスポンス例**:
 ```json
@@ -278,6 +278,8 @@ search_route(from: "涩谷", to: "代代木公园", language: "zh")
   "fare_available": true
 }
 ```
+
+> 運休・荒天時の表示や代替経路のフィールド（`full_suspended_lines` / `partially_suspended_lines` / `alternative_route` / `auxiliary_info_suppressed` など）は「運行情報・障害時の表示」セクションを参照してください。
 
 **テストモード**（障害シミュレーションの詳細は下記セクション参照）:
 ```
@@ -497,11 +499,12 @@ Find a route from Haneda Airport to Narita Airport.
 
 | 項目 | 読み方 |
 |---|---|
-| `status` | `SUCCESS`（成功）、`NO_DATA`（該当なし。エラーではない）、`ERROR`（失敗）、`CANCELLED`（キャンセル）、`EMERGENCY_MODE_ACTIVE`（地震等の緊急モード） |
-| `error_type` | 失敗の種類（例: `INVALID_INPUT` / `API_TIMEOUT` / `CIRCUIT_BREAKER_OPEN` / `NETWORK_ERROR` / `RATE_LIMIT_BUDGET_EXCEEDED` / `STATION_NOT_FOUND` / `AMBIGUOUS_STATION` / `NO_ROUTE`） |
+| `status` | `SUCCESS`（成功）、`NO_DATA`（該当なし。エラーではない）、`ERROR`（失敗）、`CANCELLED`（キャンセル）、`EMERGENCY_MODE_ACTIVE`（地震等の緊急モード）、`TEST_MODE`（`-test` の模擬実行） |
+| `error_type` | 失敗の種類（例: `INVALID_INPUT` / `API_TIMEOUT` / `CIRCUIT_BREAKER_OPEN` / `NETWORK_ERROR` / `RATE_LIMIT_BUDGET_EXCEEDED` / `STATION_NOT_FOUND` / `AMBIGUOUS_STATION` / `AMBIGUOUS_BUS_STOP` / `AMBIGUOUS_LINE` / `NO_ROUTE`） |
 | `retryable` / `suggestions` / `fallback_url` | 再試行してよいか、次に試す案内、代替の外部検索リンク |
 | `ai_transit_advice` | 天気・運行情報から作った **LLM 向けの留意メモ**（ja/zh は `【留意】`、en は `[Note]`）。完成した回答文ではありません |
 | `candidates` など | 駅名・バス停などが曖昧なときに返る候補。表示された表記をそのまま再入力すると選べます |
+| `full_suspended_lines` / `partially_suspended_lines` / `alternative_route` など | 運休の全線／一部の区別、重災害時の抑止、代替経路（徒歩含む）は「運行情報・障害時の表示」を参照 |
 
 `status` が `ERROR` のときは、本文の `suggestions` を確認するか、少し待って再試行してください。
 
@@ -529,6 +532,33 @@ Find a route from Haneda Airport to Narita Airport.
 | 地震・荒天でも通常の案内 | 地震時は安全優先の案内に切り替わり、自転車案内などを抑止します。避難先の確定は公式情報と現場の指示を確認してください |
 | フライト時刻が常に取れる | `FLIGHT_API_KEY` 設定時のみ。ODPT のリアルタイム便情報は運航日を持たないため、別日の指定には対応できません |
 | モデルの表示文が毎回同じ | 最終的な文章化は MCP クライアントの LLM が行うため、表現が揺れることがあります |
+
+---
+
+## 🚦 運行情報・障害時の表示
+
+運行情報・障害・荒天時は、利用できない経路や移動を促す補助情報を安全側に倒して表示します（`-test` シミュレーションでも同じ表示基準を使います）。
+
+### 全線運休と一部区間運休の区別（#146）
+
+- 本文は全線運休のみ「⛔ 運転見合わせ路線：<路線名>」と表示し、一部区間の運休は「⛔ 一部区間運転見合わせ路線：<路線名>（<区間>）」と区間付きで表示します。折り返し運転のみの路線は全線運休として表示しません（ja/en/zh）。
+- 構造化出力は `suspended_lines`（互換のため全障害路線）に加え、`full_suspended_lines`（全線運休）と `partially_suspended_lines`（一部区間・折り返し）を返します。区間は `suspended_sections` / `turnback_operations` にあります。
+
+### 重災害時の補助情報抑止（#148）
+
+- 台風・浸水／豪雨・火災・津波（地震は専用の安全応答）と気象庁の特別警報時は、地震時と同基準で移動を促す補助情報（コミュニティバス接続・駅周辺バス停・公的機関検索・外部乗換検索（Yahoo!乗換案内）リンク・文化施設・到着地レンタサイクル・シェアサイクル代替）を抑止し、`auxiliary_info_suppressed`（`reason: "severe_disaster"`, `note`）を返します。
+
+### シェアサイクル代替の適否（#148）
+
+- 出発駅と到着駅の直線距離が 5km を超える場合は案内せず、`cycling_alternative_suppressed`（`reason: "distance_too_far"`, `straight_line_distance_km`, `note`）を返します。
+- 案内する場合は `cycling_alternative` に `straight_line_distance_km`・`estimated_cycling_minutes`・`caution`（道路事情・天候・体力への注意）を添えます。高温（熱中症リスク）時は抑止します。
+
+### 代替経路がない場合の表示（#149・v2.65.0）
+
+運休・障害で運行可能な経路が見つからない場合（`route_operational: false`）、構造化出力の `routes` は互換のため残りますが `routes_are_reference_only: true` を付け、本文では「⚠️ 参考：運休区間を含む経路（現在利用できません）」と表示します（通常の「〜までの経路」見出しにはしません）。
+
+- 出発・到着駅の直線距離が 1.5km 以内なら、徒歩代替を `alternative_route`（`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`）で提示し、本文の冒頭側に距離・所要時間・注意書き付きで表示します。
+- 1.5km 超は `alternative_route: { available: false, reason: "walking_distance_too_far", note }`、重災害・特別警報時は `reason: "severe_disaster_suppression"`（徒歩代替を抑止）、座標不明等は `reason: "no_operational_route"` を返し、本文に「現在利用できる経路はありません」と表示します。
 
 ---
 
@@ -580,7 +610,7 @@ Check route from Asakusa to Shibuya -test typhoon
 - 本文冒頭にシミュレーションである旨を表示します（ja/en/zh）。
 - `suspended_lines` は従来との互換のため全障害路線（全線＋一部）を含みます。全線運休は `full_suspended_lines`、一部区間運休・折り返しは `partially_suspended_lines` で区別できます。
 
-### 模擬実行の扱いと安全上の抑止（#148）
+### 模擬実行の扱い（#148）
 
 - **外部APIを呼びません**: `-test` では ODPT・気象庁・GBFS・国土地理院への取得を行わず、`simulated_incident.external_api_called: false`（地震形式は `external_api_called: false`）を返します。避難場所候補は取得せず、その理由を `ground_emergency_shelters.reason` / `note` と本文に表示します。
 - **本文冒頭に模擬表示**: 全形式（地震を含む）で「🧪 シミュレーション（-test）による模擬結果です。実際の運行情報ではありません。」を ja/en/zh で出します。
@@ -593,17 +623,9 @@ Check route from Asakusa to Shibuya -test typhoon
 | `advisory` | 遅延・猛暑・熱中症・再開・ゲート/手荷物遅延・バス渋滞・フェリー欠航 | `TEST_MODE`。運転継続前提で通常経路＋留意を返す |
 | `unsupported` | 未対応の障害種別 | 影響を反映せず、未対応である旨と通常経路を返す |
 
-- **重災害時の補助情報抑止**: `emergency` のときは地震形式と同基準で、コミュニティバス接続・駅周辺バス停・公的機関検索・外部乗換検索（Yahoo!乗換案内）リンク・文化施設・到着地レンタサイクル・シェアサイクル代替を抑止し、`auxiliary_info_suppressed` に理由を返します。
-- **シェアサイクル代替の適否**: 直線距離が 5km を超える場合は案内せず `cycling_alternative_suppressed`（`reason: "distance_too_far"`）を返します。案内する場合は `straight_line_distance_km`・`estimated_cycling_minutes`・`caution`（道路事情・天候・体力への注意）を添え、高温（熱中症リスク）時は抑止します。
 - **未知種別・複合種別**: 未対応の種別は `unsupported_failure_type: true`（`severity_level: "unsupported"`）とし、根拠のない運休文を生成せず通常経路を返します。「台風と浸水」のような複合指定は `simulated_failure_types` に列挙し、両方の留意を併記します。
+- 重災害時の補助情報抑止とシェアサイクル代替の適否は、上記「運行情報・障害時の表示」セクションを参照（live の荒天・特別警報時も同じ基準）。
 - **留意メモの扱い**: `ai_transit_advice` は LLM 向けの【留意】メモです。本文にそのまま置かれるので、クライアントが言い換える場合も安全上の内容（避難・運転見合わせ・振替輸送等）を落とさないでください。
-
-### 代替経路がない場合の表示（#149・v2.65.0）
-
-運休・障害で運行可能な経路が見つからない場合（`route_operational: false`）、構造化出力の `routes` は互換のため残りますが `routes_are_reference_only: true` を付け、本文では「⚠️ 参考：運休区間を含む経路（現在利用できません）」と表示します（通常の「〜までの経路」見出しにはしません）。
-
-- 出発・到着駅の直線距離が 1.5km 以内なら、徒歩代替を `alternative_route`（`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`）で提示し、本文の冒頭側に距離・所要時間・注意書き付きで表示します。
-- 1.5km 超は `alternative_route: { available: false, reason: "walking_distance_too_far", note }`、重災害・特別警報時は `reason: "severe_disaster_suppression"`（徒歩代替を抑止）、座標不明等は `reason: "no_operational_route"` を返し、本文に「現在利用できる経路はありません」と表示します。
 
 ---
 
@@ -629,6 +651,13 @@ Check route from Asakusa to Shibuya -test typhoon
 | `NETWORK_ERROR` | 502 | ❌ |
 | `PARSE_ERROR` | 422 | ❌ |
 | `INVALID_INPUT` | 400 | ❌ |
+| `AMBIGUOUS_STATION` / `AMBIGUOUS_BUS_STOP` / `AMBIGUOUS_LINE` | 300 | ❌ |
+| `STATION_NOT_FOUND` | 404 | ❌ |
+| `NO_ROUTE` | 404 | ❌ |
+| `DATA_UNAVAILABLE` | 503 | ✅ |
+| `API_AUTH_ERROR` | 502 | ❌ |
+| `API_SERVER_ERROR` | 502 | ✅ |
+| `UNKNOWN_ERROR` | 500 | ❌ |
 
 ---
 

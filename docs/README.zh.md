@@ -55,7 +55,7 @@
 - **断路器** — 连续 3 次失败后冷却 60 秒（逐步延长）
 - **统一缓存管理** — 最多降低 80% API 负载（最长缓存 24 小时）
 - **降级模式** — API 故障时保持部分功能运行
-- **恶劣天气安全逻辑** — 台风或洪水时自动隐藏自行车指引
+- **恶劣天气・重大灾害安全逻辑** — 台风、积水/暴雨、火灾、海啸及特别警报时抑制促进出行的辅助信息（周边巴士站、公共机构搜索、外部换乘链接、共享单车等）；自行车替代在直线距离超过 5 公里及高温时也不提示
 - **LLM 友好 JSON** — 以便 AI 理解当前状况、是否可重试和下一步选择的结构化数据输出所有错误
 
 - **Markdown ＋ JSON 双输出** — 响应正文为可直接阅读的 Markdown（表格・列表・链接），机器可用的完整 JSON 保留在第二块与 `structuredContent` 中（`TOKYO_TRANSIT_TEXT_FORMAT=json|markdown|both`，默认 both）
@@ -65,7 +65,7 @@
 >
 > 地震时不会将常规路线或水路航线显示为可用，安全优先。对铁路、有轨电车、公交、AGT 和单轨电车，系统假定正在进行安全检查而暂停运行，并提示远离高空坠物、架空电线和站台边缘，等待工作人员和当地政府指示。对轮渡和水上巴士，系统提示停止登船和水路出行；登船前应远离岸边、码头和水面，前往指定避难场所或高处。乘船中请勿自行下船或进入水中，应遵从船长和船员指示。
 >
-> 当地面交通受地震影响时，`ground_emergency_shelters` 会从国土地理院的自治体 GeoJSON 中提取最多5个**适用于地震的指定紧急避难场所候选**，按距出发站的直线距离排序，并返回名称、地址、共通ID、坐标和距离。候选地点与地图链接并不代表已确认的最近安全目的地、开放状态或安全避难路线；请始终遵从当地政府、气象厅和现场工作人员的指示。降雪和一般运行故障不显示避难场所搜索；考虑到冰雪路面跌倒风险，降雪/结冰时也不显示共享单车替代方案。
+> 当地面交通受地震影响时，`ground_emergency_shelters` 旨在从国土地理院的自治体 GeoJSON 中提取最多5个**适用于地震的指定紧急避难场所候选**（名称、地址、共通ID、坐标和距离，按距出发站直线距离排序）。候选地点与地图链接并不代表已确认的最近安全目的地、开放状态或安全避难路线；请始终遵从当地政府、气象厅和现场工作人员的指示。无法获取候选时（超出覆盖范围或上游获取失败）会返回 `data_available: false` 以及 `reason` 和说明原因的 `note`。`-test 地震` 模拟不调用外部数据，因此不获取候选，返回 `reason: "simulation_no_fetch"` 并在正文显示原因。降雪和一般运行故障不显示避难场所搜索；考虑到冰雪路面跌倒风险，降雪/结冰时也不显示共享单车替代方案。
 
 ### 💬 自然语言轻松搜索
 
@@ -241,6 +241,8 @@ search_route(from: "Shibuya", to: "Yoyogi Park", language: "en")
   "fare_available": true
 }
 ```
+
+> 停运、恶劣天气时的显示及替代路线字段（`full_suspended_lines` / `partially_suspended_lines` / `alternative_route` / `auxiliary_info_suppressed` 等）请参阅「运行信息与故障时的显示」一节。
 
 **测试模式**（故障模拟详见下文）:
 ```
@@ -468,11 +470,12 @@ Find a route from Haneda Airport to Narita Airport.
 
 | 字段 | 解读方式 |
 |---|---|
-| `status` | `SUCCESS`（成功）、`NO_DATA`（无匹配结果，并非错误）、`ERROR`（失败）、`CANCELLED`（已取消）、`EMERGENCY_MODE_ACTIVE`（地震等紧急模式） |
-| `error_type` | 失败类型（例如 `INVALID_INPUT`、`API_TIMEOUT`、`CIRCUIT_BREAKER_OPEN`、`NETWORK_ERROR`、`RATE_LIMIT_BUDGET_EXCEEDED`、`STATION_NOT_FOUND`、`AMBIGUOUS_STATION`、`NO_ROUTE`） |
+| `status` | `SUCCESS`（成功）、`NO_DATA`（无匹配结果，并非错误）、`ERROR`（失败）、`CANCELLED`（已取消）、`EMERGENCY_MODE_ACTIVE`（地震等紧急模式）、`TEST_MODE`（`-test` 模拟执行） |
+| `error_type` | 失败类型（例如 `INVALID_INPUT`、`API_TIMEOUT`、`CIRCUIT_BREAKER_OPEN`、`NETWORK_ERROR`、`RATE_LIMIT_BUDGET_EXCEEDED`、`STATION_NOT_FOUND`、`AMBIGUOUS_STATION`、`AMBIGUOUS_BUS_STOP`、`AMBIGUOUS_LINE`、`NO_ROUTE`） |
 | `retryable` / `suggestions` / `fallback_url` | 是否可以重试、后续建议、备用外部搜索链接 |
 | `ai_transit_advice` | 根据天气和运行信息生成的 **面向 LLM 的留意提示**（ja/zh 以 `【留意】` 开头，en 以 `[Note]` 开头），不是面向用户的完整回答 |
 | `candidates` 等 | 车站或公交站不明确时返回的候选。按显示的名称原样重新输入即可选择 |
+| `full_suspended_lines`、`partially_suspended_lines`、`alternative_route` 等 | 全线/部分停运区分、重大灾害时的抑制、替代路线（含步行）见「运行信息与故障时的显示」 |
 
 当 `status` 为 `ERROR` 时，请查看正文中的 `suggestions`，或稍等片刻后重试。
 
@@ -500,6 +503,33 @@ Find a route from Haneda Airport to Narita Airport.
 | 地震或恶劣天气时仍给出通常指引 | 地震时切换为安全优先的指引，并抑制自行车引导等。避难地点请以官方信息和现场指示为准 |
 | 随时都能获取航班时刻 | 仅在设置 `FLIGHT_API_KEY` 时可用。ODPT 的实时航班信息不包含运行日期，无法指定其他日期 |
 | 模型每次显示的文字都相同 | 最终文字由 MCP 客户端的 LLM 生成，表述可能略有差异 |
+
+---
+
+## 🚦 运行信息与故障时的显示
+
+运行中断、故障、恶劣天气时，以安全优先的方式显示不可用路线及促进出行的辅助信息（`-test` 模拟也使用相同标准）。
+
+### 全线停运与部分区间停运的区分（#146）
+
+- 正文仅对全线停运显示「⛔ 停运线路：<线路名>」，部分区间停运显示「⛔ 部分区间停运线路：<线路名>（<区间>）」。仅折返运行时不作为全线停运显示（ja/en/zh）。
+- 结构化输出在 `suspended_lines`（为兼容保留的全部受阻线路）之外，返回 `full_suspended_lines`（全线停运）和 `partially_suspended_lines`（部分区间・折返），区间信息在 `suspended_sections` / `turnback_operations` 中。
+
+### 重大灾害时的辅助信息抑制（#148）
+
+- 台风、积水/暴雨、火灾、海啸（地震使用专用安全响应）以及气象厅特别警报时，与地震时同一标准，抑制促进出行的辅助信息（社区公交接驳、车站周边巴士站、公共机构搜索、外部换乘搜索（Yahoo!乘换案内）链接、文化设施、到达地共享单车和共享单车替代），并返回 `auxiliary_info_suppressed`（`reason: "severe_disaster"`, `note`）。
+
+### 共享单车替代的适否（#148）
+
+- 出发站与到达站直线距离超过 5 公里时不提示，并返回 `cycling_alternative_suppressed`（`reason: "distance_too_far"`, `straight_line_distance_km`, `note`）。
+- 提示时在 `cycling_alternative` 中附带 `straight_line_distance_km`、`estimated_cycling_minutes` 和 `caution`（路况、天气、体力）。高温（中暑风险）时抑制。
+
+### 没有可用替代路线时的显示（#149・v2.65.0）
+
+因停运或故障找不到可运行路线时（`route_operational: false`），为兼容保留 `routes`，但会附加 `routes_are_reference_only: true`，正文显示「⚠️ 参考路线（包含停运区间，当前不可用）」，而不是通常的「路线：…」标题。
+
+- 出发站与到达站直线距离在 1.5 公里以内时，通过 `alternative_route`（`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`）提示步行替代，并在正文靠前位置显示距离、所需时间和注意事项。
+- 超过 1.5 公里时返回 `alternative_route: { available: false, reason: "walking_distance_too_far", note }`；重大灾害或特别警报时为 `reason: "severe_disaster_suppression"`（不提示步行替代）；坐标不明等为 `reason: "no_operational_route"`。正文会说明当前没有可用路线。
 
 ---
 
@@ -551,7 +581,7 @@ Check route from Asakusa to Shibuya -test typhoon
 - 正文开头会显示模拟声明（ja/en/zh）。
 - `suspended_lines` 为兼容而保留，包含全部受阻线路（全线＋部分）。全线停运用 `full_suspended_lines`、部分区间停运・折返用 `partially_suspended_lines` 区分。
 
-### 模拟执行的处理与安全抑制（#148）
+### 模拟执行的处理（#148）
 
 - **不调用外部 API**：`-test` 不调用 ODPT、气象厅、GBFS、国土地理院，返回 `simulated_incident.external_api_called: false`（地震格式为 `external_api_called: false`）。不获取避难场所候选，原因显示在 `ground_emergency_shelters.reason` / `note` 和正文中。
 - **正文开头的模拟声明**：所有格式（包括地震）开头显示「🧪 【模拟】这是 -test 模拟结果，并非实际运行信息。」（ja/en/zh）。
@@ -564,17 +594,9 @@ Check route from Asakusa to Shibuya -test typhoon
 | `advisory` | 晚点、酷暑、中暑、恢复运行、登机口/行李延误、公交拥堵、渡轮停航 | `TEST_MODE`，假设运行继续，返回正常路线与【留意】 |
 | `unsupported` | 未支持的障碍类型 | 不反映影响，说明未支持并返回正常路线 |
 
-- **重大灾害时的辅助信息抑制**：`emergency` 时与地震安全响应用同一标准，抑制社区公交接驳、车站周边巴士站、公共机构搜索、外部换乘搜索（Yahoo!乘换案内）链接、文化设施、到达地共享单车和共享单车替代，并在 `auxiliary_info_suppressed` 中给出原因。
-- **共享单车替代的适否**：直线距离超过 5 公里时不提示（`cycling_alternative_suppressed`，`reason: "distance_too_far"`）。提示时附带 `straight_line_distance_km`、`estimated_cycling_minutes` 和 `caution`（路况、天气、体力），高温（中暑风险）时抑制。
 - **未知与复合类型**：未支持类型设置 `unsupported_failure_type: true`（`severity_level: "unsupported"`），不生成无依据的停运文，返回正常路线。台风+积水等复合指定在 `simulated_failure_types` 中列出，并同时附上两者的留意。
+- 重大灾害时的辅助信息抑制与共享单车替代的适否见上方「运行信息与故障时的显示」一节（live 的恶劣天气与特别警报时使用相同标准）。
 - **留意备忘的处理**：`ai_transit_advice` 是面向 LLM 的【留意】备忘，原样放在正文中。客户端改写时不要丢失安全内容（避难、停运、接驳运输等）。
-
-### 没有可用替代路线时的显示（#149・v2.65.0）
-
-因停运或故障找不到可运行路线时（`route_operational: false`），为兼容保留 `routes`，但会附加 `routes_are_reference_only: true`，正文显示「⚠️ 参考路线（包含停运区间，当前不可用）」，而不是通常的「路线：…」标题。
-
-- 出发站与到达站直线距离在 1.5 公里以内时，通过 `alternative_route`（`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`）提示步行替代，并在正文靠前位置显示距离、所需时间和注意事项。
-- 超过 1.5 公里时返回 `alternative_route: { available: false, reason: "walking_distance_too_far", note }`；重大灾害或特别警报时为 `reason: "severe_disaster_suppression"`（不提示步行替代）；坐标不明等为 `reason: "no_operational_route"`。正文会说明当前没有可用路线。
 
 ---
 
@@ -600,6 +622,13 @@ Check route from Asakusa to Shibuya -test typhoon
 | `NETWORK_ERROR` | 502 | ❌ |
 | `PARSE_ERROR` | 422 | ❌ |
 | `INVALID_INPUT` | 400 | ❌ |
+| `AMBIGUOUS_STATION` / `AMBIGUOUS_BUS_STOP` / `AMBIGUOUS_LINE` | 300 | ❌ |
+| `STATION_NOT_FOUND` | 404 | ❌ |
+| `NO_ROUTE` | 404 | ❌ |
+| `DATA_UNAVAILABLE` | 503 | ✅ |
+| `API_AUTH_ERROR` | 502 | ❌ |
+| `API_SERVER_ERROR` | 502 | ✅ |
+| `UNKNOWN_ERROR` | 500 | ❌ |
 
 ---
 

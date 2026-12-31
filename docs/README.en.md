@@ -55,7 +55,7 @@ Generates a concise **note** in `ai_transit_advice` for the model to weave into 
 - **Circuit Breaker** — 3 consecutive failures → 60s cooldown (gradually extended)
 - **Unified Cache Management** — reduces API load by up to 80% (up to 24h caching)
 - **Degraded Mode** — keeps partial operation during API disruptions
-- **Severe Weather Logic** — automatically hides bike guidance during typhoons or flooding
+- **Severe weather & disaster safety logic** — suppresses travel-promoting supporting information (nearby bus stops, public-facility search, external transit links, bike share, etc.) during typhoons, flooding/heavy rain, fire, tsunamis and special warnings; bike alternatives are also hidden over 5 km and in extreme heat
 - **LLM-Friendly JSON** — errors are emitted as structured data so AI can interpret context, retryability, and next options
 
 - **Markdown + JSON output** — the response body is human/LLM-readable Markdown (tables, bullets, links), while the complete machine-readable JSON stays in the second content block and `structuredContent` (`TOKYO_TRANSIT_TEXT_FORMAT=json|markdown|both`, default both)
@@ -65,7 +65,7 @@ Generates a concise **note** in `ai_transit_advice` for the model to weave into 
 >
 > During an earthquake, normal routes and water routes are not presented as available; safety takes priority. For rail, tram, bus, AGT, and monorail, the guidance assumes a safety suspension and tells users to stay clear of falling objects, overhead wires, and platform edges while awaiting staff and local-authority instructions. For ferries and water buses, it tells users not to board or continue water travel; before boarding, move away from shorelines, piers, and the water toward designated shelters or higher ground. On board, do not disembark or enter the water on your own; follow the captain and crew instructions.
 >
-> For an earthquake affecting ground transport, `ground_emergency_shelters` returns up to five **earthquake-designated emergency-shelter candidates** extracted from GSI municipality GeoJSON, ordered by straight-line distance from the origin station. It includes names, addresses, common IDs, coordinates, and distance. Candidates and map links do not establish the nearest safe destination, opening status, or a safe evacuation route; always follow local-authority, JMA, and on-site instructions. Snowfall and ordinary service disruptions do not show shelter search; bike-share alternatives are also hidden during snow/ice conditions because of fall risk.
+> For an earthquake affecting ground transport, `ground_emergency_shelters` is designed to return up to five **earthquake-designated emergency-shelter candidates** extracted from GSI municipality GeoJSON (names, addresses, common IDs, coordinates and distance, ordered by straight-line distance from the origin station). Candidates and map links do not establish the nearest safe destination, opening status, or a safe evacuation route; always follow local-authority, JMA, and on-site instructions. When candidates cannot be retrieved (location not covered or upstream fetch failure), it returns `data_available: false` with `reason` and a `note` explaining why. In the `-test earthquake` simulation no external fetch is performed, so candidates are omitted with `reason: "simulation_no_fetch"` and the reason shown in the body. Snowfall and ordinary service disruptions do not show shelter search; bike-share alternatives are also hidden during snow/ice conditions because of fall risk.
 
 ### 💬 Easy Search in Natural Language
 
@@ -242,6 +242,8 @@ search_route(from: "涩谷", to: "代代木公园", language: "zh")
   "fare_available": true
 }
 ```
+
+> For fields shown during suspensions and severe weather (such as `full_suspended_lines`, `partially_suspended_lines`, `alternative_route` and `auxiliary_info_suppressed`), see the "Service Disruptions and Safety Display" section.
 
 **Test Mode** (see the Disruption Simulation section below for details):
 ```
@@ -469,11 +471,12 @@ Responses have two parts: **human-readable Markdown** and **machine-oriented JSO
 
 | Field | How to read it |
 |---|---|
-| `status` | `SUCCESS` (ok), `NO_DATA` (no match; not an error), `ERROR` (failed), `CANCELLED` (cancelled), `EMERGENCY_MODE_ACTIVE` (emergency mode such as an earthquake) |
-| `error_type` | Kind of failure (examples: `INVALID_INPUT`, `API_TIMEOUT`, `CIRCUIT_BREAKER_OPEN`, `NETWORK_ERROR`, `RATE_LIMIT_BUDGET_EXCEEDED`, `STATION_NOT_FOUND`, `AMBIGUOUS_STATION`, `NO_ROUTE`) |
+| `status` | `SUCCESS` (ok), `NO_DATA` (no match; not an error), `ERROR` (failed), `CANCELLED` (cancelled), `EMERGENCY_MODE_ACTIVE` (emergency mode such as an earthquake), `TEST_MODE` (`-test` simulation) |
+| `error_type` | Kind of failure (examples: `INVALID_INPUT`, `API_TIMEOUT`, `CIRCUIT_BREAKER_OPEN`, `NETWORK_ERROR`, `RATE_LIMIT_BUDGET_EXCEEDED`, `STATION_NOT_FOUND`, `AMBIGUOUS_STATION`, `AMBIGUOUS_BUS_STOP`, `AMBIGUOUS_LINE`, `NO_ROUTE`) |
 | `retryable` / `suggestions` / `fallback_url` | Whether retrying may help, suggested next steps, and a fallback external search link |
 | `ai_transit_advice` | The **LLM-oriented note** derived from weather and service status (starts with `【留意】` in ja/zh and `[Note]` in en). It is not a finished user-facing answer |
 | `candidates` and similar fields | When a station or bus stop is ambiguous, the returned candidates. Re-enter the displayed label as-is to choose one |
+| `full_suspended_lines` / `partially_suspended_lines` / `alternative_route`, etc. | Full vs. section-limited suspensions, severe-disaster suppression and alternative routes (including walking) are described in "Service Disruptions and Safety Display" |
 
 When `status` is `ERROR`, check `suggestions` in the body or wait a little and retry.
 
@@ -501,6 +504,33 @@ When `status` is `ERROR`, check `suggestions` in the body or wait a little and r
 | Normal guidance during earthquakes or severe weather | During earthquakes guidance switches to safety-first mode and suppresses bike recommendations etc. Confirm evacuation destinations with official information and on-site instructions |
 | Flight times are always available | Only with `FLIGHT_API_KEY`. ODPT real-time flight data has no operating date, so other dates cannot be specified |
 | The model's wording is always identical | The MCP client's LLM writes the final prose, so phrasing may vary |
+
+---
+
+## 🚦 Service Disruptions and Safety Display
+
+During disruptions, severe weather and disasters, unusable routes and travel-promoting supporting information are presented safety-first (the same rules apply to `-test` simulations).
+
+### Full-line vs. section-limited suspensions (#146)
+
+- The body prints "⛔ Suspended lines: <line>" only for full-line suspensions, and "⛔ Partially suspended lines (section-limited): <line> (<section>)" for section-limited suspensions. Lines with turn-back operation only are not shown as fully suspended (ja/en/zh).
+- Structured output keeps `suspended_lines` (all disrupted lines, for compatibility) and adds `full_suspended_lines` and `partially_suspended_lines`. Section details are in `suspended_sections` / `turnback_operations`.
+
+### Supporting-information suppression in severe disasters (#148)
+
+- During typhoons, flooding/heavy rain, fire, tsunami (earthquakes use the dedicated safety response) and JMA special warnings, the same basis as the earthquake response suppresses travel-promoting supporting information (community bus access, station bus stops, public-facility search, external transit search (Yahoo! Transit) links, cultural facilities, destination bike share and bike-share alternatives), and returns `auxiliary_info_suppressed` (`reason: "severe_disaster"`, `note`).
+
+### Bike-share alternative suitability (#148)
+
+- Not offered when the straight-line distance between origin and destination exceeds 5 km; `cycling_alternative_suppressed` is returned (`reason: "distance_too_far"`, `straight_line_distance_km`, `note`).
+- When offered, `cycling_alternative` includes `straight_line_distance_km`, `estimated_cycling_minutes` and `caution` (traffic, weather, fitness). Suppressed in extreme heat (heatstroke risk).
+
+### When no usable route is available (#149, v2.65.0)
+
+If no operational route can be found because of suspensions or disruptions (`route_operational: false`), `routes` is kept for compatibility but marked with `routes_are_reference_only: true`, and the body shows "⚠️ Reference route (includes suspended sections; currently not usable)" instead of the normal "Route: ..." heading.
+
+- If the origin and destination stations are within 1.5 km straight-line, a walking alternative is offered in `alternative_route` (`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`) and shown near the top of the body with distance, estimated time and a caution.
+- Otherwise `alternative_route: { available: false, reason, note }` is returned: `reason: "walking_distance_too_far"` over 1.5 km, `reason: "severe_disaster_suppression"` during a severe disaster or special warning (walking alternative withheld), and `reason: "no_operational_route"` when coordinates are unavailable. The body states that no usable route is currently available.
 
 ---
 
@@ -552,7 +582,7 @@ Append `@<line>:<from>-<to>` to the disruption type (one token without spaces), 
 - The body begins with a simulation notice (ja/en/zh).
 - `suspended_lines` is kept for compatibility and lists all disrupted lines (full and partial). Use `full_suspended_lines` and `partially_suspended_lines` to distinguish full-line suspensions from section-limited suspensions and turn-back operations.
 
-### Simulation behavior and safety suppression (#148)
+### Simulation behavior (#148)
 
 - **No external API calls**: `-test` does not call ODPT, JMA, GBFS or GSI, and returns `simulated_incident.external_api_called: false` (earthquake format: `external_api_called: false`). Shelter candidates are not fetched; the reason is shown in `ground_emergency_shelters.reason` / `note` and in the body.
 - **Simulation notice at the top**: every format (including earthquake) starts with "🧪 [Simulation] This is a -test simulation result. It is not real service information." (ja/en/zh).
@@ -565,17 +595,9 @@ Append `@<line>:<from>-<to>` to the disruption type (one token without spaces), 
 | `advisory` | delay, extreme heat, heatstroke, resumed, gate/baggage delay, bus congestion, ferry cancellation | `TEST_MODE`; service assumed to continue, normal route plus [Note] |
 | `unsupported` | unknown disruption type | No service impact applied; states it is unsupported and returns the normal route |
 
-- **Supporting-information suppression in severe disasters**: for `emergency`, the same basis as the earthquake safety response suppresses community bus access, station bus stops, public-facility search, external transit search (Yahoo! Transit) links, cultural facilities, destination bike share and bike-share alternatives, with the reason in `auxiliary_info_suppressed`.
-- **Bike-share alternative suitability**: not offered when the straight-line distance exceeds 5 km (`cycling_alternative_suppressed` with `reason: "distance_too_far"`). When offered, it includes `straight_line_distance_km`, `estimated_cycling_minutes` and `caution` (traffic, weather, fitness), and is suppressed in extreme heat.
 - **Unknown and composite types**: unsupported types set `unsupported_failure_type: true` (`severity_level: "unsupported"`) and return the normal route without fabricated suspension text. Composite input such as typhoon + flood lists both in `simulated_failure_types` and includes both notes.
+- Supporting-information suppression in severe disasters and bike-share suitability are described in the "Service Disruptions and Safety Display" section above (the same basis applies to live severe weather and special warnings).
 - **Advice memo handling**: `ai_transit_advice` is an LLM-facing `[Note]` memo placed verbatim in the body. If a client rephrases it, keep the safety content (evacuation, suspensions, substitute transport, etc.).
-
-### When no usable route is available (#149, v2.65.0)
-
-If no operational route can be found because of suspensions or disruptions (`route_operational: false`), `routes` is kept for compatibility but marked with `routes_are_reference_only: true`, and the body shows "⚠️ Reference route (includes suspended sections; currently not usable)" instead of the normal "Route: ..." heading.
-
-- If the origin and destination stations are within 1.5 km straight-line, a walking alternative is offered in `alternative_route` (`available: true`, `type: "walk"`, `straight_line_distance_m`, `walk_minutes`, `directions_url`, `caution`) and shown near the top of the body with distance, estimated time and a caution.
-- Otherwise `alternative_route: { available: false, reason, note }` is returned: `reason: "walking_distance_too_far"` over 1.5 km, `reason: "severe_disaster_suppression"` during a severe disaster or special warning (walking alternative withheld), and `reason: "no_operational_route"` when coordinates are unavailable. The body states that no usable route is currently available.
 
 ---
 
@@ -601,6 +623,13 @@ All errors are returned in a unified JSON format so that LLMs can quickly and ap
 | `NETWORK_ERROR` | 502 | ❌ |
 | `PARSE_ERROR` | 422 | ❌ |
 | `INVALID_INPUT` | 400 | ❌ |
+| `AMBIGUOUS_STATION` / `AMBIGUOUS_BUS_STOP` / `AMBIGUOUS_LINE` | 300 | ❌ |
+| `STATION_NOT_FOUND` | 404 | ❌ |
+| `NO_ROUTE` | 404 | ❌ |
+| `DATA_UNAVAILABLE` | 503 | ✅ |
+| `API_AUTH_ERROR` | 502 | ❌ |
+| `API_SERVER_ERROR` | 502 | ✅ |
+| `UNKNOWN_ERROR` | 500 | ❌ |
 
 ---
 
