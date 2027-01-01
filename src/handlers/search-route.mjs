@@ -12,6 +12,7 @@ import { BUS_STATION_DISPLAY_NAMES } from '../data/bus-station-display-names.mjs
 import { STATION_READINGS } from '../data/station-readings.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId, FAILURE_SEVERITY_BY_ADVICE_KEY, UNSUPPORTED_FAILURE_ADVICE } from '../data/misc.mjs';
+import { buildOfficialLinks } from '../data/official-links.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { kanaToRomaji, simplify } from '../lib/kana-romaji.mjs';
 import {
@@ -31,7 +32,12 @@ import { haversineDistance, haversineM, roundCoord, directionsUrl, evaluateLocat
 import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
 import { parseTestMode, detectFailureType, detectFailureTypes } from '../advice/transit-advice.mjs';
 import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
-import { buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
+import {
+  buildEarthquakeSafetyResponse,
+  buildDisasterTransportSafety,
+  buildDisasterPresentation,
+  getGsiMunicipalityCode,
+} from '../advice/earthquake.mjs';
 import axios from 'axios';
 import {
   resolveSuspendedLineNames, STATION_TO_LINES, normalizeLineHint, extractRailwayHint,
@@ -407,9 +413,22 @@ async function searchRouteInner(args, ctx = {}) {
         : '入力された緯度経度は小数点以下5桁に丸めたうえ、この検索の処理以外に保存・記録されません。徒歩経路リンクを開いたり共有したりすると、丸め後の起点座標が Google マップへ渡されます。')
     : undefined;
 
-  // 地震時は鉄道・トラム・バス等の通常経路を提示せず、安全確保を優先する。
-  if (simulatedFailure && detectFailureType(simSpec.failureSpec, userLang)?.adviceKey === 'earthquake') {
-    return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromInput || toNameLabel, to: toInput || toNameLabel, userLocation });
+  // 地震・複合地震災害時は鉄道・トラム・バス等の通常経路を提示せず、安全確保を優先する。
+  // 津波（emergency）を併発している場合は生命優先度に従い津波応答を返す。
+  if (simulatedFailure) {
+    const matchedSimTypes = detectFailureTypes(simSpec.failureSpec, userLang);
+    const hasEarthquakeSim = matchedSimTypes.some(t => t?.adviceKey === 'earthquake');
+    if (hasEarthquakeSim) {
+      const hasTsunamiSim = matchedSimTypes.some(t => t?.adviceKey === 'emergency' && t?.type === 'disaster');
+      const simHazard = hasTsunamiSim ? 'tsunami' : 'earthquake';
+      return await buildEarthquakeSafetyResponse('ground', userLang, {
+        from: fromInput || toNameLabel,
+        to: toInput || toNameLabel,
+        userLocation,
+        hazardType: simHazard,
+        simulated_failure_type: simulatedFailure,
+      });
+    }
   }
 
   // 🚄 特急・新幹線リクエスト: 経路グラフは普通列車ベースのため、該当駅の窓口案内を返す。
@@ -931,7 +950,7 @@ async function searchRouteInner(args, ctx = {}) {
     if (advTexts.length) finalAiAdvice = advTexts.join('\n');
   }
   // #148: 重災害時は移動を促す補助情報を地震形式と同基準で抑止する
-  const isSevereDisaster = ['emergency', 'typhoon', 'flood', 'fire'].includes(effectiveAdviceKey);
+  const isSevereDisaster = ['emergency', 'earthquake', 'typhoon', 'flood', 'fire'].includes(effectiveAdviceKey);
   const auxiliarySuppressedNote = userLang === 'en'
     ? 'Severe disaster in progress: supporting information that encourages travel (community buses, nearby bus stops, public-facility search, external transit search links) is suppressed, as in the earthquake safety response. Follow official evacuation information.'
     : userLang === 'zh'
@@ -1522,6 +1541,27 @@ async function searchRouteInner(args, ctx = {}) {
   // （isDisasterRisk は上記で定義済み。災害系 failureAdviceKey と同期）
   const isDisasterEvacuationCase = isDisasterRisk;
   if (effectiveEmergencyActive) {
+    const alertHazardType = isDisasterEvacuationCase
+      ? (effectiveAdviceKey === 'emergency' ? 'tsunami' : (['earthquake', 'typhoon', 'flood', 'fire'].includes(effectiveAdviceKey) ? effectiveAdviceKey : 'typhoon'))
+      : null;
+    const alertSafety = alertHazardType
+      ? buildDisasterTransportSafety(alertHazardType, 'ground', userLang)
+      : null;
+    const alertOfficialLinks = alertHazardType
+      ? buildOfficialLinks({
+          municipalityCode: getGsiMunicipalityCode(fromName || fromInput),
+          hazardType: alertHazardType,
+          userLang,
+        })
+      : undefined;
+    if (alertHazardType) {
+      resultPayload.presentation = buildDisasterPresentation({
+        hazardType: alertHazardType,
+        isSimulation: Boolean(simulatedFailure),
+        containsMockCandidates: false,
+        userLang,
+      });
+    }
     resultPayload.emergency_alert = {
       status: "ALERT_ACTIVE",
       reason: userLang === 'en' ? (effectiveTrainSuspended ? "Train line suspension detected" : "Emergency disaster warning detected") :
@@ -1529,6 +1569,12 @@ async function searchRouteInner(args, ctx = {}) {
               (effectiveTrainSuspended ? "鉄道路線の運行不能を検知" : "特別警報級の重大災害を検知"),
       detail: delayMessage,
       note: finalAiAdvice,
+      ...(alertHazardType ? {
+        hazard_type: alertHazardType,
+        as_of: new Date().toISOString(),
+        structured_guidance: alertSafety.structured_guidance,
+        official_links: alertOfficialLinks,
+      } : {}),
       evacuation_search: isDisasterEvacuationCase ? {
         type: 'external_search_only',
         link: EMERGENCY_EVACUATION_SEARCH_URL,

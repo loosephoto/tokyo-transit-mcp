@@ -13,6 +13,9 @@ function assert(condition, message) {
   } else console.log('✅', message);
 }
 function payload(response) {
+  if (response?.structuredContent && typeof response.structuredContent === 'object') {
+    return response.structuredContent;
+  }
   const text = (response?.content || []).map(x => x.text || '').find(t => t.trim().startsWith('{'));
   return JSON.parse(text || '{}');
 }

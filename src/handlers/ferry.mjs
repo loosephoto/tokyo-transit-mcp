@@ -5,13 +5,22 @@
 import { cache, odptBreaker, jmaBreaker, API_BASE_URL, API_KEY, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { FERRY_PORT_MAP, FERRY_PORT_NAMES, FERRY_GTFS_SOURCES, FERRY_PORT_TSUNAMI_AREAS } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE } from '../data/misc.mjs';
+import { buildOfficialLinks, JMA_OFFICIAL_LINKS } from '../data/official-links.mjs';
 import { getParams, jsonResponse, buildErrorResponse, isInternalError, parseJsonResponse, isAbortError, cancelledResponse, redactApiSecrets } from '../lib/common.mjs';
 import { parseCsvRecords } from '../lib/csv.mjs';
 import { gtfsFetchDates, normalizeOvernightTime } from '../lib/time.mjs';
 import { fetchGtfsZipBuffer } from '../lib/gtfs.mjs';
 import { resolveLang, detectLanguage, getDisplayStationName, translateWeather } from '../lib/lang.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
-import { isEarthquakeSimulation, buildEarthquakeSafetyResponse, buildEarthquakeTransportSafety, getGroundEmergencyShelters } from '../advice/earthquake.mjs';
+import {
+  isEarthquakeSimulation,
+  buildEarthquakeSafetyResponse,
+  buildDisasterTransportSafety,
+  buildDisasterDisplayText,
+  buildDisasterPresentation,
+  getGsiMunicipalityCode,
+  getGroundEmergencyShelters,
+} from '../advice/earthquake.mjs';
 import { getWeatherAdvice, stationToJmaArea, placeToSubarea } from '../advice/weather.mjs';
 import axios from 'axios';
 
@@ -323,28 +332,42 @@ export function isTsunamiRelevantToPorts(tsunami, ...ports) {
 }
 
 export async function buildTsunamiWaterSafetyResponse(userLang, tsunami, context = {}) {
+  const L = (userLang === 'en' || userLang === 'zh') ? userLang : 'ja';
   const safetyUnavailable = tsunami?.available === false;
-  const safety = buildEarthquakeTransportSafety('water', userLang);
+  const hazardType = safetyUnavailable ? 'maritime_safety_unknown' : 'tsunami';
+  const safety = buildDisasterTransportSafety(hazardType, 'water', L);
   const advisory = safetyUnavailable
-    ? (userLang === 'en'
-      ? 'Maritime safety information is unavailable. Water-route guidance is suspended. Check JMA, the port authority, and the operator, then retry later.'
-      : userLang === 'zh'
-        ? '无法获取水上安全信息，已暂停水路出行。请确认气象厅、港口管理者和运营公司官方信息，稍后重试。'
-        : '安全判定に必要な情報を取得できないため、航路案内を停止しています。気象庁・港湾管理者・運航会社の公式情報を確認し、後ほど再試行してください。')
-    : (userLang === 'en'
+    ? (L === 'en'
+      ? 'Maritime safety information is currently unavailable, so water-route guidance is paused. This does not confirm an active warning. Check JMA, the port authority, and the operator, then retry later.'
+      : L === 'zh'
+        ? '当前无法获取水上安全信息，已暂停航线指引（这并不代表已发布实际警报）。请确认气象厅、港口管理者和运营公司官方信息，稍后重试。'
+        : '安全判定に必要な最新情報を取得できないため、航路案内を一時停止しています（実際の警報発表を断定するものではありません）。気象庁・港湾管理者・運航会社の公式情報を確認し、後ほど再試行してください。')
+    : (L === 'en'
       ? 'An active tsunami warning/advisory affects this water-transport area. Do not board or continue water travel.'
-      : userLang === 'zh'
+      : L === 'zh'
         ? '该水路区域受到有效海啸警报/注意报影响。请停止登船和水路出行。'
         : 'この水路地域に有効な津波警報・注意報が発表されています。乗船・水路移動を中止してください。');
-  // 出発港側の自治体データから、津波対応の指定緊急避難場所だけを抽出する。
-  // v2.58.40: 英語名・表記揺れの港名でも自治体コードと座標を解決できるよう正規化してから渡す。
-  const tsunamiShelters = await getGroundEmergencyShelters(normalizeFerryPortName(context.from_port) || context.from_port, 'tsunami', userLang);
-  return jsonResponse({
+  const normFromPort = normalizeFerryPortName(context.from_port) || context.from_port;
+  // 安全情報取得不能時は不要な外部避難所取得を行わず公式リンク誘導のみ行う。
+  // -test 津波シミュレーション時は外部通信をせず模擬候補を返す。
+  const shelterOptions = context.test_mode ? { skipNetwork: true, mock: true } : {};
+  const tsunamiShelters = safetyUnavailable
+    ? null
+    : await getGroundEmergencyShelters(normFromPort, 'tsunami', L, shelterOptions);
+  const officialLinks = tsunamiShelters?.official_links
+    || buildOfficialLinks({
+      municipalityCode: getGsiMunicipalityCode(normFromPort),
+      hazardType,
+      userLang: L,
+    });
+  const adviceKey = safetyUnavailable ? 'unavailable' : 'emergency';
+  const payload = {
     status: safetyUnavailable ? 'MARITIME_SAFETY_UNKNOWN' : 'EMERGENCY_MODE_ACTIVE',
-    detected_language: userLang,
-    emergency_type: safetyUnavailable ? 'maritime_safety_unknown' : 'tsunami',
+    detected_language: L,
+    emergency_type: hazardType,
     transport_mode: 'water',
     route_guidance_suspended: true,
+    as_of: tsunamiShelters?.as_of || tsunami?.updated_at || new Date().toISOString(),
     message: advisory,
     maritime_safety_status: {
       tsunami_warning_active: safetyUnavailable ? null : true,
@@ -358,9 +381,18 @@ export async function buildTsunamiWaterSafetyResponse(userLang, tsunami, context
     },
     transport_safety: safety,
     tsunami_emergency_shelter: tsunamiShelters || undefined,
-    ai_transit_advice: MULTILINGUAL_ADVICE.emergency[userLang] || MULTILINGUAL_ADVICE.emergency.ja,
+    mock_data: tsunamiShelters?.mock ? ['tsunami_emergency_shelter'] : [],
+    official_links: officialLinks,
+    presentation: buildDisasterPresentation({
+      hazardType,
+      isSimulation: Boolean(context.test_mode),
+      containsMockCandidates: Boolean(tsunamiShelters?.mock),
+      userLang: L,
+    }),
+    ai_transit_advice: MULTILINGUAL_ADVICE[adviceKey]?.[L] || MULTILINGUAL_ADVICE[adviceKey]?.ja || '',
     ...context
-  });
+  };
+  return jsonResponse(payload, { displayText: buildDisasterDisplayText(payload, L) });
 }
 
 // #90: 港の予報（winds/waves）から強風・高波を検出。暴風・高波レベルなら航路を返さず運航見合わせの可能性を案内する
@@ -409,37 +441,57 @@ export async function checkSevereWaterWeather(fromPort, toPort, userLang, signal
 }
 
 export async function buildSevereWeatherWaterSafetyResponse(userLang, wind, wave, context = {}) {
+  const L = (userLang === 'en' || userLang === 'zh') ? userLang : 'ja';
   const unavailable = context.weather_check_available === false;
+  const hazardType = unavailable ? 'maritime_safety_unknown' : 'typhoon';
+  const safety = buildDisasterTransportSafety(hazardType, 'water', L);
+  const normFromPort = normalizeFerryPortName(context.from_port) || context.from_port;
   const advisory = unavailable
-    ? (userLang === 'en'
-      ? 'Port weather information is unavailable. Water-route guidance is suspended. Check JMA, the port authority, and the operator, then retry later.'
-      : userLang === 'zh'
-        ? '无法获取港口天气信息，已暂停水路出行。请确认气象厅、港口管理者和运营公司官方信息，稍后重试。'
-        : '港の気象情報を取得できないため、航路案内を停止しています。気象庁・港湾管理者・運航会社の公式情報を確認し、後ほど再試行してください。')
-    : (userLang === 'en'
+    ? (L === 'en'
+      ? 'Port weather information is currently unavailable, so water-route guidance is paused. This does not confirm severe weather. Check JMA, the port authority, and the operator, then retry later.'
+      : L === 'zh'
+        ? '当前无法获取港口天气信息，已暂停航线指引（这并不代表已确认恶劣天气）。请确认气象厅、港口管理者和运营公司官方信息，稍后重试。'
+        : '港の最新気象情報を取得できないため、航路案内を一時停止しています（荒天・警報を断定するものではありません）。気象庁・港湾管理者・運航会社の公式情報を確認し、後ほど再試行してください。')
+    : (L === 'en'
       ? 'Strong winds or high waves may suspend ferry operations. Do not board until the operator confirms safety.'
-      : userLang === 'zh'
+      : L === 'zh'
         ? '强风或大浪可能导致停航。请停止乘船，待航运公司确认安全后再出行。'
         : '強風・高波により運航見合わせの可能性があります。乗船は安全確認が取れるまでお控えください。');
-  return jsonResponse({
+  const officialLinks = buildOfficialLinks({
+    municipalityCode: getGsiMunicipalityCode(normFromPort),
+    hazardType,
+    userLang: L,
+  });
+  const adviceKey = unavailable ? 'unavailable' : 'typhoon';
+  const payload = {
     status: unavailable ? 'MARITIME_SAFETY_UNKNOWN' : 'SEVERE_WEATHER_ADVISORY',
-    detected_language: userLang,
+    detected_language: L,
     emergency_type: unavailable ? 'maritime_safety_unknown' : 'severe_weather',
     transport_mode: 'water',
     route_guidance_suspended: true,
+    as_of: new Date().toISOString(),
     message: advisory,
     maritime_safety_status: {
       tsunami_warning_active: unavailable ? null : false,
       wind_wave_warning_active: unavailable ? null : true,
       weather_check_available: !unavailable,
       safety_check_available: !unavailable,
-      wind: wind ? translateWeather(wind, userLang) : undefined,
-      wave: wave ? translateWeather(wave, userLang) : undefined,
-      official_info_url: 'https://www.jma.go.jp/bosai/'
+      wind: wind ? translateWeather(wind, L) : undefined,
+      wave: wave ? translateWeather(wave, L) : undefined,
+      official_info_url: JMA_OFFICIAL_LINKS.portal
     },
-    ai_transit_advice: MULTILINGUAL_ADVICE.typhoon?.[userLang] || MULTILINGUAL_ADVICE.typhoon?.ja || '',
+    transport_safety: safety,
+    official_links: officialLinks,
+    presentation: buildDisasterPresentation({
+      hazardType,
+      isSimulation: Boolean(context.test_mode),
+      containsMockCandidates: false,
+      userLang: L,
+    }),
+    ai_transit_advice: MULTILINGUAL_ADVICE[adviceKey]?.[L] || MULTILINGUAL_ADVICE[adviceKey]?.ja || '',
     ...context
-  });
+  };
+  return jsonResponse(payload, { displayText: buildDisasterDisplayText(payload, L) });
 }
 
 // #127: 同一便の中で出発港の後に到着港へ寄港する（stop_sequence 昇順）便だけを残す。
@@ -494,7 +546,7 @@ export async function searchFerry(args, ctx = {}) {
       source: 'JMA Tsunami Information (simulation)',
       updated_at: null,
       headline: userLang === 'en' ? 'Tsunami warning simulation' : userLang === 'zh' ? '海啸警报模拟' : '津波警報シミュレーション',
-      detail_url: 'https://www.jma.go.jp/bosai/tsunami/',
+      detail_url: JMA_OFFICIAL_LINKS.tsunami,
       areas: []
     };
     return await buildTsunamiWaterSafetyResponse(userLang, simulatedTsunami, { from_port: rawFrom, to_port: rawTo, test_mode: true, simulated_failure_type: parsedTest.simulatedFailure });
@@ -753,7 +805,7 @@ export async function searchFerry(args, ctx = {}) {
           source: tsunamiSafety.source,
           updated_at: tsunamiSafety.updated_at || undefined,
           unavailable: !tsunamiSafety.available || undefined,
-          official_tsunami_info_url: 'https://www.jma.go.jp/bosai/tsunami/'
+          official_tsunami_info_url: JMA_OFFICIAL_LINKS.tsunami
         },
         ai_transit_advice: aiAdvice,
         test_mode: testAdv.testMode,
@@ -777,7 +829,7 @@ export async function searchFerry(args, ctx = {}) {
         source: tsunamiSafety.source,
         updated_at: tsunamiSafety.updated_at || undefined,
         unavailable: !tsunamiSafety.available || undefined,
-        official_tsunami_info_url: 'https://www.jma.go.jp/bosai/tsunami/'
+        official_tsunami_info_url: JMA_OFFICIAL_LINKS.tsunami
       },
       ai_transit_advice: aiAdvice,
       test_mode: testAdv.testMode,

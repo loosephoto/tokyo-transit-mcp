@@ -6,6 +6,9 @@ function assert(condition, message) {
   else console.log('✅', message);
 }
 function payload(response) {
+  if (response?.structuredContent && typeof response.structuredContent === 'object') {
+    return { data: response.structuredContent, advice: response.structuredContent.ai_transit_advice || '' };
+  }
   const texts = (response?.content || []).map(x => x.text || '');
   return { data: JSON.parse(texts.find(t => t.trim().startsWith('{')) || '{}'), advice: texts.find(t => t.includes('AI')) || '' };
 }

@@ -289,6 +289,32 @@ export function buildDisplayText(payload, lang) {
     if (e.detail) add(e.detail);
     // v2.58.34: note は留意メモと同一文面になり得る（同じ adviceKey を使う）。重複表示しない。
     if (e.note && e.note !== payload.ai_transit_advice) add(e.note);
+    // Issue #155: 災害時は 3 段階行動指示（immediate → next → verify）と公式リンクを明示する
+    if (Array.isArray(e.structured_guidance) && e.structured_guidance.length) {
+      const phaseLabels = L === 'en'
+        ? { immediate: '1. Immediate actions', next: '2. Next steps', verify: '3. Official verification' }
+        : L === 'zh'
+          ? { immediate: '1. 立即行动', next: '2. 下一步', verify: '3. 核实官方信息' }
+          : { immediate: '1. 今すぐすること', next: '2. 次にすること', verify: '3. 公式確認' };
+      const phaseOrder = { immediate: 1, next: 2, verify: 3 };
+      const sorted = [...e.structured_guidance].sort(
+        (a, b) => (phaseOrder[a.phase] || 99) - (phaseOrder[b.phase] || 99) || (a.priority || 99) - (b.priority || 99)
+      );
+      let currentPhase = null;
+      for (const item of sorted) {
+        if (item?.phase && item.phase !== currentPhase && phaseLabels[item.phase]) {
+          currentPhase = item.phase;
+          add(phaseLabels[item.phase]);
+        }
+        if (item?.text) add(`・${item.text}`);
+      }
+    }
+    if (Array.isArray(e.official_links) && e.official_links.length) {
+      add(L === 'en' ? 'Official information:' : L === 'zh' ? '官方信息：' : '公式情報:');
+      for (const link of e.official_links.slice(0, 4)) {
+        if (link?.label && link?.url) add(`・[${link.label}](${link.url})`);
+      }
+    }
     if (e.evacuation_search) {
       add(`[${e.evacuation_search.label}](${e.evacuation_search.link})`);
       if (e.evacuation_search.disclaimer) add(e.evacuation_search.disclaimer);
