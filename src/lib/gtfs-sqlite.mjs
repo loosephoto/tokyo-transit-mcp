@@ -792,7 +792,7 @@ export class GtfsSqliteIndex {
     const effectiveStaleTtl = Number.isFinite(staleTtlMs) && staleTtlMs >= ttlMs
       ? staleTtlMs
       : Math.min(MAX_STALE_TTL_MS, Math.max(ttlMs * 24, DAY_MS));
-    const tailOf = (id) => String(id || '').split('.').pop()?.toLowerCase() || '';
+    const tailOf = (id) => String(id || '').split(/[.:]/).pop()?.toLowerCase() || '';
 
     db.exec('BEGIN IMMEDIATE;');
     try {
@@ -809,7 +809,7 @@ export class GtfsSqliteIndex {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const rec of records) {
-        const trainId = strOrEmpty(rec?.['odpt:train']);
+        const trainId = strOrEmpty(rec?.['odpt:train'] || rec?.['owl:sameAs'] || rec?.['odpt:trainNumber']);
         const trainType = strOrEmpty(rec?.['odpt:trainType']);
         const direction = strOrEmpty(rec?.['odpt:railDirection']);
         const destRaw = Array.isArray(rec?.['odpt:destinationStation'])

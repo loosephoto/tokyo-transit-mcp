@@ -2,6 +2,12 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.68.1（2027-01-01）— #152/#153: SQLite 時刻表索引復元の駅 ID 照合修正＆GTFS ディスクキャッシュのテスト隔離
+
+- **#152 SQLite 時刻表索引復元の駅 ID 照合修正**: `stationIdTail`（`src/handlers/timetable.mjs`）および `indexOdptTimetable` の `tailOf`（`src/lib/gtfs-sqlite.mjs`）を `.` / `:` 両区切り対応へ変更し、SQLite 索引ヒット（`sqlHit`）からの復元時に `odpt.Station:<事業者>.<路線>.<末尾>` 形式で駅 ID を組み立てるように修正。これにより東京メトロ単独駅（上野・銀座・渋谷等）や #151 フォールバック先（南千住等）が `NO_DATA` になる不具合を解消。`train_id` 未設定の複数列車が 1 行に結合されないよう行番号フォールバックを追加し、`odpt:train` 欠落時は `owl:sameAs` / `odpt:trainNumber` を保存。
+- **#153 GTFS ディスクキャッシュのテスト隔離**: `src/lib/gtfs.mjs` に `resolveDiskCacheDir`（優先順位: `TOKYO_TRANSIT_GTFS_CACHE_DIR` → `TOKYO_TRANSIT_OFFLINE_NO_NET=1` → `isTestProcess` → `.cache/gtfs`）と `clearGtfsZipMemCache` を追加。テスト・オフライン実行時は既定でディスクキャッシュを読み書きせず、温まった `.cache/gtfs/*.zip` の混入を防止。起動時スイープも有効時のみ実行。
+- **回帰テスト**: `tests/issue-152-153-regression.test.mjs` を新設（オフライン・7 ケース）。
+
 ### v2.68.0（2027-01-01）— #150/#151: `-test 地震` 未解決地点の模擬候補対応＆`get_timetable` の位置情報フォールバック
 
 - **#150 `-test 地震` の模擬避難場所候補**: `getGroundEmergencyShelters` の `options.skipNetwork && options.mock && hazardField` 分岐を `!municipalityCode || !hazardField || !loc` の早期リターンより前へ移動。自治体コードや座標が解決できない地点（例: `東向島`、`from_location` のみ、座標未登録の架空地点）でも模擬候補 3 件（`data_available: true` / `mock: true` / `reason: "simulation_mock"` / `mock_data: ["ground_emergency_shelters"]`）を返す。非シミュレーション時の `location_not_covered` 明示と外部 API 呼び出し 0 件・生座標非露出は維持。

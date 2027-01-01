@@ -6,6 +6,7 @@
  */
 import { API_KEY, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { gtfsFetchDates } from './time.mjs';
+import { isTestProcess } from './sqlite-store.mjs';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -26,20 +27,47 @@ export function isZipBuffer(buf) {
 //     再ダウンロードを回避する。ディスクキャッシュの TTL はファイル mtime で判定する。
 const DISK_CACHE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.cache', 'gtfs');
 const DISK_CACHE_MAX_AGE_MS = 3600000; // 1時間（config.cache.gtfsZip.ttl と同一）
+const DISK_CACHE_DISABLE_VALUES = new Set(['off', '0', 'false']);
+
+/**
+ * GTFS zip ディスクキャッシュの保存先ディレクトリを解決する。
+ * オフラインテスト・テスト実行時は既定で無効化（null）し、温まった実キャッシュの混入を防ぐ。
+ * 優先順位: TOKYO_TRANSIT_GTFS_CACHE_DIR > TOKYO_TRANSIT_OFFLINE_NO_NET=1 > isTestProcess > .cache/gtfs
+ */
+export function resolveDiskCacheDir({ env = process.env, argv = process.argv } = {}) {
+  const override = env?.TOKYO_TRANSIT_GTFS_CACHE_DIR;
+  if (typeof override === 'string' && override.trim() !== '') {
+    const trimmed = override.trim();
+    if (DISK_CACHE_DISABLE_VALUES.has(trimmed.toLowerCase())) return null;
+    return path.resolve(trimmed);
+  }
+  if (env?.TOKYO_TRANSIT_OFFLINE_NO_NET === '1') return null;
+  if (isTestProcess(argv, env)) return null;
+  return DISK_CACHE_DIR;
+}
 
 // メモリキャッシュは専用の Map に保持する（cache は LRU なので巨大な zip を入れると他を押し出す）
 const _memZipCache = new Map();
 const _MEM_MAX_ENTRIES = 12;
 
-function diskCachePath(src, d) {
+/**
+ * GTFS zip メモリキャッシュを空にする（テスト隔離用）。
+ */
+export function clearGtfsZipMemCache() {
+  _memZipCache.clear();
+}
+
+function diskCachePath(src, d, dir = DISK_CACHE_DIR) {
   const key = `${src.url}|${d || 'nodate'}`;
   const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
-  return path.join(DISK_CACHE_DIR, `${hash}.zip`);
+  return path.join(dir, `${hash}.zip`);
 }
 
 function readDiskCache(src, d) {
+  const dir = resolveDiskCacheDir();
+  if (!dir) return null;
   try {
-    const p = diskCachePath(src, d);
+    const p = diskCachePath(src, d, dir);
     const st = fs.statSync(p);
     if (Date.now() - st.mtimeMs > DISK_CACHE_MAX_AGE_MS) {
       try { fs.unlinkSync(p); } catch { /* 削除失敗は無視 */ }
@@ -78,17 +106,20 @@ export function sweepExpiredDiskCache(dir = DISK_CACHE_DIR, maxAgeMs = DISK_CACH
   return removed;
 }
 
-sweepExpiredDiskCache();
+const initialDiskCacheDir = resolveDiskCacheDir();
+if (initialDiskCacheDir) sweepExpiredDiskCache(initialDiskCacheDir);
 
 function writeDiskCache(src, d, buf) {
+  const dir = resolveDiskCacheDir();
+  if (!dir) return;
   try {
-    fs.mkdirSync(DISK_CACHE_DIR, { recursive: true });
-    const p = diskCachePath(src, d);
+    fs.mkdirSync(dir, { recursive: true });
+    const p = diskCachePath(src, d, dir);
     // 一時ファイルへ書いてから rename（中途半端なファイルを残さない）
     const tmp = `${p}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, buf);
     fs.renameSync(tmp, p);
-    sweepExpiredDiskCache();
+    sweepExpiredDiskCache(dir);
   } catch { /* キャッシュ書き込み失敗は無視（性能改善であって必須ではない） */ }
 }
 

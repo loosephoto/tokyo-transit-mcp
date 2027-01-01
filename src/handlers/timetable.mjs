@@ -100,7 +100,7 @@ export function selectBalancedTimetable(grouped, limit = 20) {
 
 export function stationIdTail(stationId) {
   if (!stationId) return '';
-  return String(stationId).split('.').pop() || '';
+  return String(stationId).split(/[.:]/).pop() || '';
 }
 
 // #131: ODPT_RAILWAY_NAME_MAP（出力時の日本語表示名・英中表示名・ODPT ID）から
@@ -575,8 +575,13 @@ export async function getTimetable(args, ctx = {}) {
       }
       if (sqlHit) {
         const byTrain = new Map();
-        for (const r of sqlHit.rows) {
-          const k = `${r.railway_id}|${r.calendar}|${r.train_id}|${r.direction}`;
+        for (let idx = 0; idx < sqlHit.rows.length; idx++) {
+          const r = sqlHit.rows[idx];
+          const rwKey = String(r.railway_id || '').replace(/^odpt\.Railway:/, '');
+          const toStationId = (tail) => (rwKey ? `odpt.Station:${rwKey}.${tail}` : `odpt.Station:${tail}`);
+          // train_id が空の複数列車が 1 件に結合されないよう行番号でフォールバックする
+          const trainKey = r.train_id || `row:${idx}`;
+          const k = `${r.railway_id}|${r.calendar}|${trainKey}|${r.direction}`;
           let rec = byTrain.get(k);
           if (!rec) {
             rec = {
@@ -585,14 +590,14 @@ export async function getTimetable(args, ctx = {}) {
               'odpt:train': r.train_id || undefined,
               'odpt:trainType': r.train_type || undefined,
               'odpt:railDirection': r.direction || undefined,
-              'odpt:destinationStation': r.destination_tail ? [`odpt.Station:${r.destination_tail}`] : [],
+              'odpt:destinationStation': r.destination_tail ? [toStationId(r.destination_tail)] : [],
               'odpt:trainTimetableObject': [],
             };
             byTrain.set(k, rec);
           }
           rec['odpt:trainTimetableObject'].push({
-            ...(r.departure_time ? { 'odpt:departureStation': `odpt.Station:${r.station_tail}`, 'odpt:departureTime': r.departure_time } : {}),
-            ...(r.arrival_time ? { 'odpt:arrivalStation': `odpt.Station:${r.station_tail}`, 'odpt:arrivalTime': r.arrival_time } : {}),
+            ...(r.departure_time ? { 'odpt:departureStation': toStationId(r.station_tail), 'odpt:departureTime': r.departure_time } : {}),
+            ...(r.arrival_time ? { 'odpt:arrivalStation': toStationId(r.station_tail), 'odpt:arrivalTime': r.arrival_time } : {}),
           });
         }
         allTimetables = [...byTrain.values()];
