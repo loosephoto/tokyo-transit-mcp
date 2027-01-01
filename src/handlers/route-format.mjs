@@ -8,6 +8,7 @@ import { getMunicipalityDisplayName } from '../data/municipality-names.mjs';
 import { LIMITED_EXPRESS_STATION_GUIDE } from '../data/misc.mjs';
 import { getDisplayStationName, getCommunityBusDisplayName, getCommunityBusStopDisplayName } from '../lib/lang.mjs';
 import { normalizeStationName, findLimitedExpressStation, detectPrivateExpressOperator } from './route-graph.mjs';
+import { appendShelterSectionLines } from '../advice/earthquake.mjs';
 
 export function buildLimitedExpressGuidance(userLang, fromInput, toInput) {
   const station = findLimitedExpressStation(fromInput, toInput);
@@ -308,6 +309,10 @@ export function buildDisplayText(payload, lang) {
         }
         if (item?.text) add(`・${item.text}`);
       }
+    }
+    if (payload.ground_emergency_shelters) {
+      lines.push('');
+      appendShelterSectionLines(lines, payload.ground_emergency_shelters, L);
     }
     if (Array.isArray(e.official_links) && e.official_links.length) {
       add(L === 'en' ? 'Official information:' : L === 'zh' ? '官方信息：' : '公式情報:');

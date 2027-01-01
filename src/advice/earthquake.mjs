@@ -913,6 +913,65 @@ function formatFreshnessLine(gs, lang) {
   return `情報取得時点: ${gs.as_of}`;
 }
 
+/**
+ * 避難場所候補ブロック（ground_emergency_shelters / tsunami_emergency_shelter）を
+ * displayText 用の行配列へ追記する共通ヘルパー（Issue #157）。
+ */
+export function appendShelterSectionLines(lines, gs, lang = 'ja') {
+  if (!gs) return;
+  const L = normalizeLang(lang);
+  const add = (s) => { if (s !== undefined && s !== null && String(s).trim() !== '') lines.push(String(s).trim()); };
+  if (gs.data_available && Array.isArray(gs.candidates) && gs.candidates.length) {
+    add(gs.mock
+      ? (L === 'en' ? '🏠 Mock shelter candidates (simulation only; not real data, nearest first)'
+        : L === 'zh' ? '🏠 模拟避难场所候选（仅供模拟・非真实数据・按距离排序）'
+        : '🏠 模擬避難場所候補（シミュレーション用・実データではありません・近い順）')
+      : (L === 'en' ? `🏠 Designated emergency shelter candidates near ${gs.municipality} (GSI data, nearest first)`
+        : L === 'zh' ? `🏠 ${gs.municipality}附近的指定紧急避难场所候选（国土地理院数据・按距离排序）`
+        : `🏠 ${gs.municipality}の指定緊急避難場所候補（国土地理院データ・近い順）`));
+    const freshnessLine = formatFreshnessLine(gs, L);
+    if (freshnessLine) add(freshnessLine);
+    for (const c of gs.candidates) {
+      const d = typeof c.distance_m === 'number'
+        ? (L === 'en' ? `, approx. ${c.distance_m} m` : L === 'zh' ? `，约${c.distance_m}米` : `・直線約${c.distance_m}m`)
+        : '';
+      const w = typeof c.walk_minutes === 'number'
+        ? (L === 'en' ? ` (~${c.walk_minutes} min walk)` : L === 'zh' ? `（步行约${c.walk_minutes}分钟）` : `・徒歩約${c.walk_minutes}分`)
+        : '';
+      const b = c.bearing
+        ? (L === 'en' ? ` [${c.bearing}]` : L === 'zh' ? `・${c.bearing}` : `・${c.bearing}`)
+        : '';
+      const openTag = L === 'en' ? ' (opening status: unknown)' : L === 'zh' ? '（开放状态：不明）' : '（開設状況: 不明）';
+      // 模擬候補は実在施設との誤認防止のため地図リンクを出さない
+      const mapTag = (!gs.mock && !c.mock && c.map_url)
+        ? (L === 'en' ? ` [Map](${c.map_url})` : L === 'zh' ? ` [地图](${c.map_url})` : ` [地図](${c.map_url})`)
+        : '';
+      add(`・${c.name || ''}${d}${w}${b}${openTag}${mapTag}`);
+    }
+    if (gs.walk_estimate_note) add(gs.walk_estimate_note);
+    if (gs.all_candidates_far && gs.far_warning) add(`⚠️ ${gs.far_warning}`);
+    if (gs.mock && gs.note) add(`⚠️ ${gs.note}`);
+  } else if (gs.data_available && Array.isArray(gs.candidates) && gs.candidates.length === 0) {
+    add(`ℹ️ ${gs.note || (L === 'en' ? 'No shelters matching this hazard type were listed in the retrieved dataset.'
+      : L === 'zh' ? '已获取的数据中未登记适用于该灾害类型的避难场所。'
+      : 'データは取得できましたが、該当災害種別に適合する登録候補がありませんでした。')}`);
+    const freshnessLine = formatFreshnessLine(gs, L);
+    if (freshnessLine) add(freshnessLine);
+    for (const fg of (gs.fallback_guidance || [])) {
+      if (fg?.text) add(`・${fg.text}`);
+    }
+  } else {
+    add(`⚠️ ${gs.note || (L === 'en' ? 'Shelter candidates could not be retrieved. Use the shelter search link and local-authority information.'
+      : L === 'zh' ? '无法获取避难场所候选。请使用避难场所搜索链接及当地政府信息。'
+      : '避難場所候補を取得できませんでした。避難場所検索リンクと自治体の公式情報を確認してください。')}`);
+    for (const fg of (gs.fallback_guidance || [])) {
+      if (fg?.text) add(`・${fg.text}`);
+    }
+  }
+  if (gs.disclaimer) add(gs.disclaimer);
+  lines.push('');
+}
+
 export function buildDisasterDisplayText(payload, lang = 'ja') {
   const L = normalizeLang(lang);
   const lines = [];
@@ -950,55 +1009,7 @@ export function buildDisasterDisplayText(payload, lang = 'ja') {
   // 2. 避難場所候補ブロック（地上・津波水上共通）
   const gs = payload.ground_emergency_shelters || payload.tsunami_emergency_shelter;
   if (gs) {
-    if (gs.data_available && Array.isArray(gs.candidates) && gs.candidates.length) {
-      add(gs.mock
-        ? (L === 'en' ? '🏠 Mock shelter candidates (simulation only; not real data, nearest first)'
-          : L === 'zh' ? '🏠 模拟避难场所候选（仅供模拟・非真实数据・按距离排序）'
-          : '🏠 模擬避難場所候補（シミュレーション用・実データではありません・近い順）')
-        : (L === 'en' ? `🏠 Designated emergency shelter candidates near ${gs.municipality} (GSI data, nearest first)`
-          : L === 'zh' ? `🏠 ${gs.municipality}附近的指定紧急避难场所候选（国土地理院数据・按距离排序）`
-          : `🏠 ${gs.municipality}の指定緊急避難場所候補（国土地理院データ・近い順）`));
-      const freshnessLine = formatFreshnessLine(gs, L);
-      if (freshnessLine) add(freshnessLine);
-      for (const c of gs.candidates) {
-        const d = typeof c.distance_m === 'number'
-          ? (L === 'en' ? `, approx. ${c.distance_m} m` : L === 'zh' ? `，约${c.distance_m}米` : `・直線約${c.distance_m}m`)
-          : '';
-        const w = typeof c.walk_minutes === 'number'
-          ? (L === 'en' ? ` (~${c.walk_minutes} min walk)` : L === 'zh' ? `（步行约${c.walk_minutes}分钟）` : `・徒歩約${c.walk_minutes}分`)
-          : '';
-        const b = c.bearing
-          ? (L === 'en' ? ` [${c.bearing}]` : L === 'zh' ? `・${c.bearing}` : `・${c.bearing}`)
-          : '';
-        const openTag = L === 'en' ? ' (opening status: unknown)' : L === 'zh' ? '（开放状态：不明）' : '（開設状況: 不明）';
-        // 模擬候補は実在施設との誤認防止のため地図リンクを出さない
-        const mapTag = (!gs.mock && !c.mock && c.map_url)
-          ? (L === 'en' ? ` [Map](${c.map_url})` : L === 'zh' ? ` [地图](${c.map_url})` : ` [地図](${c.map_url})`)
-          : '';
-        add(`・${c.name || ''}${d}${w}${b}${openTag}${mapTag}`);
-      }
-      if (gs.walk_estimate_note) add(gs.walk_estimate_note);
-      if (gs.all_candidates_far && gs.far_warning) add(`⚠️ ${gs.far_warning}`);
-      if (gs.mock && gs.note) add(`⚠️ ${gs.note}`);
-    } else if (gs.data_available && Array.isArray(gs.candidates) && gs.candidates.length === 0) {
-      add(`ℹ️ ${gs.note || (L === 'en' ? 'No shelters matching this hazard type were listed in the retrieved dataset.'
-        : L === 'zh' ? '已获取的数据中未登记适用于该灾害类型的避难场所。'
-        : 'データは取得できましたが、該当災害種別に適合する登録候補がありませんでした。')}`);
-      const freshnessLine = formatFreshnessLine(gs, L);
-      if (freshnessLine) add(freshnessLine);
-      for (const fg of (gs.fallback_guidance || [])) {
-        if (fg?.text) add(`・${fg.text}`);
-      }
-    } else {
-      add(`⚠️ ${gs.note || (L === 'en' ? 'Shelter candidates could not be retrieved. Use the shelter search link and local-authority information.'
-        : L === 'zh' ? '无法获取避难场所候选。请使用避难场所搜索链接及当地政府信息。'
-        : '避難場所候補を取得できませんでした。避難場所検索リンクと自治体の公式情報を確認してください。')}`);
-      for (const fg of (gs.fallback_guidance || [])) {
-        if (fg?.text) add(`・${fg.text}`);
-      }
-    }
-    if (gs.disclaimer) add(gs.disclaimer);
-    lines.push('');
+    appendShelterSectionLines(lines, gs, L);
   }
 
   // 3. 公式情報リンク（最大 4 件）

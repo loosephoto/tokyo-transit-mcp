@@ -11,7 +11,7 @@ import { STATION_DISPLAY_NAMES, STATION_NAME_MAP, ODPT_RAILWAY_NAME_MAP } from '
 import { BUS_STATION_DISPLAY_NAMES } from '../data/bus-station-display-names.mjs';
 import { STATION_READINGS } from '../data/station-readings.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
-import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId, FAILURE_SEVERITY_BY_ADVICE_KEY, UNSUPPORTED_FAILURE_ADVICE } from '../data/misc.mjs';
+import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GSI_SHELTER_HAZARD_FIELDS, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId, FAILURE_SEVERITY_BY_ADVICE_KEY, UNSUPPORTED_FAILURE_ADVICE } from '../data/misc.mjs';
 import { buildOfficialLinks } from '../data/official-links.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
 import { kanaToRomaji, simplify } from '../lib/kana-romaji.mjs';
@@ -30,13 +30,14 @@ import {
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { haversineDistance, haversineM, roundCoord, directionsUrl, evaluateLocationQuality } from '../lib/geo.mjs';
 import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
-import { parseTestMode, detectFailureType, detectFailureTypes, selectPrimaryDisasterHazard, rankDisasterHazards } from '../advice/transit-advice.mjs';
+import { parseTestMode, detectFailureType, detectFailureTypes, failureMatchToDisasterHazard, selectPrimaryDisasterHazard, rankDisasterHazards } from '../advice/transit-advice.mjs';
 import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
 import {
   buildEarthquakeSafetyResponse,
   buildDisasterTransportSafety,
   buildDisasterPresentation,
   getGsiMunicipalityCode,
+  getGroundEmergencyShelters,
 } from '../advice/earthquake.mjs';
 import axios from 'axios';
 import {
@@ -537,7 +538,11 @@ async function searchRouteInner(args, ctx = {}) {
   if (simulatedFailure) {
     const matches = detectFailureTypes(simSpec.failureSpec, userLang);
     simulatedMatches = matches;
-    const fc = matches[0] || detectFailureType(simSpec.failureSpec, userLang);
+    // #157: 地震・津波を含まない複合災害でも生命安全優先順位（津波＞火災＞地震＞浸水＞台風）で主種別を選ぶ
+    const primarySimHazard = selectPrimaryDisasterHazard(matches);
+    const fc = (primarySimHazard && matches.find(m => failureMatchToDisasterHazard(m) === primarySimHazard))
+      || matches[0]
+      || detectFailureType(simSpec.failureSpec, userLang);
     simulatedFc = fc;
     simulatedAdviceKeys = matches.map(m => m.adviceKey).filter(Boolean);
     simulatedServiceContinues = matches.length > 0 && matches.every(m => !m.isTrainSuspended);
@@ -953,12 +958,16 @@ async function searchRouteInner(args, ctx = {}) {
     ? (isSevereWind ? 'typhoon' : isHot ? 'hot' : isRainy ? 'rainy' : 'fair')
     : adviceKey;
   const effectiveAiAdvice = MULTILINGUAL_ADVICE[effectiveAdviceKey]?.[userLang] || MULTILINGUAL_ADVICE[effectiveAdviceKey]?.ja || aiAdvice;
-  // #148: 複合障害は各留意を併記し、未対応種別は専用留意に差し替える
+  // #148/#157: 複合障害は最優先災害の留意を先頭に各留意を併記し、未対応種別は専用留意に差し替える
   let finalAiAdvice = effectiveAiAdvice;
   if (simulatedFailure && simulatedFc?.unsupported) {
     finalAiAdvice = UNSUPPORTED_FAILURE_ADVICE[userLang] || UNSUPPORTED_FAILURE_ADVICE.ja;
   } else if (simulatedFailure && simulatedAdviceKeys.length > 1) {
-    const advTexts = [...new Set(simulatedAdviceKeys.map(k => MULTILINGUAL_ADVICE[k]?.[userLang] || MULTILINGUAL_ADVICE[k]?.ja).filter(Boolean))];
+    const orderedKeys = [
+      ...(simulatedFc?.adviceKey ? [simulatedFc.adviceKey] : []),
+      ...simulatedAdviceKeys,
+    ];
+    const advTexts = [...new Set(orderedKeys.map(k => MULTILINGUAL_ADVICE[k]?.[userLang] || MULTILINGUAL_ADVICE[k]?.ja).filter(Boolean))];
     if (advTexts.length) finalAiAdvice = advTexts.join('\n');
   }
   // #148: 重災害時は移動を促す補助情報を地震形式と同基準で抑止する
@@ -1567,11 +1576,26 @@ async function searchRouteInner(args, ctx = {}) {
           userLang,
         })
       : undefined;
+    let alertShelters = null;
+    if (alertHazardType && GSI_SHELTER_HAZARD_FIELDS[alertHazardType]) {
+      // #157: 火災（大規模な火事）・浸水（洪水）でも地震・津波と同じ構造で避難候補を返す
+      const shelterOpts = simulatedFailure
+        ? { skipNetwork: true, mock: true, userLocation }
+        : { skipNetwork: false, mock: false, userLocation };
+      alertShelters = await getGroundEmergencyShelters(fromName || fromInput, alertHazardType, userLang, shelterOpts);
+      const rankedSimHazards = simulatedFailure ? rankDisasterHazards(simulatedMatches) : [];
+      resultPayload.emergency_type = alertHazardType;
+      resultPayload.transport_safety = alertSafety;
+      resultPayload.ground_emergency_shelters = alertShelters;
+      resultPayload.mock_data = alertShelters?.mock ? ['ground_emergency_shelters'] : [];
+      resultPayload.official_links = alertShelters?.official_links || alertOfficialLinks;
+      if (rankedSimHazards.length > 1) resultPayload.compound_hazards = rankedSimHazards;
+    }
     if (alertHazardType) {
       resultPayload.presentation = buildDisasterPresentation({
         hazardType: alertHazardType,
         isSimulation: Boolean(simulatedFailure),
-        containsMockCandidates: false,
+        containsMockCandidates: Boolean(alertShelters?.mock),
         userLang,
       });
     }
@@ -1584,9 +1608,9 @@ async function searchRouteInner(args, ctx = {}) {
       note: finalAiAdvice,
       ...(alertHazardType ? {
         hazard_type: alertHazardType,
-        as_of: new Date().toISOString(),
+        as_of: alertShelters?.as_of || new Date().toISOString(),
         structured_guidance: alertSafety.structured_guidance,
-        official_links: alertOfficialLinks,
+        official_links: alertShelters?.official_links || alertOfficialLinks,
       } : {}),
       evacuation_search: isDisasterEvacuationCase ? {
         type: 'external_search_only',

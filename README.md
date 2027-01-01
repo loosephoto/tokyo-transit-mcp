@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.69.1](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.69.1)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.69.2](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.69.2)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
