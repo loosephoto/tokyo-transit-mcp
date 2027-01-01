@@ -346,15 +346,15 @@ export async function searchFlight(args, ctx = {}) {
     // （従来は search_flight だけ地震シミュレーションを無視して通常応答を返していた。
     //   さらに #96 で津波も含む disaster 系（type:'disaster'）全般を対象に拡張。
     //   羽田空港は埋立地で津波リスクが高く、警報時にフライト一覧を返すのは誤解を招くため）
-    const isTsunamiSim = !isEarthquakeSimulation(testAdv)
-      && testAdv.failureAdviceKey === 'emergency' && testAdv.fc?.type === 'disaster';
-    const isDisasterSim = isEarthquakeSimulation(testAdv) || isTsunamiSim;
-    if (isDisasterSim) {
+    // #156: 複合災害でも優先順位（津波＞地震＞台風）に従い最優先災害を返す
+    const flightHazard = testAdv.primaryDisasterHazard;
+    if (flightHazard === 'tsunami' || flightHazard === 'earthquake') {
       return await buildEarthquakeSafetyResponse('ground', userLang, {
         from: airportClean || airportRaw,
         to: destination || '',
-        hazardType: isTsunamiSim ? 'tsunami' : 'earthquake',
+        hazardType: flightHazard,
         simulated_failure_type: parsedTest.simulatedFailure,
+        ...(testAdv.compoundHazards.length > 1 ? { compound_hazards: testAdv.compoundHazards } : {}),
       });
     }
     // 入力検証: 空港名または便名のいずれか必須

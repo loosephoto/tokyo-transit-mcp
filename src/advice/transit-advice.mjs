@@ -12,6 +12,27 @@ export function parseTestMode(args) {
   const to = (args && args.to) || '';
   // 別パラメータ形式も対応: args['-test'] / args.test / args.test_mode
   const explicitTest = args && (args['-test'] || args.test || args.test_mode);
+  // from 側・to 側を個別に解析し、英語複合災害（"typhoon and tsunami" 等）の空白以降を失わないようにする
+  const fromTestMatch = from.match(/-+\s*test\s*-*/i);
+  if (fromTestMatch) {
+    const before = from.slice(0, fromTestMatch.index).trim();
+    const after = from.slice(fromTestMatch.index + fromTestMatch[0].length).trim();
+    return {
+      from: before || args.from,
+      to: args.to,
+      simulatedFailure: after || '台風'
+    };
+  }
+  const toTestMatch = to.match(/-+\s*test\s*-*/i);
+  if (toTestMatch) {
+    const before = to.slice(0, toTestMatch.index).trim();
+    const after = to.slice(toTestMatch.index + toTestMatch[0].length).trim();
+    return {
+      from: args.from,
+      to: before || args.to,
+      simulatedFailure: after || '台風'
+    };
+  }
   const combined = (from + ' ' + to).trim();
   const testMatch = combined.match(/-+\s*test\s*-*/i);
   if (testMatch) {
@@ -155,20 +176,58 @@ export function detectFailureType(failureText, userLang = 'ja') {
   return list[0] || null;
 }
 
+// 複合災害時の生命安全優先順位（#156: 津波の即時移動が屋内待機・その場待機に負けないよう単一表で確定）
+export const DISASTER_HAZARD_PRIORITY = ['tsunami', 'fire', 'earthquake', 'flood', 'typhoon'];
+
+export function failureMatchToDisasterHazard(match) {
+  if (!match || match.unsupported) return null;
+  if (match.adviceKey === 'emergency' && match.type === 'disaster') return 'tsunami';
+  if (['earthquake', 'fire', 'flood', 'typhoon'].includes(match.adviceKey)) return match.adviceKey;
+  return null;
+}
+
+export function rankDisasterHazards(matches) {
+  const found = new Set();
+  for (const m of (Array.isArray(matches) ? matches : [])) {
+    const h = failureMatchToDisasterHazard(m);
+    if (h) found.add(h);
+  }
+  return DISASTER_HAZARD_PRIORITY.filter(h => found.has(h));
+}
+
+export function selectPrimaryDisasterHazard(matches) {
+  return rankDisasterHazards(matches)[0] || null;
+}
+
 export function buildTestAdvice(simulatedFailure, userLang = 'ja') {
-  if (!simulatedFailure) return { aiAdvice: null, testMode: false, failureType: null, failureAdviceKey: null };
-  const fc = detectFailureType(simulatedFailure, userLang);
+  if (!simulatedFailure) {
+    return {
+      aiAdvice: null,
+      testMode: false,
+      failureType: null,
+      failureAdviceKey: null,
+      matches: [],
+      primaryDisasterHazard: null,
+      compoundHazards: [],
+    };
+  }
+  const matches = detectFailureTypes(simulatedFailure, userLang);
+  const fc = matches[0] || null;
   const adviceKey = fc ? (fc.adviceKey || null) : null;
   let aiAdvice = null;
   if (adviceKey && MULTILINGUAL_ADVICE[adviceKey]) {
     aiAdvice = MULTILINGUAL_ADVICE[adviceKey][userLang] || MULTILINGUAL_ADVICE[adviceKey].ja || null;
   }
+  const compoundHazards = rankDisasterHazards(matches);
   return {
     aiAdvice,
     testMode: true,
     failureType: simulatedFailure,
     failureAdviceKey: adviceKey,
-    fc
+    fc,
+    matches,
+    primaryDisasterHazard: compoundHazards[0] || null,
+    compoundHazards,
   };
 }
 

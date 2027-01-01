@@ -447,9 +447,16 @@ export async function searchBus(args, ctx = {}) {
     const aiAdvice = await getTransitAdvice(testAdv, userLang);
     const fromClean = (parsedTest.from ?? fromInput).trim();
     const toClean = (parsedTest.to ?? toInput).trim();
-    // 地震時はバス・トラム・鉄道を含む通常の乗り継ぎ結果を提示せず、安全確保を優先する。
-    if (isEarthquakeSimulation(testAdv)) {
-      return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromClean || fromInput, to: toClean || toInput });
+    // 津波・地震（複合災害含む）時は通常の乗り継ぎ結果を提示せず、優先順位に従って安全確保を優先する（#156）。
+    if (testAdv.primaryDisasterHazard === 'tsunami' || testAdv.primaryDisasterHazard === 'earthquake' || isEarthquakeSimulation(testAdv)) {
+      const busHazard = testAdv.primaryDisasterHazard === 'tsunami' ? 'tsunami' : 'earthquake';
+      return await buildEarthquakeSafetyResponse('ground', userLang, {
+        from: fromClean || fromInput,
+        to: toClean || toInput,
+        hazardType: busHazard,
+        simulated_failure_type: parsedTest.simulatedFailure,
+        ...(testAdv.compoundHazards.length > 1 ? { compound_hazards: testAdv.compoundHazards } : {}),
+      });
     }
     // searchBusTransfer 内で個別APIの障害を縮退処理する。
     // ここで早期 return すると、hard-coded / community-bus フォールバックまで遮断される。
@@ -702,9 +709,15 @@ export async function searchBus(args, ctx = {}) {
   const parsedTest = parseTestMode({ from: busstopName, to: '', '-test': args['-test'], test: args.test, test_mode: args.test_mode });
   const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
   const aiAdvice = await getTransitAdvice(testAdv, userLang);
-  // バス停単体検索でも、地震時は通常の乗車候補を提示しない。
-  if (isEarthquakeSimulation(testAdv)) {
-    return await buildEarthquakeSafetyResponse('ground', userLang, { busstop_name: busstopName });
+  // バス停単体検索でも、津波・地震（複合災害含む）時は通常の乗車候補を提示しない（#156）。
+  if (testAdv.primaryDisasterHazard === 'tsunami' || testAdv.primaryDisasterHazard === 'earthquake' || isEarthquakeSimulation(testAdv)) {
+    const busHazard = testAdv.primaryDisasterHazard === 'tsunami' ? 'tsunami' : 'earthquake';
+    return await buildEarthquakeSafetyResponse('ground', userLang, {
+      busstop_name: busstopName,
+      hazardType: busHazard,
+      simulated_failure_type: parsedTest.simulatedFailure,
+      ...(testAdv.compoundHazards.length > 1 ? { compound_hazards: testAdv.compoundHazards } : {}),
+    });
   }
   // ブレーカーOPENでもハードコード（JRバス関東・コミュニティバス）は fetchAllBuses 内で提供されるため、
   // ここでは弾かない（ODPT断でも ちぃばす 等のコミュニティバス検索は可能）。

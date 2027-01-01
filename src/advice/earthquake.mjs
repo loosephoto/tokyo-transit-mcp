@@ -1033,32 +1033,52 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
   const L = normalizeLang(userLang);
   const hazardType = context?.hazardType || 'earthquake';
   const mode = transport === 'water' ? 'water' : 'ground';
+  const isTestMode = context?.test_mode !== false;
   const safety = buildDisasterTransportSafety(hazardType, mode, L);
   const isTsunami = hazardType === 'tsunami';
+  const isFire = hazardType === 'fire';
   const message = isTsunami
     ? (L === 'en'
       ? 'Normal route guidance is suspended during a tsunami safety response.'
       : L === 'zh'
         ? '海啸安全响应期间，已停止提供常规路线指引。'
         : '津波時の安全確保を優先するため、通常の経路・航路案内を停止しています。')
-    : (L === 'en'
-      ? 'Normal route guidance is suspended during an earthquake safety response.'
-      : L === 'zh'
-        ? '地震安全响应期间，已停止提供常规路线指引。'
-        : '地震時の安全確保を優先するため、通常の経路・航路案内を停止しています。');
-  // 地上交通では、出発地点に応じた模擬候補（通信なし・userLocation からの座標導出なし）を生成する。
+    : isFire
+      ? (L === 'en'
+        ? 'Normal route guidance is suspended during a fire safety response.'
+        : L === 'zh'
+          ? '火灾安全响应期间，已停止提供常规路线指引。'
+          : '火災時の安全確保を優先するため、通常の経路・航路案内を停止しています。')
+      : (L === 'en'
+        ? 'Normal route guidance is suspended during an earthquake safety response.'
+        : L === 'zh'
+          ? '地震安全响应期间，已停止提供常规路线指引。'
+          : '地震時の安全確保を優先するため、通常の経路・航路案内を停止しています。');
+  // 地上交通では、シミュレーション時は模擬候補（通信なし・userLocation 非導出）、
+  // 実データ経路（test_mode: false）では GSI の対象災害候補を同一構造で返す（#156）。
   const locationHint = context.from || context.busstop_name;
+  const shelterOptions = isTestMode
+    ? { skipNetwork: true, mock: true, userLocation: context.userLocation }
+    : { skipNetwork: false, mock: false, userLocation: context.userLocation };
   const groundShelters = mode === 'ground'
-    ? await getGroundEmergencyShelters(locationHint, hazardType, L, { skipNetwork: true, mock: true, userLocation: context.userLocation })
+    ? await getGroundEmergencyShelters(locationHint, hazardType, L, shelterOptions)
     : null;
-  const { userLocation: _ignoredLoc, hazardType: _ignoredHazard, ...safeContext } = context || {};
+  const {
+    userLocation: _ignoredLoc,
+    hazardType: _ignoredHazard,
+    compoundAdvice: _ignoredCompoundAdvice,
+    ...safeContext
+  } = context || {};
   const officialLinks = groundShelters?.official_links
     || buildOfficialLinks({
       municipalityCode: getGsiMunicipalityCode(locationHint || context.from_port),
       hazardType,
       userLang: L,
     });
-  const adviceKey = isTsunami ? 'emergency' : 'earthquake';
+  const adviceKey = isTsunami ? 'emergency' : (isFire ? 'fire' : 'earthquake');
+  const aiTransitAdvice = context?.compoundAdvice
+    || MULTILINGUAL_ADVICE[adviceKey]?.[L]
+    || MULTILINGUAL_ADVICE[adviceKey]?.ja;
   const payload = {
     // 安全フィールドが context により上書きされないよう、context を先に展開する
     // ユーザー座標自体はレスポンスへ生露出しない
@@ -1077,7 +1097,7 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
     official_links: officialLinks,
     presentation: buildDisasterPresentation({
       hazardType,
-      isSimulation: true,
+      isSimulation: isTestMode,
       containsMockCandidates: Boolean(groundShelters?.mock),
       userLang: L,
     }),
@@ -1095,10 +1115,10 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
           ? '这是地图搜索，并非已核实的最近或适用于该灾害的避难场所分配。请遵从当地政府的避难指示。'
           : '地図検索であり、最寄り・災害種別に適合した避難場所を確定するものではありません。自治体の避難情報に従ってください。',
     },
-    ai_transit_advice: MULTILINGUAL_ADVICE[adviceKey]?.[L] || MULTILINGUAL_ADVICE[adviceKey]?.ja,
-    test_mode: true,
-    simulated_failure_type: context.simulated_failure_type || hazardType,
-    external_api_called: false,
+    ai_transit_advice: aiTransitAdvice,
+    test_mode: isTestMode,
+    ...(isTestMode ? { simulated_failure_type: context.simulated_failure_type || hazardType } : {}),
+    external_api_called: isTestMode ? false : Boolean(groundShelters?.source_url),
   };
   return jsonResponse(payload, { displayText: buildDisasterDisplayText(payload, L) });
 }

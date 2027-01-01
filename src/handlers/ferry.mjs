@@ -535,12 +535,8 @@ export async function searchFerry(args, ctx = {}) {
   if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const parsedTest = parseTestMode({ from: rawFrom, to: rawTo, '-test': args['-test'], test: args.test, test_mode: args.test_mode });
   const testAdv = buildTestAdvice(parsedTest.simulatedFailure, userLang);
-  // 地震時はフェリー・水上バスの航路を提示しない。水面・岸辺から離れる避難を優先する。
-  if (isEarthquakeSimulation(testAdv)) {
-    return await buildEarthquakeSafetyResponse('water', userLang, { from_port: rawFrom, to_port: rawTo });
-  }
-  // 津波シミュレーションでも、実運航・時刻表を提示せず水上避難を優先する。
-  if (testAdv.failureAdviceKey === 'emergency' && testAdv.fc?.type === 'disaster') {
+  // 津波・地震（およびそれらを含む複合災害）時は優先順位（津波＞地震）に従って水上避難を優先する（#156）。
+  if (testAdv.primaryDisasterHazard === 'tsunami') {
     const simulatedTsunami = {
       active: true,
       source: 'JMA Tsunami Information (simulation)',
@@ -549,7 +545,21 @@ export async function searchFerry(args, ctx = {}) {
       detail_url: JMA_OFFICIAL_LINKS.tsunami,
       areas: []
     };
-    return await buildTsunamiWaterSafetyResponse(userLang, simulatedTsunami, { from_port: rawFrom, to_port: rawTo, test_mode: true, simulated_failure_type: parsedTest.simulatedFailure });
+    return await buildTsunamiWaterSafetyResponse(userLang, simulatedTsunami, {
+      from_port: rawFrom,
+      to_port: rawTo,
+      test_mode: true,
+      simulated_failure_type: parsedTest.simulatedFailure,
+      ...(testAdv.compoundHazards.length > 1 ? { compound_hazards: testAdv.compoundHazards } : {}),
+    });
+  }
+  if (testAdv.primaryDisasterHazard === 'earthquake' || isEarthquakeSimulation(testAdv)) {
+    return await buildEarthquakeSafetyResponse('water', userLang, {
+      from_port: rawFrom,
+      to_port: rawTo,
+      simulated_failure_type: parsedTest.simulatedFailure,
+      ...(testAdv.compoundHazards.length > 1 ? { compound_hazards: testAdv.compoundHazards } : {}),
+    });
   }
   if (!fromPort || !toPort) {
     const errMsg = userLang === 'en' ? 'Please specify both origin and destination ports.' :

@@ -30,7 +30,7 @@ import {
 import { jsonResponse, buildErrorResponse, getParams, buildGovFacilitySearchSupport, isInternalError, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
 import { haversineDistance, haversineM, roundCoord, directionsUrl, evaluateLocationQuality } from '../lib/geo.mjs';
 import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
-import { parseTestMode, detectFailureType, detectFailureTypes } from '../advice/transit-advice.mjs';
+import { parseTestMode, detectFailureType, detectFailureTypes, selectPrimaryDisasterHazard, rankDisasterHazards } from '../advice/transit-advice.mjs';
 import { getWeatherAdvice, stationToJmaArea } from '../advice/weather.mjs';
 import {
   buildEarthquakeSafetyResponse,
@@ -413,20 +413,32 @@ async function searchRouteInner(args, ctx = {}) {
         : '入力された緯度経度は小数点以下5桁に丸めたうえ、この検索の処理以外に保存・記録されません。徒歩経路リンクを開いたり共有したりすると、丸め後の起点座標が Google マップへ渡されます。')
     : undefined;
 
-  // 地震・複合地震災害時は鉄道・トラム・バス等の通常経路を提示せず、安全確保を優先する。
-  // 津波（emergency）を併発している場合は生命優先度に従い津波応答を返す。
+  // 津波・地震（およびそれらを含む複合災害）時は鉄道・トラム・バス等の通常経路を提示せず、
+  // 生命安全優先順位（津波＞火災＞地震＞浸水＞台風）に従って最優先災害の誘導と避難候補を返す（#156）。
   if (simulatedFailure) {
     const matchedSimTypes = detectFailureTypes(simSpec.failureSpec, userLang);
-    const hasEarthquakeSim = matchedSimTypes.some(t => t?.adviceKey === 'earthquake');
-    if (hasEarthquakeSim) {
-      const hasTsunamiSim = matchedSimTypes.some(t => t?.adviceKey === 'emergency' && t?.type === 'disaster');
-      const simHazard = hasTsunamiSim ? 'tsunami' : 'earthquake';
+    const rankedHazards = rankDisasterHazards(matchedSimTypes);
+    const primaryHazard = selectPrimaryDisasterHazard(matchedSimTypes);
+    const hasTsunamiOrQuake = rankedHazards.includes('tsunami') || rankedHazards.includes('earthquake');
+    if (hasTsunamiOrQuake && primaryHazard) {
+      const primaryAdviceKey = primaryHazard === 'tsunami' ? 'emergency' : primaryHazard;
+      const orderedKeys = [
+        primaryAdviceKey,
+        ...matchedSimTypes.map(m => m?.adviceKey).filter(Boolean),
+      ];
+      const compoundTexts = [...new Set(
+        orderedKeys.map(k => MULTILINGUAL_ADVICE[k]?.[userLang] || MULTILINGUAL_ADVICE[k]?.ja).filter(Boolean)
+      )];
+      const compoundAdvice = compoundTexts.length > 1 ? compoundTexts.join('\n') : undefined;
       return await buildEarthquakeSafetyResponse('ground', userLang, {
         from: fromInput || toNameLabel,
         to: toInput || toNameLabel,
         userLocation,
-        hazardType: simHazard,
+        hazardType: primaryHazard,
         simulated_failure_type: simulatedFailure,
+        simulated_failure_types: matchedSimTypes.map(m => m?.adviceKey).filter(Boolean),
+        ...(rankedHazards.length > 1 ? { compound_hazards: rankedHazards } : {}),
+        compoundAdvice,
       });
     }
   }
@@ -1542,7 +1554,8 @@ async function searchRouteInner(args, ctx = {}) {
   const isDisasterEvacuationCase = isDisasterRisk;
   if (effectiveEmergencyActive) {
     const alertHazardType = isDisasterEvacuationCase
-      ? (effectiveAdviceKey === 'emergency' ? 'tsunami' : (['earthquake', 'typhoon', 'flood', 'fire'].includes(effectiveAdviceKey) ? effectiveAdviceKey : 'typhoon'))
+      ? ((simulatedFailure && selectPrimaryDisasterHazard(simulatedMatches))
+        || (effectiveAdviceKey === 'emergency' ? 'tsunami' : (['earthquake', 'typhoon', 'flood', 'fire'].includes(effectiveAdviceKey) ? effectiveAdviceKey : 'typhoon')))
       : null;
     const alertSafety = alertHazardType
       ? buildDisasterTransportSafety(alertHazardType, 'ground', userLang)
