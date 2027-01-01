@@ -2,6 +2,12 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.68.2（2027-01-01）— #154: `get_timetable` 直通先の他社駅名（行先）の多言語表示対応
+
+- **#154 静的ローマ字→駅名辞書の拡充**: `src/handlers/search-route.mjs` に `buildStaticStationRomanToJa()` を追加し、`STATION_DISPLAY_NAMES`（鉄道駅・時刻表対象駅優先）→ `STATION_READINGS`（全 1,646 駅、ヘボン式 `n([bmp])→m$1` / `ii→i` 含む）→ `STATION_NAME_MAP`（ASCII キー）→ `ODPT_DESTINATION_ALIASES`（空港・旧称 ID 補完）→ バス停等の順で静的対応表をメモ化構築。`getStationRomanToJa()` がオフライン時でも東武・東急・小田急・西武・埼玉高速・JR 等の直通先駅名を解決可能。
+- **#154 行先・方面解決の正規化**: `src/handlers/timetable.mjs` に `resolveRomanStationTail` を追加し、`translateRailDirection` と `buildRow` で正規化キー照合を適用。辞書未登録かつ小文字 ASCII の行先末尾は先頭・区切り後を大文字化して返す。
+- **回帰テスト**: `tests/issue-154-regression.test.mjs` を新設（オフライン・4 ケース）。
+
 ### v2.68.1（2027-01-01）— #152/#153: SQLite 時刻表索引復元の駅 ID 照合修正＆GTFS ディスクキャッシュのテスト隔離
 
 - **#152 SQLite 時刻表索引復元の駅 ID 照合修正**: `stationIdTail`（`src/handlers/timetable.mjs`）および `indexOdptTimetable` の `tailOf`（`src/lib/gtfs-sqlite.mjs`）を `.` / `:` 両区切り対応へ変更し、SQLite 索引ヒット（`sqlHit`）からの復元時に `odpt.Station:<事業者>.<路線>.<末尾>` 形式で駅 ID を組み立てるように修正。これにより東京メトロ単独駅（上野・銀座・渋谷等）や #151 フォールバック先（南千住等）が `NO_DATA` になる不具合を解消。`train_id` 未設定の複数列車が 1 行に結合されないよう行番号フォールバックを追加し、`odpt:train` 欠落時は `owl:sameAs` / `odpt:trainNumber` を保存。

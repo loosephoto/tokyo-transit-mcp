@@ -744,6 +744,13 @@ export async function getTimetable(args, ctx = {}) {
       return map[raw]?.[lang] || raw;
     };
 
+    const resolveRomanStationTail = (rawTail) => {
+      if (!rawTail) return '';
+      const lower = String(rawTail).toLowerCase();
+      const norm = lower.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+      return romanToJa[lower] || (norm ? romanToJa[norm] : '') || '';
+    };
+
     const translateRailDirection = (dirUri, lang) => {
       if (!dirUri) return undefined;
       const raw = String(dirUri).split(/[.:]/).pop() || '';
@@ -759,7 +766,7 @@ export async function getTimetable(args, ctx = {}) {
       };
       if (map[raw]?.[lang]) return map[raw][lang];
       // 駅名ベースの方面（例: odpt.RailDirection:TokyoMetro.Asakusa）を日本語駅名→多言語表示へ変換
-      const jaName = romanToJa[raw.toLowerCase()];
+      const jaName = resolveRomanStationTail(raw);
       if (jaName) return getDisplayStationName(jaName, lang);
       return raw;
     };
@@ -770,7 +777,11 @@ export async function getTimetable(args, ctx = {}) {
       const arrivals = times.filter(x => x.kind === 'arrival');
       const destId = Array.isArray(t['odpt:destinationStation']) ? (t['odpt:destinationStation'][0] || '') : (t['odpt:destinationStation'] || '');
       const destTail = stationIdTail(destId);
-      const destJa = destTail ? (romanToJa[destTail.toLowerCase()] || destTail) : destId;
+      // 辞書未登録かつ小文字 ASCII のままなら先頭・区切り後を大文字化して可読性を保つ
+      const destFallback = /^[a-z][a-z0-9\-_]*$/.test(destTail)
+        ? destTail.replace(/(?:^|[-_])([a-z])/g, (_, c) => c.toUpperCase())
+        : destTail;
+      const destJa = destTail ? (resolveRomanStationTail(destTail) || destFallback) : destId;
       const destDisplay = getDisplayStationName(destJa, userLang);
 
       const rwRaw = t['odpt:railway'] || '';

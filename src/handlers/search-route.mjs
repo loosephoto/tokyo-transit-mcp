@@ -7,10 +7,13 @@
 import { cache, jmaBreaker, odptBreaker, API_BASE_URL, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { RAILWAY_LINES, CIRCULAR_LINES, AMBIGUOUS_STATION_LINES, STATION_COORDS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
-import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
+import { STATION_DISPLAY_NAMES, STATION_NAME_MAP, ODPT_RAILWAY_NAME_MAP } from '../data/station-names.mjs';
+import { BUS_STATION_DISPLAY_NAMES } from '../data/bus-station-display-names.mjs';
+import { STATION_READINGS } from '../data/station-readings.mjs';
 import { FERRY_PORT_MAP } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL, GBFS_BASE, GBFS_BASE_HELLOCYCLING, JMA_AREA_LABELS, FARE_OPERATORS, lineToOperatorId, FAILURE_SEVERITY_BY_ADVICE_KEY, UNSUPPORTED_FAILURE_ADVICE } from '../data/misc.mjs';
 import { getDisplayStationName, getDisplayLineName, getLineDisplayName, detectLanguage, resolveLang, translateWeather, translateTrainInfoDetail } from '../lib/lang.mjs';
+import { kanaToRomaji, simplify } from '../lib/kana-romaji.mjs';
 import {
   isActiveDisruptionForRouting,
   hasSubstituteTransportText,
@@ -53,16 +56,126 @@ export {
   buildDisplayText,
 };
 
+// timetable.mjs との循環依存を避けるため、時刻表対象事業者の接頭辞をここに定義する
+const TIMETABLE_OP_PREFIXES = new Set(['TokyoMetro', 'Toei', 'YokohamaMunicipal', 'TWR', 'MIR', 'TamaMonorail']);
+
+// ODPT 固有の空港・旧称駅 ID 末尾の補完辞書
+const ODPT_DESTINATION_ALIASES = {
+  hanedaairportdomesticterminal: '羽田空港第1・第2ターミナル',
+  hanedaairportinternationalterminal: '羽田空港第3ターミナル',
+  hanedaairportterminal1and2: '羽田空港第1・第2ターミナル',
+  hanedaairportterminal1: '羽田空港第1ターミナル',
+  hanedaairportterminal2: '羽田空港第2ターミナル',
+  hanedaairportterminal3: '羽田空港第3ターミナル',
+  naritaairportterminal1: '成田空港',
+  naritaairportterminal2and3: '空港第2ビル',
+  shinzushi: '逗子・葉山',
+};
+
+function normRomanKey(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+let _staticStationRomanToJa = null;
+
+/**
+ * 直通先の他社駅（東武・東急・小田急・西武・埼玉高速・JR 等）を含む
+ * 静的「ローマ字末尾 → 日本語駅名」対応表を構築する（初回 1 回のみ構築・メモ化）。
+ * 時刻表対象駅・鉄道駅をバス停や他社同名駅より優先して登録し、既存照合を壊さない。
+ */
+export function buildStaticStationRomanToJa() {
+  if (_staticStationRomanToJa) return _staticStationRomanToJa;
+  const map = {};
+  const putIfEmpty = (k, ja) => {
+    if (k && ja && !map[k]) map[k] = ja;
+  };
+
+  const ttLines = new Set(
+    Object.entries(ODPT_RAILWAY_NAME_MAP)
+      .filter(([sid]) => TIMETABLE_OP_PREFIXES.has(sid.split('.')[0]))
+      .map(([, ja]) => ja)
+  );
+  const ttStations = new Set();
+  for (const [st, arr] of Object.entries(STATION_TO_LINES)) {
+    if (arr.some(e => ttLines.has(e.line))) {
+      ttStations.add(st.replace(/[（(][^）)]+[）)]$/, '').trim());
+    }
+  }
+
+  const railDisp = [];
+  const busDisp = [];
+  for (const entry of Object.entries(STATION_DISPLAY_NAMES)) {
+    const isBus = Object.hasOwn(BUS_STATION_DISPLAY_NAMES, entry[0]) && /(?:駅前|駅|バス停)$/.test(entry[0]);
+    (isBus ? busDisp : railDisp).push(entry);
+  }
+
+  // 1) STATION_DISPLAY_NAMES の鉄道駅（時刻表対象駅優先）
+  for (const [ja, tr] of railDisp) {
+    if (!tr?.en || !ttStations.has(ja)) continue;
+    putIfEmpty(tr.en.toLowerCase(), ja);
+    putIfEmpty(normRomanKey(tr.en), ja);
+  }
+  for (const [ja, tr] of railDisp) {
+    if (!tr?.en || ttStations.has(ja)) continue;
+    putIfEmpty(tr.en.toLowerCase(), ja);
+    putIfEmpty(normRomanKey(tr.en), ja);
+  }
+
+  // 2) STATION_READINGS（全 1,646 駅、時刻表対象駅優先・括弧付き同名駅キー除外）
+  const addReading = (ja, kana) => {
+    if (/[（(]/.test(ja)) return;
+    const r = kanaToRomaji(kana);
+    for (const v of [simplify(r), simplify(r, { ouAtEndOnly: true }), r]) {
+      const n = normRomanKey(v);
+      putIfEmpty(n, ja);
+      putIfEmpty(n.replace(/n([bmp])/g, 'm$1'), ja);
+      putIfEmpty(n.replace(/ii/g, 'i'), ja);
+    }
+  };
+  for (const [ja, kana] of Object.entries(STATION_READINGS)) {
+    if (ttStations.has(ja)) addReading(ja, kana);
+  }
+  for (const [ja, kana] of Object.entries(STATION_READINGS)) {
+    if (!ttStations.has(ja)) addReading(ja, kana);
+  }
+
+  // 3) STATION_NAME_MAP（ASCII キーのみ・末尾 station/sta. 除外・括弧注記除去）
+  for (const [k, ja] of Object.entries(STATION_NAME_MAP)) {
+    if (!/^[a-z0-9\s\-.]+$/i.test(k)) continue;
+    if (/(?:station|sta\.?)$/i.test(k.trim())) continue;
+    const cleanJa = String(ja).replace(/[（(][^）)]+[）)]$/, '').trim();
+    if (!cleanJa) continue;
+    putIfEmpty(k.toLowerCase(), cleanJa);
+    putIfEmpty(normRomanKey(k), cleanJa);
+  }
+
+  // 4) ODPT 固有の空港・旧称駅 ID 末尾エイリアス
+  for (const [k, ja] of Object.entries(ODPT_DESTINATION_ALIASES)) {
+    putIfEmpty(k, ja);
+  }
+
+  // 5) バス停等の残り（既存互換・鉄道駅は上書きしない）
+  for (const [ja, tr] of busDisp) {
+    if (!tr?.en) continue;
+    putIfEmpty(tr.en.toLowerCase(), ja);
+    putIfEmpty(normRomanKey(tr.en), ja);
+  }
+
+  _staticStationRomanToJa = map;
+  return map;
+}
+
 export async function getStationRomanToJa(signal = null) {
   // 🔴 #94: モジュール変数の無期限保持をやめ、cache（TTL付き）に一本化。
   // キャッシュ期限切れ後は再取得する（ODPTデータ更新を反映し、古いマップを返し続けない）。
   const cached = cache.get(cache.stationRomanToJa.key);
   if (cached) return cached;
-  const map = {};
-  // 手動フォールバック: STATION_DISPLAY_NAMES の en 値（ローマ字）→ 日本語
-  for (const [ja, trans] of Object.entries(STATION_DISPLAY_NAMES)) {
-    if (trans.en) map[trans.en.toLowerCase()] = ja;
-  }
+  // 直通先の他社駅を含む静的辞書で初期化（オフライン時でも全 1,646 駅が解決可能）
+  const map = { ...buildStaticStationRomanToJa() };
   // ODPT odpt:Station から全駅を取得して上書き（より網羅的）
   try {
     const ops = ['TokyoMetro', 'Toei'];
@@ -78,7 +191,11 @@ export async function getStationRomanToJa(signal = null) {
       for (const s of (Array.isArray(rows) ? rows : [])) {
         const id = (s['owl:sameAs'] || '').split('.').pop();
         const title = s['dc:title'];
-        if (id && title) map[id.toLowerCase()] = title;
+        if (id && title) {
+          map[id.toLowerCase()] = title;
+          const n = normRomanKey(id);
+          if (n) map[n] = title;
+        }
       }
     }
   } catch (_) { /* フォールバックのみで続行 */ }
