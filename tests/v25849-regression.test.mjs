@@ -260,9 +260,9 @@ await test('言語判定・多言語・ハンドラ・セキュリティ・祝�
   const rsUnknown = await getRunningStatus({ operator: 'nonexistent_op', language: 'ja' });
   assert.equal(rsUnknown.structuredContent.status, 'ERROR');
   assert.equal(rsUnknown.isError, true);
-  const rsYuri = await getRunningStatus({ operator: 'yurikamome', language: 'ja' });
-  assert.equal(rsYuri.structuredContent.operators[0].error, 'unsupported_operator');
-  assert.ok(rsYuri.structuredContent.operators[0].url);
+  const rsBus = await getRunningStatus({ operator: 'toei_bus', language: 'ja' });
+  assert.equal(rsBus.structuredContent.operators[0].error, 'unsupported_operator');
+  assert.ok(rsBus.structuredContent.operators[0].url);
 
   const ac = new AbortController();
   ac.abort();

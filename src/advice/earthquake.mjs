@@ -143,7 +143,10 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
   const normLoc = normalizeShelterLocation(location);
   const municipalityCode = getGsiMunicipalityCode(normLoc);
   const hazardField = GSI_SHELTER_HAZARD_FIELDS[hazardType];
-  const loc = SHELTER_COORD_LOOKUP[normLoc];
+  const userLoc = options?.userLocation;
+  const loc = (userLoc && Number.isFinite(Number(userLoc.lat)) && Number.isFinite(Number(userLoc.lon)))
+    ? { lat: Number(userLoc.lat), lon: Number(userLoc.lon) }
+    : SHELTER_COORD_LOOKUP[normLoc];
   const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', storm_surge: '风暴潮', inland_flood: '内涝', landslide: '山体滑坡', fire: '火灾' };
   const labelTable = {
     ja: { source: '国土地理院', hazard: hazardField, disclaimer: '国土地理院の公開データに基づく候補です。最新の指定状況、開設状況、避難経路は自治体の公式情報と現場の指示を必ず確認してください。' },
@@ -323,11 +326,13 @@ export async function buildEarthquakeSafetyResponse(transport, userLang = 'ja', 
   // 地上交通では、出発地点の自治体別GeoJSONから「地震」に対応する候補だけを抽出する。
   // -test の地震シミュレーションでは外部取得（GSI GeoJSON）を行わない（#148）
   const groundShelters = mode === 'ground'
-    ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang, { skipNetwork: true, mock: true })
+    ? await getGroundEmergencyShelters(context.from || context.busstop_name, 'earthquake', userLang, { skipNetwork: true, mock: true, userLocation: context.userLocation })
     : null;
+  const { userLocation: _ignoredLoc, ...safeContext } = context || {};
   const payload = {
     // 安全フィールドが context により上書きされないよう、context を先に展開する
-    ...context,
+    // ユーザー座標自体はレスポンスへ生露出しない
+    ...safeContext,
     status: 'EMERGENCY_MODE_ACTIVE',
     detected_language: userLang,
     emergency_type: 'earthquake',

@@ -21,6 +21,7 @@ export const PERSISTABLE_PREFIXES = new Set([
   'bus_timetable',
   'bus_graph',
   'bus_stop_geo',
+  'bus_stop_station_links',
   'station_geo',
   'bus_pole_timetable',
   'ferry_gtfs',

@@ -437,6 +437,7 @@ const cache = {
   busPoleTimetable: { key: 'bus_pole_timetable', ttl: 600000 },
   busGraph: { key: 'bus_graph', ttl: 600000 },
   busStopGeo: { key: 'bus_stop_geo', ttl: 600000 },
+  busStopStationLinks: { key: 'bus_stop_station_links', ttl: 600000 },
   stationGeo: { key: 'station_geo', ttl: 600000 },
   // 🔴 v2.58.7: GTFS 静的 ZIP バッファのキャッシュ。
   //   GTFS zip は1事業者あたり数MB〜10MB超（川崎市バスは7.4MB）で、

@@ -154,8 +154,17 @@ export async function findNearestBikeStations(stationName, userLocation = null, 
       : BIKE_COORD_LOOKUP[stationName];
     if (!coord) return null;
     const baseLabel = (userLocation && typeof userLocation.lat === 'number') ? 'user_location' : 'station';
+    const dLat = maxDistance / 111_320;
+    const dLon = maxDistance / (111_320 * Math.max(0.1, Math.cos((coord.lat * Math.PI) / 180)));
+    const minLat = coord.lat - dLat, maxLat = coord.lat + dLat;
+    const minLon = coord.lon - dLon, maxLon = coord.lon + dLon;
     const available = data.stations
-      .filter(s => { const st = data.statuses[`${s.network}:${s.station_id}`] || data.statuses[s.station_id]; return st && st.is_renting && st.num_bikes_available > 0; })
+      .filter(s => {
+        if (typeof s.lat !== 'number' || typeof s.lon !== 'number') return false;
+        if (s.lat < minLat || s.lat > maxLat || s.lon < minLon || s.lon > maxLon) return false;
+        const st = data.statuses[`${s.network}:${s.station_id}`] || data.statuses[s.station_id];
+        return st && st.is_renting && st.num_bikes_available > 0;
+      })
       .map(s => {
         const st = data.statuses[`${s.network}:${s.station_id}`] || data.statuses[s.station_id];
         const name = typeof s.name === 'string' ? s.name : s.name?.ja || s.name?.[0]?.text || '?';
@@ -283,7 +292,7 @@ async function searchRouteInner(args, ctx = {}) {
 
   // 地震時は鉄道・トラム・バス等の通常経路を提示せず、安全確保を優先する。
   if (simulatedFailure && detectFailureType(simSpec.failureSpec, userLang)?.adviceKey === 'earthquake') {
-    return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromInput || toNameLabel, to: toInput || toNameLabel });
+    return await buildEarthquakeSafetyResponse('ground', userLang, { from: fromInput || toNameLabel, to: toInput || toNameLabel, userLocation });
   }
 
   // 🚄 特急・新幹線リクエスト: 経路グラフは普通列車ベースのため、該当駅の窓口案内を返す。

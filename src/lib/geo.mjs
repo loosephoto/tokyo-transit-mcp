@@ -104,3 +104,36 @@ export function evaluateLocationQuality(loc, { nowMs = Date.now(), lang = 'ja' }
     warnings
   };
 }
+
+/**
+ * 携帯利用時の位置情報入力（{ lat, lon, accuracy_m?, observed_at? } または "lat,lon"）を検証・正規化する。
+ */
+export function parseUserLocation(raw) {
+  let loc = null;
+  if (raw && typeof raw === 'object' && typeof raw.lat === 'number' && typeof raw.lon === 'number') {
+    loc = { lat: raw.lat, lon: raw.lon };
+    if (raw.accuracy_m !== undefined) loc.accuracy_m = raw.accuracy_m;
+    if (raw.observed_at !== undefined) loc.observed_at = raw.observed_at;
+  } else if (typeof raw === 'string') {
+    const m = raw.trim().match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+    if (m) loc = { lat: parseFloat(m[1]), lon: parseFloat(m[2]) };
+  }
+  if (!loc) return null;
+  if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon) || loc.lat < -90 || loc.lat > 90 || loc.lon < -180 || loc.lon > 180) {
+    return null;
+  }
+  return loc;
+}
+
+/**
+ * 位置情報利用時のプライバシー注記を 3 言語で返す（5桁丸め・非保存・徒歩経路リンクの注意）。
+ */
+export function formatLocationPrivacyNote(lang = 'ja') {
+  if (lang === 'en') {
+    return 'Coordinates are rounded to 5 decimal places and used only to process this request; they are not stored or logged. Opening or sharing a directions link sends the rounded start coordinates to Google Maps.';
+  }
+  if (lang === 'zh') {
+    return '坐标会四舍五入至小数点后5位，仅用于本次检索的处理，不会被保存或记录。打开或分享步行路线链接时，舍入后的起点坐标会发送给 Google 地图。';
+  }
+  return '入力された緯度経度は小数点以下5桁に丸めたうえ、この検索の処理以外に保存・記録されません。徒歩経路リンクを開いたり共有したりすると、丸め後の起点座標が Google マップへ渡されます。';
+}

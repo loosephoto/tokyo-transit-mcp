@@ -7,11 +7,14 @@
  */
 import axios from 'axios';
 import { jsonResponse, buildErrorResponse, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
-import { getDisplayLineName, translateTrainInfoDetail, resolveLang } from '../lib/lang.mjs';
+import { getDisplayLineName, getDisplayStationName, translateTrainInfoDetail, resolveLang } from '../lib/lang.mjs';
 import { API_KEY, API_BASE_URL, cache, odptBreaker, retryOnRateLimit, DEFAULT_HTTP_HEADERS } from '../config.mjs';
-import { OPERATOR_MAP, NON_RAIL_OPERATORS } from '../data/misc.mjs';
+import { OPERATOR_MAP, NON_RAIL_OPERATORS, lineToOperatorId } from '../data/misc.mjs';
 import { parseGtfsRtFeed } from '../lib/gtfs-realtime.mjs';
 import { hasActiveSuspensionText, hasTurnbackOperationText, hasDerailmentText, isServiceResumedText } from '../lib/train-status.mjs';
+import { parseUserLocation, evaluateLocationQuality, formatLocationPrivacyNote } from '../lib/geo.mjs';
+import { STATION_TO_LINES } from './route-graph.mjs';
+import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
 
@@ -33,11 +36,11 @@ export function classifyStatus(text) {
   if (/(見合わせ|運休|停止|遅延|遅れ).{0,8}(解除|解消|終了|ありません|なし)/.test(s) && !hasActiveSuspensionText(s) && !hasTurnbackOperationText(s)) {
     return 'normal';
   }
-  if (isServiceResumedText(s) && !/一部.*(見合わせ|運休|遅延|遅れ)/.test(s)) {
+  if (isServiceResumedText(s) && !/一部.*(見合わせ|運休|遅延|遅れ)/.test(s) && !/(遅延|遅れ|ダイヤ乱れ|乱れ)/.test(s)) {
     return 'normal';
   }
   if (hasTurnbackOperationText(s)) return 'partial';
-  if (/一部運休|一部.*見合わせ|一部.*運転取りやめ/.test(s)) return 'partial';
+  if (/一部運休|一部.*見合わせ|一部.*(運転取りやめ|運休)/.test(s)) return 'partial';
   if (hasActiveSuspensionText(s)) return 'suspended';
   if (hasDerailmentText(s) && !/(平常|通常通り|通常どおり|復旧|解除|解消)/.test(s)) return 'suspended';
   if (/一部.*(遅延|遅れ|ダイヤ乱れ)|(遅延|遅れ|ダイヤ乱れ).*一部/.test(s)) return 'partial';
@@ -127,6 +130,186 @@ async function fetchKeikyu(signal = null) {
     lines: [{ line: '京急線', status: classifyStatus(statusText), status_text: statusText || undefined, detail: undefined }],
     updated: m[1].trim()
   };
+}
+
+// ---------- アダプタ: 東急電鉄（unten2.json） ----------
+const TOKYU_LINES_META = [
+  ['ty', '東横線'],
+  ['mg', '目黒線'],
+  ['sh', '東急新横浜線'],
+  ['dt', '田園都市線'],
+  ['om', '大井町線'],
+  ['ik', '池上線'],
+  ['tm', '東急多摩川線'],
+  ['sg', '世田谷線'],
+  ['kd', 'こどもの国線'],
+];
+
+export function parseTokyuStatus(data) {
+  if (!data || typeof data !== 'object') throw new Error('Tokyu: invalid JSON response');
+  const lines = [];
+  for (const [code, lineName] of TOKYU_LINES_META) {
+    const rawText = data[`unten_${code}`];
+    if (typeof rawText !== 'string' || !rawText.trim()) continue;
+    const statusText = rawText.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const furikae = data[`furikae_${code}`];
+    const furikaeText = typeof furikae === 'string' ? furikae.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+    lines.push({
+      line: lineName,
+      status: classifyStatus(statusText),
+      status_text: statusText,
+      detail: furikaeText || undefined,
+    });
+  }
+  if (lines.length === 0) throw new Error('Tokyu: no lines parsed');
+  const updated = typeof data.kousin_jikoku === 'string'
+    ? data.kousin_jikoku.replace(/\s+/g, ' ').trim()
+    : undefined;
+  return { lines, updated: updated || undefined };
+}
+
+async function fetchTokyu(signal = null) {
+  const url = 'https://www.tokyu.co.jp/unten/unten2.json';
+  const res = await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal });
+  return parseTokyuStatus(parseJsonResponse(res.data));
+}
+
+// ---------- アダプタ: 京王電鉄（unkou_pc.html） ----------
+export function parseKeioStatus(html) {
+  const s = String(html || '');
+  const boxMatch = s.match(/class="[^"]*unko_txt[^"]*"[\s\S]*?<p[^>]*class="[^"]*status[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
+  if (!boxMatch) throw new Error('Keio: status block not parsed');
+  const statusText = boxMatch[1].replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  if (!statusText) throw new Error('Keio: empty status text');
+  return {
+    lines: [{ line: '京王線・井の頭線', status: classifyStatus(statusText), status_text: statusText, detail: undefined }],
+    updated: undefined,
+  };
+}
+
+async function fetchKeio(signal = null) {
+  const url = 'https://www.keio.co.jp/unkou/unkou_pc.html';
+  const html = String((await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data || '');
+  return parseKeioStatus(html);
+}
+
+// ---------- アダプタ: 京成電鉄（traininfo/index.php） ----------
+export function parseKeiseiStatus(html) {
+  const s = String(html || '');
+  const timeMatch = s.match(/<article[^>]*id=['"]time['"][^>]*>[\s\S]*?<span[^>]*class=['"]ja['"][^>]*>([\s\S]*?)<\/span>/i);
+  const updated = timeMatch
+    ? timeMatch[1].replace(/<[^>]+>/g, '').replace(/[【】]/g, '').replace(/\s+/g, ' ').trim()
+    : undefined;
+  const infoMatch = s.match(/<article[^>]*id=['"]info_dif['"][^>]*>[\s\S]*?<div[^>]*class=['"]ja['"][^>]*>([\s\S]*?)<\/div>/i);
+  if (!infoMatch) throw new Error('Keisei: status block not parsed');
+  const lines = [];
+  for (const dm of infoMatch[1].matchAll(/<dl[^>]*>([\s\S]*?)<\/dl>/gi)) {
+    const dtM = dm[1].match(/<dt[^>]*>([\s\S]*?)<\/dt>/i);
+    const ddM = dm[1].match(/<dd[^>]*>([\s\S]*?)<\/dd>/i);
+    const dtText = dtM ? dtM[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+    const ddText = ddM ? ddM[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+    const combined = [dtText, ddText].filter(Boolean).join(' ');
+    if (!combined) continue;
+    lines.push({
+      line: '京成線',
+      status: classifyStatus(combined),
+      status_text: dtText || combined,
+      detail: ddText && ddText !== dtText ? ddText : undefined,
+    });
+  }
+  if (lines.length === 0) throw new Error('Keisei: no lines parsed');
+  return { lines, updated: updated || undefined };
+}
+
+async function fetchKeisei(signal = null) {
+  const url = 'https://www.keisei.co.jp/traininfo/index.php?lang=ja';
+  const html = String((await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data || '');
+  return parseKeiseiStatus(html);
+}
+
+// ---------- アダプタ: 東京モノレール（diainfo.xml / Shift_JIS） ----------
+export function parseTokyoMonorailStatus(xml) {
+  const s = String(xml || '');
+  const infoM = s.match(/<INFO\b[^>]*>/i);
+  if (!infoM) throw new Error('TokyoMonorail: INFO tag not found');
+  const timeM = infoM[0].match(/TIME="(\d{12})"/i);
+  const updated = timeM
+    ? `${timeM[1].slice(0, 4)}-${timeM[1].slice(4, 6)}-${timeM[1].slice(6, 8)} ${timeM[1].slice(8, 10)}:${timeM[1].slice(10, 12)}`
+    : undefined;
+  const tagText = (tag) => {
+    const m = s.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+    return m ? m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+  };
+  const ntext = tagText('NTEXT');
+  const overtime = tagText('OVERTIME');
+  const statusTag = tagText('STATUS');
+  const bodyText = tagText('TEXT');
+  const mainText = ntext || overtime || statusTag || bodyText;
+  if (!mainText) throw new Error('TokyoMonorail: empty status text');
+  return {
+    lines: [{
+      line: '東京モノレール',
+      status: classifyStatus([statusTag, mainText, bodyText].filter(Boolean).join(' ')),
+      status_text: mainText,
+      detail: bodyText && bodyText !== mainText ? bodyText : undefined,
+    }],
+    updated,
+  };
+}
+
+async function fetchTokyoMonorail(signal = null) {
+  const url = 'https://www.tokyo-monorail.co.jp/cgi-bin/xml/diainfo.xml';
+  const res = await axios.get(url, { timeout: 15000, responseType: 'arraybuffer', headers: { 'User-Agent': UA }, signal });
+  const xml = new TextDecoder('shift_jis').decode(res.data);
+  return parseTokyoMonorailStatus(xml);
+}
+
+// ---------- アダプタ: ゆりかもめ（cms-2.yurikamome.co.jp/api/operation/） ----------
+export function parseYurikamomeStatus(html) {
+  const s = String(html || '');
+  const titleM = s.match(/class="[^"]*info_title[^"]*"[^>]*>([\s\S]*?)<\/h2>/i);
+  const updateM = s.match(/class="[^"]*info_update[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
+  const textM = s.match(/class="[^"]*info_text[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
+  const title = titleM ? titleM[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+  const updated = updateM ? updateM[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : undefined;
+  const body = textM ? textM[1].replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+  if (!title && !body) throw new Error('Yurikamome: status block not parsed');
+  const combined = [title, body].filter(Boolean).join(' ');
+  return {
+    lines: [{
+      line: 'ゆりかもめ',
+      status: classifyStatus(combined),
+      status_text: body || title,
+      detail: title && body && title !== body ? title : undefined,
+    }],
+    updated: updated || undefined,
+  };
+}
+
+async function fetchYurikamome(signal = null) {
+  const url = 'https://cms-2.yurikamome.co.jp/api/operation/';
+  const html = String((await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data || '');
+  return parseYurikamomeStatus(html);
+}
+
+// ---------- アダプタ: みなとみらい線（mm21railway.co.jp） ----------
+export function parseMinatomiraiStatus(html) {
+  const s = String(html || '');
+  const ddM = s.match(/<dd[^>]*id="nowService"[^>]*>([\s\S]*?)<\/dd>/i);
+  if (!ddM) throw new Error('Minatomirai: nowService block not parsed');
+  const infoM = ddM[1].match(/class="[^"]*info[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/i) || ddM[1].match(/class="[^"]*info[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+  const statusText = (infoM ? infoM[1] : ddM[1]).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  if (!statusText) throw new Error('Minatomirai: empty status text');
+  return {
+    lines: [{ line: 'みなとみらい線', status: classifyStatus(statusText), status_text: statusText, detail: undefined }],
+    updated: undefined,
+  };
+}
+
+async function fetchMinatomirai(signal = null) {
+  const url = 'https://www.mm21railway.co.jp/';
+  const html = String((await axios.get(url, { timeout: 15000, headers: { 'User-Agent': UA }, signal })).data || '');
+  return parseMinatomiraiStatus(html);
 }
 
 // ---------- アダプタ: ODPT TrainStatus（標準ライセンス事業者向け） ----------
@@ -298,13 +481,13 @@ const REGISTRY = {
   seibu: {
     key: 'seibu',
     name: { ja: '西武鉄道', en: 'Seibu Railway', zh: '西武铁道' },
-    url: 'https://www.seiburailway.jp/railway/info/',
+    url: 'https://www.seiburailway.jp/railway/railwayinfo/',
     fetch: null
   },
   sotetsu: {
     key: 'sotetsu',
     name: { ja: '相模鉄道', en: 'Sotetsu', zh: '相模铁道' },
-    url: 'https://www.sotetsu.co.jp/train/',
+    url: 'https://www.sotetsu.co.jp/train/status/',
     fetch: null
   },
   keikyu: {
@@ -316,20 +499,44 @@ const REGISTRY = {
   odakyu: {
     key: 'odakyu',
     name: { ja: '小田急', en: 'Odakyu', zh: '小田急' },
-    url: 'https://www.odakyu.jp/train/',
+    url: 'https://traininfo.odakyu-rt.jp/train_status',
     fetch: null
+  },
+  keio: {
+    key: 'keio',
+    name: { ja: '京王電鉄', en: 'Keio', zh: '京王电铁' },
+    url: 'https://www.keio.co.jp/unkou/unkou_pc.html',
+    fetch: fetchKeio
   },
   tokyu: {
     key: 'tokyu',
     name: { ja: '東急', en: 'Tokyu', zh: '东急' },
-    url: 'https://www.tokyu.co.jp/railway/unkou/',
-    fetch: null
+    url: 'https://www.tokyu.co.jp/unten2/unten.html',
+    fetch: fetchTokyu
   },
   keisei: {
     key: 'keisei',
     name: { ja: '京成電鉄', en: 'Keisei', zh: '京成电铁' },
-    url: 'https://www.keisei.co.jp/keisei/tetudou/unkou/index.php',
-    fetch: null
+    url: 'https://www.keisei.co.jp/traininfo/index.php?lang=ja',
+    fetch: fetchKeisei
+  },
+  tokyomonorail: {
+    key: 'tokyomonorail',
+    name: { ja: '東京モノレール', en: 'Tokyo Monorail', zh: '东京单轨' },
+    url: 'https://www.tokyo-monorail.co.jp/guidance/index.html',
+    fetch: fetchTokyoMonorail
+  },
+  yurikamome: {
+    key: 'yurikamome',
+    name: { ja: 'ゆりかもめ', en: 'Yurikamome', zh: '百合海鸥号' },
+    url: 'https://www.yurikamome.co.jp/ride-guidance/operation.html',
+    fetch: fetchYurikamome
+  },
+  minatomirai: {
+    key: 'minatomirai',
+    name: { ja: 'みなとみらい線', en: 'Minatomirai Line', zh: '港未来线' },
+    url: 'https://www.mm21railway.co.jp/',
+    fetch: fetchMinatomirai
   }
 };
 
@@ -349,6 +556,10 @@ const OPERATOR_ALIASES = {
   '小田急': 'odakyu', 'odakyu': 'odakyu', 'odakyu railway': 'odakyu',
   '東急': 'tokyu', 'tokyu': 'tokyu', 'tokyu railway': 'tokyu',
   '京成電鉄': 'keisei', '京成': 'keisei', 'keisei': 'keisei', 'keisei railway': 'keisei',
+  '京王電鉄': 'keio', '京王': 'keio', 'keio': 'keio', 'keio corporation': 'keio',
+  '東京モノレール': 'tokyomonorail', 'tokyo monorail': 'tokyomonorail', 'tokyomonorail': 'tokyomonorail',
+  'ゆりかもめ': 'yurikamome', 'yurikamome': 'yurikamome',
+  'みなとみらい線': 'minatomirai', '横浜高速鉄道': 'minatomirai', 'minatomirai': 'minatomirai', 'minatomirai line': 'minatomirai',
   // 中国語エイリアス
   'jr东日本': 'jreast',
   '东京地铁': 'tokyometro',
@@ -362,10 +573,14 @@ const OPERATOR_ALIASES = {
   '相模铁道': 'sotetsu', '相铁': 'sotetsu',
   '京滨急行': 'keikyu',
   '东急': 'tokyu',
-  '京成电铁': 'keisei'
+  '京成电铁': 'keisei',
+  '京王电铁': 'keio',
+  '东京单轨': 'tokyomonorail', '东京单轨电车': 'tokyomonorail',
+  '百合海鸥号': 'yurikamome', '百合鸥': 'yurikamome',
+  '港未来线': 'minatomirai'
 };
 
-const ORDER = ['jreast', 'tokyometro', 'tobu', 'toei', 'seibu', 'sotetsu', 'keikyu', 'odakyu', 'tokyu', 'keisei', 'mir', 'twr', 'yokohamamunicipal', 'tamamonorail'];
+const ORDER = ['jreast', 'tokyometro', 'tobu', 'toei', 'seibu', 'sotetsu', 'keikyu', 'odakyu', 'keio', 'tokyu', 'keisei', 'mir', 'twr', 'yurikamome', 'tokyomonorail', 'minatomirai', 'yokohamamunicipal', 'tamamonorail'];
 
 export function localizeStatusLine(line, userLang) {
   const status = STATUS_MAP[line.status]?.[userLang] || line.status;
@@ -391,6 +606,27 @@ export function localizeStatusLine(line, userLang) {
 const RUNNING_STATUS_CACHE_TTL_MS = 60000;
 const RUNNING_STATUS_CACHE_PREFIX = 'running_status_op:';
 
+const OPERATOR_ID_TO_REGISTRY_KEY = {
+  'JR-East': 'jreast',
+  TokyoMetro: 'tokyometro',
+  Tobu: 'tobu',
+  Toei: 'toei',
+  Seibu: 'seibu',
+  Sotetsu: 'sotetsu',
+  Keikyu: 'keikyu',
+  Odakyu: 'odakyu',
+  Keio: 'keio',
+  Tokyu: 'tokyu',
+  Keisei: 'keisei',
+  MIR: 'mir',
+  TWR: 'twr',
+  Yurikamome: 'yurikamome',
+  TokyoMonorail: 'tokyomonorail',
+  Minatomirai: 'minatomirai',
+  YokohamaMunicipal: 'yokohamamunicipal',
+  TamaMonorail: 'tamamonorail',
+};
+
 export async function getRunningStatus(args, ctx = {}) {
   // 🔴 v2.58.21: キャンセルを HTTP まで貫通させる（extra.signal）
   const signal = ctx?.signal || null;
@@ -400,7 +636,60 @@ export async function getRunningStatus(args, ctx = {}) {
   if (isAbortError(null, signal)) return cancelledResponse(userLang);
   const rawOp = String(args?.operator || 'all').trim().toLowerCase();
   const opKey = OPERATOR_ALIASES[rawOp] || rawOp;
-  const wanted = opKey === 'all' || opKey === '' ? ORDER : [opKey];
+  const userLocation = parseUserLocation(args?.user_location);
+  const isAllMode = opKey === 'all' || opKey === '';
+
+  let wanted = isAllMode ? ORDER : [opKey];
+  let nearbyContext = undefined;
+  let nearbyLinesSet = null;
+  let locationQuality = undefined;
+  let privacyNote = undefined;
+
+  // 携帯利用時の位置情報指定（かつ operator 未指定 / all）なら近隣駅の所属事業者だけを取得する
+  if (userLocation && isAllMode) {
+    const reqRadius = Number(args?.radius_m);
+    const baseRadius = Number.isFinite(reqRadius) ? Math.min(10000, Math.max(100, Math.round(reqRadius))) : 1500;
+    const stationGeo = buildStationGeoMap(null);
+    let effectiveRadius = baseRadius;
+    let nearStations = rankNearby(userLocation.lat, userLocation.lon, stationGeo, baseRadius, 5);
+    if (nearStations.length === 0 && baseRadius < 3000) {
+      effectiveRadius = 3000;
+      nearStations = rankNearby(userLocation.lat, userLocation.lon, stationGeo, 3000, 5);
+    }
+    const opSet = new Set();
+    const lineSet = new Set();
+    const stationsOut = nearStations.map((st) => {
+      const lines = (STATION_TO_LINES[st.name] || []).map((e) => e.line);
+      for (const ln of lines) {
+        lineSet.add(ln);
+        const opId = lineToOperatorId(ln);
+        const regKey = opId ? OPERATOR_ID_TO_REGISTRY_KEY[opId] : null;
+        if (regKey && REGISTRY[regKey]) opSet.add(regKey);
+      }
+      return {
+        name: getDisplayStationName(st.name, userLang),
+        distance_m: st.distance_m,
+        walk_minutes: walkMinutes(st.distance_m),
+        lines: lines.map((l) => getDisplayLineName(l, userLang)),
+      };
+    });
+    wanted = [...opSet];
+    nearbyLinesSet = lineSet;
+    locationQuality = evaluateLocationQuality(userLocation, { lang: userLang }) || undefined;
+    privacyNote = formatLocationPrivacyNote(userLang);
+    nearbyContext = {
+      radius_m: effectiveRadius,
+      stations: stationsOut,
+      operators: wanted,
+      ...(wanted.length === 0 ? {
+        note: userLang === 'en'
+          ? 'No supported railway operators were found near your location.'
+          : userLang === 'zh'
+            ? '您所在位置附近未找到支持运行状况查询的铁路运营商。'
+            : '現在地周辺に対応事業者の駅が見つかりませんでした。'
+      } : {}),
+    };
+  }
 
   // 単一事業者指定で REGISTRY 外の場合:
   // - OPERATOR_MAP / NON_RAIL_OPERATORS に実在する事業者（yurikamome 等）は「リアルタイム非対応＋公式URL」として案内
@@ -440,8 +729,17 @@ export async function getRunningStatus(args, ctx = {}) {
     });
   }
 
-  const result = { status: 'SUCCESS', detected_language: userLang, timestamp: new Date().toISOString(), operators: [] };
+  const result = {
+    status: 'SUCCESS',
+    detected_language: userLang,
+    timestamp: new Date().toISOString(),
+    operators: [],
+    ...(nearbyContext ? { nearby_context: nearbyContext } : {}),
+    ...(locationQuality ? { location_quality: locationQuality } : {}),
+    ...(privacyNote ? { privacy_note: privacyNote } : {}),
+  };
   const operatorResults = new Map();
+  const nearbyLinesStatus = [];
 
   // 並行フェッチ（一部失敗しても全体は成功を返す）
   let cancelled = false;
@@ -460,7 +758,17 @@ export async function getRunningStatus(args, ctx = {}) {
         // L1 メモリのみに 60 秒保持（PERSISTABLE_PREFIXES 外のため SQLite 永続化対象外）
         cache.set(opCacheKey, data, RUNNING_STATUS_CACHE_TTL_MS);
       }
-      const lines = (data.lines || []).map((l) => localizeStatusLine(l, userLang));
+      const lines = (data.lines || []).map((l) => {
+        const localized = localizeStatusLine(l, userLang);
+        if (nearbyLinesSet && l.status !== 'normal') {
+          const resolved = resolveDirectOperatorLineNames(key, l.line, `${l.status_text || ''} ${l.detail || ''}`);
+          const hitsNearby = l.line === '全線' || resolved.some((rn) => nearbyLinesSet.has(rn));
+          if (hitsNearby) {
+            nearbyLinesStatus.push({ operator: key, ...localized });
+          }
+        }
+        return localized;
+      });
       operatorResults.set(key, {
         operator: def.key, name: def.name[userLang] || def.name.ja, available: true, updated: data.updated,
         url: def.url, lines
@@ -481,6 +789,7 @@ export async function getRunningStatus(args, ctx = {}) {
     }
   }));
   result.operators = wanted.map((key) => operatorResults.get(key)).filter(Boolean);
+  if (nearbyContext) result.nearby_lines_status = nearbyLinesStatus;
 
   // 🔴 v2.58.21: キャンセル（AbortSignal）で中断された場合は CANCELLED を返す
   if (cancelled || signal?.aborted) {
@@ -560,17 +869,59 @@ export function resolveDirectOperatorLineNames(operatorKey, rawLineName, detailT
     if (/全線/.test(combined)) return ['京急本線', '京急空港線', '京急大師線', '京急逗子線', '京急久里浜線'];
     return ['京急本線'];
   }
+  if (operatorKey === 'tokyu') {
+    if (line === '東横線') return ['東急東横線'];
+    if (line === '目黒線') return ['東急目黒線'];
+    if (line === '東急新横浜線' || line === '新横浜線') return ['東急新横浜線'];
+    if (line === '田園都市線') return ['東急田園都市線'];
+    if (line === '大井町線') return ['東急大井町線'];
+    if (line === '池上線') return ['東急池上線'];
+    if (line === '東急多摩川線' || line === '多摩川線') return ['東急多摩川線'];
+    if (line === '世田谷線') return ['東急世田谷線'];
+    return [];
+  }
+  if (operatorKey === 'keio') {
+    // detailText（実際の障害本文）に路線名があればそれを優先（line が "京王線・井の頭線" の固定ラベルのため）
+    const detail = String(detailText || '');
+    const matchTarget = detail || String(line || '');
+    const specific = [];
+    if (/井の頭線/.test(matchTarget)) specific.push('京王井の頭線');
+    if (/相模原線/.test(matchTarget)) specific.push('京王相模原線');
+    if (/高尾線/.test(matchTarget)) specific.push('京王高尾線');
+    if (/動物園線/.test(matchTarget)) specific.push('京王動物園線');
+    if (/京王線/.test(matchTarget)) specific.push('京王線');
+    if (specific.length) return specific;
+    return ['京王線', '京王井の頭線'];
+  }
+  if (operatorKey === 'keisei') {
+    const detail = String(detailText || '');
+    const matchTarget = detail || String(line || '');
+    const specific = [];
+    if (/押上線/.test(matchTarget)) specific.push('京成押上線');
+    if (/金町線/.test(matchTarget)) specific.push('京成金町線');
+    if (/千葉線/.test(matchTarget)) specific.push('京成千葉線');
+    if (/千原線/.test(matchTarget)) specific.push('京成千原線');
+    if (/松戸線/.test(matchTarget)) specific.push('京成松戸線');
+    if (/スカイアクセス|成田空港線/.test(matchTarget)) specific.push('京成成田空港線');
+    if (/東成田線/.test(matchTarget)) specific.push('東成田線');
+    if (/本線/.test(matchTarget)) specific.push('京成本線');
+    if (specific.length) return specific;
+    return ['京成本線', '京成押上線', '京成成田空港線'];
+  }
+  if (operatorKey === 'tokyomonorail') return ['東京モノレール'];
+  if (operatorKey === 'yurikamome') return ['ゆりかもめ'];
+  if (operatorKey === 'minatomirai') return ['みなとみらい線'];
   return [];
 }
 
-const DIRECT_DISRUPTION_OPERATORS = ['jreast', 'tobu', 'keikyu'];
+const DIRECT_DISRUPTION_OPERATORS = ['jreast', 'tobu', 'keikyu', 'tokyu', 'keio', 'keisei', 'tokyomonorail', 'yurikamome', 'minatomirai'];
 
 /**
  * JR東日本・東武・京急の公式運行状況ページから、現在進行中の障害（運転見合わせ・一部運休・折り返し・脱線）を
  * 取得して返す。get_running_status と 60 秒 L1 キャッシュを共有し、個社失敗時は例外を投げず空として縮退する。
  */
 export async function fetchDirectOperatorDisruptions(signal = null) {
-  if (signal?.aborted) return [];
+  if (signal?.aborted || process.env.TOKYO_TRANSIT_OFFLINE_NO_NET === '1') return [];
   const results = await Promise.allSettled(DIRECT_DISRUPTION_OPERATORS.map(async (key) => {
     const def = REGISTRY[key];
     if (!def?.fetch) return [];

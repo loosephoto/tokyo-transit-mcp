@@ -10,6 +10,7 @@ import { STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { getPrefectureBounds } from '../data/prefecture-bounds.mjs';
 import { resolveLang, detectLanguage, translateWeather, toJapaneseStationName, getDisplayStationName } from '../lib/lang.mjs';
 import { jsonResponse, buildErrorResponse, parseJsonResponse, isAbortError, cancelledResponse } from '../lib/common.mjs';
+import { parseUserLocation, evaluateLocationQuality, formatLocationPrivacyNote, roundCoord, haversineM } from '../lib/geo.mjs';
 import axios from 'axios';
 
 // #96: 座標→府県 自動解決。駅名は手動辞書（JMA_AREA_MAP）より先に検索するのではなく、
@@ -323,49 +324,116 @@ export function placeToSubarea(name) {
   return null;
 }
 
+// COORD_LOOKUP から BBox 事前フィルタ＋haversineM で最寄り地点を検索する（advice → handlers の逆方向依存を回避）
+function findNearestKnownPlace(lat, lon, maxM = 5000) {
+  const dLat = maxM / 111_320;
+  const dLon = maxM / (111_320 * Math.max(0.1, Math.cos((lat * Math.PI) / 180)));
+  const minLat = lat - dLat, maxLat = lat + dLat;
+  const minLon = lon - dLon, maxLon = lon + dLon;
+  let best = null;
+  let bestMuni = null;
+  for (const [name, coord] of Object.entries(COORD_LOOKUP)) {
+    if (!Array.isArray(coord) || typeof coord[0] !== 'number' || typeof coord[1] !== 'number') continue;
+    const cLat = coord[0], cLon = coord[1];
+    if (cLat < minLat || cLat > maxLat || cLon < minLon || cLon > maxLon) continue;
+    const d = haversineM(lat, lon, cLat, cLon);
+    if (d > maxM) continue;
+    const distM = Math.round(d);
+    if (!best || distM < best.distance_m) best = { name, distance_m: distM };
+    if (PLACE_MUNICIPALITY[name] && (!bestMuni || distM < bestMuni.distance_m)) {
+      bestMuni = { name, distance_m: distM };
+    }
+  }
+  return bestMuni || best;
+}
+
 export async function getWeather(args, ctx = {}) {
   const signal = ctx?.signal || null;
   const rawArea = args.area_name || '';
-  const userLang = resolveLang(args) || detectLanguage(rawArea) || 'ja';
+  const userLocation = parseUserLocation(args.user_location);
+  const userLang = resolveLang(args) || (rawArea ? detectLanguage(rawArea) : 'ja') || 'ja';
   if (isAbortError(null, signal)) return cancelledResponse(userLang);
-  // 🔴 #93: stationToJmaArea 経由で府県予報区コードを解決（無効な区・市コードを使わない）
-  // 🔴 v2.58.14: 未対応の地域名を無言で東京に置換しない（従来は 'ソウル' でも東京の天気を SUCCESS で返した）。
-  const resolvedCode = resolveJmaArea(rawArea);
-  if (!resolvedCode) {
-    if (!rawArea.trim()) {
-      const emptyMsg = userLang === 'en' ? 'Please specify an area or station name (e.g. Tokyo, Yokohama, Shibuya).'
-        : userLang === 'zh' ? '请指定地域或车站名称（如 东京、横滨、涩谷）。'
-          : '地域名または駅名を指定してください（東京・横浜・渋谷など）。';
-      return jsonResponse(buildErrorResponse('INVALID_INPUT', emptyMsg, { userLang }));
+
+  let areaCode = null;
+  let areaName = rawArea || '東京';
+  let resolvedFromLocation = undefined;
+  let locationQuality = undefined;
+  let privacyNote = undefined;
+  let locStationName = '';
+
+  if (!rawArea.trim() && userLocation) {
+    // 携帯利用時の位置情報から JMA 府県予報区コードと最寄り駅自治体を解決
+    areaCode = prefectureCodeFromCoords(userLocation.lat, userLocation.lon);
+    if (!areaCode) {
+      const msg = userLang === 'en'
+        ? 'Could not determine a Japanese weather area from the provided coordinates. Please specify an area_name in Japan.'
+        : userLang === 'zh'
+          ? '无法根据提供的坐标确定日本的天气预报区域，请指定日本境内的 area_name。'
+          : '指定された座標から日本の気象予報区を特定できませんでした。日本の地域名または駅名を指定してください。';
+      return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
     }
-    const msg = userLang === 'en'
-      ? `Weather is not available for "${rawArea}". Specify a Japanese area or station (e.g. Tokyo, Yokohama, Shibuya).`
-      : userLang === 'zh'
-        ? `无法获取「${rawArea}」的天气。请指定日本的地域或车站（如 东京、横滨、涩谷）。`
-        : `「${rawArea}」の天気は取得できません。日本の地域名または駅名（東京・横浜・渋谷など）を指定してください。`;
-    return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, area: rawArea }));
+    const nearest = findNearestKnownPlace(userLocation.lat, userLocation.lon, 5000);
+    if (nearest?.name) locStationName = nearest.name;
+    locationQuality = evaluateLocationQuality(userLocation, { lang: userLang }) || undefined;
+    privacyNote = formatLocationPrivacyNote(userLang);
+    const labelFallback = (JMA_AREA_LABELS[areaCode] && (JMA_AREA_LABELS[areaCode][userLang] || JMA_AREA_LABELS[areaCode].ja)) || areaCode;
+    areaName = locStationName || labelFallback;
+    resolvedFromLocation = {
+      lat: roundCoord(userLocation.lat, 5),
+      lon: roundCoord(userLocation.lon, 5),
+      area_code: areaCode,
+      ...(locStationName ? { nearest_station: getDisplayStationName(locStationName, userLang), distance_m: nearest.distance_m } : {})
+    };
+  } else {
+    // 🔴 #93: stationToJmaArea 経由で府県予報区コードを解決（無効な区・市コードを使わない）
+    // 🔴 v2.58.14: 未対応の地域名を無言で東京に置換しない（従来は 'ソウル' でも東京の天気を SUCCESS で返した）。
+    const resolvedCode = resolveJmaArea(rawArea);
+    if (!resolvedCode) {
+      if (!rawArea.trim()) {
+        const emptyMsg = userLang === 'en' ? 'Please specify an area or station name (e.g. Tokyo, Yokohama, Shibuya) or user_location.'
+          : userLang === 'zh' ? '请指定地域或车站名称（如 东京、横滨、涩谷）或 user_location。'
+            : '地域名・駅名（東京・横浜・渋谷など）または現在地（user_location）を指定してください。';
+        return jsonResponse(buildErrorResponse('INVALID_INPUT', emptyMsg, { userLang }));
+      }
+      const msg = userLang === 'en'
+        ? `Weather is not available for "${rawArea}". Specify a Japanese area or station (e.g. Tokyo, Yokohama, Shibuya).`
+        : userLang === 'zh'
+          ? `无法获取「${rawArea}」的天气。请指定日本的地域或车站（如 东京、横滨、涩谷）。`
+          : `「${rawArea}」の天気は取得できません。日本の地域名または駅名（東京・横浜・渋谷など）を指定してください。`;
+      return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, area: rawArea }));
+    }
+    areaCode = resolvedCode;
+    areaName = rawArea || '東京';
   }
-  const areaCode = resolvedCode;
-  const areaName = rawArea || '東京';
   const injectedForecast = ctx?._jmaForecast || null;
   try {
     // getWeatherAdvice 側で新鮮キャッシュ確認→canExecute()→キャンセル時 releaseHalfOpenProbe() を一元管理する
-    const normalizedArea = zhJaName(toJapaneseStationName(rawArea));
+    const lookupSource = (!rawArea.trim() && userLocation) ? locStationName : rawArea;
+    const normalizedArea = zhJaName(toJapaneseStationName(lookupSource));
     // 駅サフィックス付き（例: 「大島駅」）や鉄道駅辞書由来の逆引き（例: 'Ojima' → '大島'）が
     // 離島一次細分区域（伊豆大島）へ誤解決されないようにする（#137）
-    const hasStationSuffix = /(?:駅|站|\s*sta\.?|\s*station)$/iu.test(rawArea.trim());
+    const hasStationSuffix = /(?:駅|站|\s*sta\.?|\s*station)$/iu.test(lookupSource.trim());
     const subAreaQuery = hasStationSuffix && !/(?:駅|站|\s*sta\.?|\s*station)$/iu.test(normalizedArea)
       ? `${normalizedArea}駅`
       : normalizedArea;
-    const directSub = placeToSubarea(rawArea);
-    const fallbackSub = (!directSub && normalizedArea !== rawArea) ? placeToSubarea(subAreaQuery) : null;
+    const directSub = lookupSource ? placeToSubarea(lookupSource) : null;
+    const fallbackSub = (!directSub && normalizedArea !== lookupSource) ? placeToSubarea(subAreaQuery) : null;
     const subArea = directSub || (fallbackSub && !ISLAND_SUBAREAS.has(fallbackSub) ? fallbackSub : null);
     const { advice, weather, windText, waveText, isHot, isSevere, maxTemp, areaRegionName } = await getWeatherAdvice(userLang, areaCode, subArea, { forecastData: injectedForecast, signal });
     // #93: 駅名指定時は「上野（台東区）」のように自治体名を併記。「渋谷」→「渋谷区」等は自治体名のみ表示。
-    const muni = placeToMunicipality(rawArea) || (normalizedArea !== rawArea ? placeToMunicipality(normalizedArea) : null);
+    const muni = lookupSource ? (placeToMunicipality(lookupSource) || (normalizedArea !== lookupSource ? placeToMunicipality(normalizedArea) : null)) : null;
     const muniLabel = muni ? (muni[userLang] || muni.ja) : null;
     let displayArea;
-    if (muniLabel) {
+    if (!rawArea.trim() && userLocation) {
+      const curLabel = userLang === 'en' ? 'Current location' : userLang === 'zh' ? '当前位置' : '現在地';
+      if (muniLabel) {
+        displayArea = userLang === 'en' ? `${curLabel} (${muniLabel})` : `${curLabel}（${muniLabel}）`;
+      } else {
+        const areaLabel = JMA_AREA_LABELS[areaCode];
+        const pref = (areaLabel && areaLabel[userLang]) || areaName;
+        displayArea = userLang === 'en' ? `${curLabel} (${pref})` : `${curLabel}（${pref}）`;
+      }
+    } else if (muniLabel) {
       const baseJa = (normalizedArea || rawArea).replace(/(?:駅|站|\s*sta\.?|\s*station)$/iu, '').trim();
       const inputShort = rawArea.replace(/(?:駅|站|\s*sta\.?|\s*station)$/iu, '').replace(/区$/, '').trim();
       const muniShort = muniLabel.replace(/区$/, '');
@@ -408,7 +476,10 @@ export async function getWeather(args, ctx = {}) {
       wave: waveText ? translateWeather(waveText, userLang) : undefined,
       is_severe_weather: isSevere || undefined,
       max_temp: maxTemp ?? undefined,
-      heat_alert: isHot || undefined
+      heat_alert: isHot || undefined,
+      resolved_from_location: resolvedFromLocation,
+      location_quality: locationQuality,
+      privacy_note: privacyNote
     });
   } catch (error) {
     if (isAbortError(error, signal)) return cancelledResponse(userLang);

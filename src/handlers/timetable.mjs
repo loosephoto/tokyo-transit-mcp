@@ -13,6 +13,10 @@ import { resolveLang, detectLanguage, getDisplayStationName, getDisplayLineName,
 import { normalizeStationName, getStationRomanToJa } from './search-route.mjs';
 import { resolveStationQueryName } from './route-graph.mjs';
 import { getToeiGtfsStationTimetable } from '../lib/toei-gtfs-timetable.mjs';
+import { formatLocationPrivacyNote, parseUserLocation, evaluateLocationQuality, roundCoord, directionsUrl } from '../lib/geo.mjs';
+import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
+import { getGtfsSqliteIndex } from '../lib/gtfs-sqlite.mjs';
+import { STATION_TO_LINES } from './route-graph.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
 import { isEarthquakeSimulation, buildEarthquakeSafetyResponse } from '../advice/earthquake.mjs';
 import axios from 'axios';
@@ -218,6 +222,41 @@ export function stationRecordMatches(record, stationName, romanToJa = {}) {
 
 export const TIMETABLE_OPERATORS = ['TokyoMetro', 'Toei', 'YokohamaMunicipal', 'TWR', 'MIR', 'TamaMonorail'];
 
+// 駅名 → ODPT 時刻表対象路線 ID 配列の逆引き索引（モジュール読み込み時に 1 回だけ構築）
+const STATION_TO_TIMETABLE_RAILWAYS = (() => {
+  const nameToOdptIds = new Map();
+  for (const [shortId, jaName] of Object.entries(ODPT_RAILWAY_NAME_MAP)) {
+    const op = shortId.split('.')[0];
+    if (!TIMETABLE_OPERATORS.includes(op)) continue;
+    const fullId = `odpt.Railway:${shortId}`;
+    let list = nameToOdptIds.get(jaName);
+    if (!list) {
+      list = [];
+      nameToOdptIds.set(jaName, list);
+    }
+    if (!list.includes(fullId)) list.push(fullId);
+  }
+  const map = new Map();
+  for (const [stName, entries] of Object.entries(STATION_TO_LINES)) {
+    const ids = new Set();
+    for (const e of entries) {
+      const matched = nameToOdptIds.get(e.line);
+      if (matched) {
+        for (const id of matched) ids.add(id);
+      }
+    }
+    map.set(stName, [...ids]);
+  }
+  return map;
+})();
+
+function formatJstHHMM(nowMs, addMinutes = 0) {
+  const d = new Date(nowMs + addMinutes * 60_000 + 9 * 3_600_000);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export async function getTimetableRailways(signal = null) {
   // 🔴 #94: モジュール変数の無期限保持をやめ、cache（TTL付き）に一本化。
   // 障害中に取得した古い路線リストを復旧後も返し続ける問題を防ぐ。
@@ -252,7 +291,38 @@ export async function getTimetableRailways(signal = null) {
 
 export async function getTimetable(args, ctx = {}) {
   const signal = ctx?.signal || null;
-  const rawStation = args.station_name || '';
+  const userLocation = parseUserLocation(args?.user_location);
+  let rawStation = args.station_name || '';
+  const initialLang = resolveLang(args) || (rawStation ? detectLanguage(rawStation) : 'ja') || 'ja';
+  if (isAbortError(null, signal)) return cancelledResponse(initialLang);
+
+  let resolvedFromLocation = undefined;
+  let locationQuality = undefined;
+  let privacyNote = undefined;
+  let originWalkMin = 0;
+
+  if (!String(rawStation || '').trim() && userLocation) {
+    const nearest = rankNearby(userLocation.lat, userLocation.lon, buildStationGeoMap(null), 5000, 1)[0] || null;
+    if (!nearest) {
+      const msg = initialLang === 'en'
+        ? 'No railway stations found within 5 km of your location.'
+        : initialLang === 'zh'
+          ? '您所在位置半径5公里内未找到铁路车站。'
+          : '現在地から半径5km以内に鉄道駅が見つかりませんでした。';
+      return jsonResponse({ status: 'NO_DATA', detected_language: initialLang, message: msg, privacy_note: formatLocationPrivacyNote(initialLang) });
+    }
+    rawStation = nearest.name;
+    originWalkMin = walkMinutes(nearest.distance_m);
+    locationQuality = evaluateLocationQuality(userLocation, { lang: initialLang }) || undefined;
+    privacyNote = formatLocationPrivacyNote(initialLang);
+    resolvedFromLocation = {
+      station: getDisplayStationName(nearest.name, initialLang),
+      distance_m: nearest.distance_m,
+      walk_minutes: originWalkMin,
+      directions_url: directionsUrl({ lat: roundCoord(userLocation.lat, 5), lon: roundCoord(userLocation.lon, 5) }, { lat: roundCoord(nearest.lat, 5), lon: roundCoord(nearest.lon, 5) }),
+    };
+  }
+
   const { stationName, lineHint } = resolveStationQueryName(rawStation);
   const railwayFilter = args.railway || lineHint || null;
   // #82: calendar（Weekday / SaturdayHoliday）引数と検索日（YYYY-MM-DD）を追加。
@@ -261,7 +331,7 @@ export async function getTimetable(args, ctx = {}) {
   const userLang = resolveLang(args) || detectLanguage(rawStation) || 'ja';
   if (isAbortError(null, signal)) return cancelledResponse(userLang);
   if (!rawStation || !String(rawStation).trim()) {
-    const msg = userLang === 'en' ? 'Please specify a station name.' : userLang === 'zh' ? '请指定车站名称。' : '駅名を指定してください。';
+    const msg = userLang === 'en' ? 'Please specify a station name or user_location.' : userLang === 'zh' ? '请指定车站名称或 user_location。' : '駅名または現在地（user_location）を指定してください。';
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang }));
   }
   // #133: date 指定時は外部通信より前に実在する日付（YYYY-MM-DD）かを検証する
@@ -275,16 +345,19 @@ export async function getTimetable(args, ctx = {}) {
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, date: rawDate }));
   }
   const serviceDate = rawDate || null;
-  const rawAfter = args.after !== undefined && args.after !== null ? String(args.after).trim() : '';
+  const rawAfterInput = args.after !== undefined && args.after !== null ? String(args.after).trim() : '';
+  const nowMs = ctx?._now instanceof Date ? ctx._now.getTime() : (Number.isFinite(ctx?._now) ? Number(ctx._now) : Date.now());
+  const rawAfter = /^now$/i.test(rawAfterInput) ? formatJstHHMM(nowMs, originWalkMin) : rawAfterInput;
   const afterMinutes = rawAfter ? parseAfterMinutes(rawAfter) : null;
   if (rawAfter && afterMinutes === null) {
     const msg = userLang === 'en'
-      ? `Invalid time "${rawAfter}". Please specify HH:MM (e.g. "08:30").`
+      ? `Invalid time "${rawAfterInput}". Please specify HH:MM (e.g. "08:30") or "now".`
       : userLang === 'zh'
-        ? `无效时间「${rawAfter}」。请使用 HH:MM 格式指定（例如「08:30」）。`
-        : `無効な時刻です（${rawAfter}）。HH:MM 形式で指定してください（例: 08:30）。`;
-    return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, after: rawAfter }));
+        ? `无效时间「${rawAfterInput}」。请使用 HH:MM 格式指定（例如「08:30」）或 "now"。`
+        : `無効な時刻です（${rawAfterInput}）。HH:MM 形式（例: 08:30）または "now" を指定してください。`;
+    return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, after: rawAfterInput }));
   }
+  const locFields = resolvedFromLocation ? { resolved_from_location: resolvedFromLocation, location_quality: locationQuality, privacy_note: privacyNote } : {};
   const targetCalendar = resolveTimetableCalendar(calendarArg, serviceDate || undefined);
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
   // 🔴 v2.58.40: ここで HALF-OPEN 探査枠を取得済み。通信せずに終わる早期 return やキャンセルでは枠を解放する。
@@ -322,49 +395,108 @@ export async function getTimetable(args, ctx = {}) {
     }
     // 絞り込んだ取得結果は全量マージのキャッシュと混ぜない（不完全なスナップショットで
     // 全量キャッシュを汚さないため、フィルタ解決済み路線ID集合ベースのキーにする）。
-    const mergedKey = fetchRailways
-      ? `${cache.trainTimetable.key}:merged:${fetchRailways.slice().sort().join(',')}`
+    // さらに railway 未指定時でも、駅が STATION_TO_LINES に実在すれば所属する ODPT 時刻表対象路線のみに絞り込み、
+    // 全21路線（42リクエスト・約58MB）の無駄な取得を回避する。
+    const stationScopedRailways = (!fetchRailways && STATION_TO_TIMETABLE_RAILWAYS.has(stationName))
+      ? STATION_TO_TIMETABLE_RAILWAYS.get(stationName)
+      : null;
+    const effectiveScopedRailways = fetchRailways || (stationScopedRailways && stationScopedRailways.length > 0 ? stationScopedRailways : null);
+    const mergedKey = effectiveScopedRailways
+      ? `${cache.trainTimetable.key}:merged:${effectiveScopedRailways.slice().sort().join(',')}`
       : `${cache.trainTimetable.key}:merged`;
     const cached = cache.get(mergedKey);
+    const gtfsIdx = ctx?._gtfsIndex || getGtfsSqliteIndex();
+    const romanToJa = await getStationRomanToJa();
+    const candidateTails = (() => {
+      const s = new Set([String(stationName || '').toLowerCase()]);
+      const lowerName = String(stationName || '').toLowerCase();
+      for (const [tail, ja] of Object.entries(romanToJa)) {
+        if (String(ja || '').toLowerCase() === lowerName) s.add(tail.toLowerCase());
+      }
+      return [...s].filter(Boolean);
+    })();
     let allTimetables;
     let truncated = false;
     let partial = false;
     let missingSources = 0;
     if (cached && !cached.truncated) { allTimetables = cached.merged; truncated = false; releaseIfNoFetch(); }
     else {
-      const railways = fetchRailways || await getTimetableRailways(signal);
-      // 各路線 × 2 calendar を取得（1000件上限回避のため calendar を明示指定）。
-      // 🔴 v2.58.11: 従来は Promise.allSettled の無制限並列でセマフォもリトライも迂回していた。
-      //   retryOnRateLimit 配下（同時 3・最小間隔 120ms・総予算 20 秒）に置く。
-      const responses = await Promise.allSettled(railways.flatMap(rw =>
-        ['odpt.Calendar:Weekday', 'odpt.Calendar:SaturdayHoliday'].map(cal =>
-          retryOnRateLimit(() => axios.get(`${API_BASE_URL}/odpt:TrainTimetable`, { params: getParams(null, { 'odpt:railway': rw, 'odpt:calendar': cal }), timeout: 20000, headers: DEFAULT_HTTP_HEADERS, signal }), { label: `odpt:TrainTimetable ${String(rw).split(/[.:]/).pop()}`, signal })
-        )
-      ));
-      const fulfilled = responses.filter(r => r.status === 'fulfilled' && Array.isArray(parseJsonResponse(r.value.data)));
-      // 🔴 全路線の取得に失敗した場合は成功扱いにせず、空データもキャッシュしない
-      //（空の時刻表を1時間キャッシュすると、障害復旧後もNO_DATAを返し続けるため）。
-      if (railways.length > 0 && fulfilled.length === 0) {
-        const firstRejected = responses.find(r => r.status === 'rejected');
-        throw (firstRejected?.reason || new Error('All ODPT train timetable requests failed'));
+      // L1 ミス時: 対象路線が絞り込まれており SQLite 索引に全路線ヒットしていれば 50MB 超 JSON をパースせず即復元する
+      const targetRailways = effectiveScopedRailways || await getTimetableRailways(signal);
+      let sqlHit = null;
+      if (gtfsIdx && gtfsIdx.enabled && targetRailways.length > 0 && candidateTails.length > 0) {
+        const qRes = gtfsIdx.queryOdptTimetable(targetRailways, targetCalendar, candidateTails);
+        if (qRes.hit) {
+          sqlHit = qRes;
+        }
       }
-      // 🔴 #83: 1000件ちょうど（または超過）のレスポンスは切り捨ての可能性があるため
-      // truncated フラグを立て、完全なデータとして SUCCESS を返さない。
-      const fulfilledArrays = fulfilled.map(r => parseJsonResponse(r.value.data));
-      truncated = fulfilledArrays.some(arr => arr.length >= 1000);
-      // 🔴 v2.58.11: 一部でも落ちた取得結果は「部分スナップショット」。従来は
-      //   fulfilled.length === 0 のときしか捨てていなかったため、25% 欠けたデータが
-      //   1 時間「正常」として返り続けた（実測: 8 件中 2 件 429 でも 2 回目は 0 req）。
-      missingSources = responses.length - fulfilledArrays.length;
-      partial = missingSources > 0;
-      allTimetables = fulfilledArrays.flat();
-      fetchedUpstream = true;
-      odptBreaker.onSuccess();
-      if (!truncated && !partial) cache.set(mergedKey, { merged: allTimetables, truncated }, cache.trainTimetable.ttl);
+      if (sqlHit) {
+        const byTrain = new Map();
+        for (const r of sqlHit.rows) {
+          const k = `${r.railway_id}|${r.calendar}|${r.train_id}|${r.direction}`;
+          let rec = byTrain.get(k);
+          if (!rec) {
+            rec = {
+              'odpt:railway': r.railway_id,
+              'odpt:calendar': `odpt.Calendar:${r.calendar}`,
+              'odpt:train': r.train_id || undefined,
+              'odpt:trainType': r.train_type || undefined,
+              'odpt:railDirection': r.direction || undefined,
+              'odpt:destinationStation': r.destination_tail ? [`odpt.Station:${r.destination_tail}`] : [],
+              'odpt:trainTimetableObject': [],
+            };
+            byTrain.set(k, rec);
+          }
+          rec['odpt:trainTimetableObject'].push({
+            ...(r.departure_time ? { 'odpt:departureStation': `odpt.Station:${r.station_tail}`, 'odpt:departureTime': r.departure_time } : {}),
+            ...(r.arrival_time ? { 'odpt:arrivalStation': `odpt.Station:${r.station_tail}`, 'odpt:arrivalTime': r.arrival_time } : {}),
+          });
+        }
+        allTimetables = [...byTrain.values()];
+        truncated = false;
+        releaseIfNoFetch();
+      } else {
+        const railways = targetRailways;
+        // 各路線 × 2 calendar を取得（1000件上限回避のため calendar を明示指定）。
+        // 🔴 v2.58.11: 従来は Promise.allSettled の無制限並列でセマフォもリトライも迂回していた。
+        //   retryOnRateLimit 配下（同時 3・最小間隔 120ms・総予算 20 秒）に置く。
+        const reqMeta = railways.flatMap(rw =>
+          ['odpt.Calendar:Weekday', 'odpt.Calendar:SaturdayHoliday'].map(cal => ({ rw, cal, calTail: cal.split(':').pop() }))
+        );
+        const responses = await Promise.allSettled(reqMeta.map(({ rw, cal }) =>
+          retryOnRateLimit(() => axios.get(`${API_BASE_URL}/odpt:TrainTimetable`, { params: getParams(null, { 'odpt:railway': rw, 'odpt:calendar': cal }), timeout: 20000, headers: DEFAULT_HTTP_HEADERS, signal }), { label: `odpt:TrainTimetable ${String(rw).split(/[.:]/).pop()}`, signal })
+        ));
+        const fulfilledArrays = [];
+        responses.forEach((r, idx) => {
+          if (r.status !== 'fulfilled') return;
+          const parsed = parseJsonResponse(r.value.data);
+          if (!Array.isArray(parsed)) return;
+          fulfilledArrays.push(parsed);
+          // 1000件未満で完全に取得できた路線×カレンダーを SQLite へ永続索引化
+          if (gtfsIdx && gtfsIdx.enabled && parsed.length > 0 && parsed.length < 1000) {
+            gtfsIdx.indexOdptTimetable(reqMeta[idx].rw, reqMeta[idx].calTail, parsed, { ttlMs: cache.trainTimetable.ttl });
+          }
+        });
+        // 🔴 全路線の取得に失敗した場合は成功扱いにせず、空データもキャッシュしない
+        //（空の時刻表を1時間キャッシュすると、障害復旧後もNO_DATAを返し続けるため）。
+        if (railways.length > 0 && fulfilledArrays.length === 0) {
+          const firstRejected = responses.find(r => r.status === 'rejected');
+          throw (firstRejected?.reason || new Error('All ODPT train timetable requests failed'));
+        }
+        // 🔴 #83: 1000件ちょうど（または超過）のレスポンスは切り捨ての可能性があるため
+        // truncated フラグを立て、完全なデータとして SUCCESS を返さない。
+        truncated = fulfilledArrays.some(arr => arr.length >= 1000);
+        // 🔴 v2.58.11: 一部でも落ちた取得結果は「部分スナップショット」。従来は
+        //   fulfilled.length === 0 のときしか捨てていなかったため、25% 欠けたデータが
+        //   1 時間「正常」として返り続けた（実測: 8 件中 2 件 429 でも 2 回目は 0 req）。
+        missingSources = responses.length - fulfilledArrays.length;
+        partial = missingSources > 0;
+        allTimetables = fulfilledArrays.flat();
+        fetchedUpstream = true;
+        odptBreaker.onSuccess();
+        if (!truncated && !partial) cache.set(mergedKey, { merged: allTimetables, truncated }, cache.trainTimetable.ttl);
+      }
     }
-
-    // ローマ字駅ID → 日本語駅名 の逆引き（駅フィルタ用）
-    const romanToJa = await getStationRomanToJa();
 
     // レコードが指定駅を通るか判定（純関数 stationRecordMatches 参照）。
     // 日本語駅名とローマ字IDの両対応（例: 新宿 ⇔ ...Shinjuku）
@@ -535,7 +667,7 @@ export async function getTimetable(args, ctx = {}) {
           filteredGrouped[k].push(t);
         }
         const filteredBalanced = selectBalancedTimetable(filteredGrouped, 20);
-        return jsonResponse({ status: "SUCCESS", detected_language: userLang, station: displayStation, railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), after: rawAfter || undefined, truncated: truncated || undefined, partial: partial || undefined, missing_sources: partial ? missingSources : undefined, total: filtered.length, timetable: filteredBalanced.map(buildRow), data_source: "ODPT TrainTimetable (路線×calendar別取得)", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
+        return jsonResponse({ status: "SUCCESS", detected_language: userLang, station: displayStation, railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), after: rawAfter || undefined, truncated: truncated || undefined, partial: partial || undefined, missing_sources: partial ? missingSources : undefined, total: filtered.length, timetable: filteredBalanced.map(buildRow), data_source: "ODPT TrainTimetable (路線×calendar別取得)", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`, ...locFields });
       }
       // 都営路線フィルタ指定で ODPT 側が 0 件の場合も都営 GTFS フォールバックを試行する
       const gtfsTTFiltered = await getToeiGtfsStationTimetable(stationName, {
@@ -570,7 +702,8 @@ export async function getTimetable(args, ctx = {}) {
               calendar: targetCalendar
             })),
             data_source: "Toei Train GTFS (fallback)",
-            fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`
+            fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`,
+            ...locFields
           });
         }
       }
@@ -586,7 +719,7 @@ export async function getTimetable(args, ctx = {}) {
         : userLang === 'zh'
           ? `在${displayStation}未找到路线「${getDisplayLineName(railwayFilter, userLang)}」的时程表（${targetCalendar}）。${coverageNote}`
           : `${displayStation}の「${railwayFilter}」の時刻表は見つかりませんでした（${targetCalendar}）。${coverageNote}`;
-      return jsonResponse({ status: "NO_DATA", detected_language: userLang, station: displayStation, railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), total: 0, message: noRailwayMsg, data_source: "ODPT TrainTimetable", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
+      return jsonResponse({ status: "NO_DATA", detected_language: userLang, station: displayStation, railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), total: 0, message: noRailwayMsg, data_source: "ODPT TrainTimetable", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`, ...locFields });
     }
     if (sortedMatched.length === 0) {
       // 🔴 v2.45.0: ODPT が都営駅の時刻表を持たない場合、都営鉄道GTFSをフォールバックとして使用する。
@@ -618,7 +751,8 @@ export async function getTimetable(args, ctx = {}) {
               calendar: targetCalendar
             })),
             data_source: "Toei Train GTFS (fallback)",
-            fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`
+            fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`,
+            ...locFields
           });
         }
       }
@@ -627,9 +761,9 @@ export async function getTimetable(args, ctx = {}) {
         : userLang === 'zh'
           ? `ODPT中未找到 ${displayStation} 的时程表数据（JR东日本及大部分私铁不在覆盖范围内）。`
           : `${displayStation} の時刻表データはODPTにありません（JR東日本・大部分の私鉄は対象外）。`;
-      return jsonResponse({ status: "NO_DATA", detected_language: userLang, station: displayStation, calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), after: rawAfter || undefined, total: 0, message: noDataMsg, data_source: "ODPT TrainTimetable", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
+      return jsonResponse({ status: "NO_DATA", detected_language: userLang, station: displayStation, calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), after: rawAfter || undefined, total: 0, message: noDataMsg, data_source: "ODPT TrainTimetable", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`, ...locFields });
     }
-    return jsonResponse({ status: "SUCCESS", detected_language: userLang, station: displayStation, calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), after: rawAfter || undefined, truncated: truncated || undefined, partial: partial || undefined, missing_sources: partial ? missingSources : undefined, total: sortedMatched.length, timetable: balancedMatched.map(buildRow), data_source: "ODPT TrainTimetable (路線×calendar別取得)", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
+    return jsonResponse({ status: "SUCCESS", detected_language: userLang, station: displayStation, calendar: targetCalendar, service_date: serviceDate || getJstDateStr(), after: rawAfter || undefined, truncated: truncated || undefined, partial: partial || undefined, missing_sources: partial ? missingSources : undefined, total: sortedMatched.length, timetable: balancedMatched.map(buildRow), data_source: "ODPT TrainTimetable (路線×calendar別取得)", fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`, ...locFields });
   } catch (error) {
     // 🔴 v2.58.16: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
     if (isAbortError(error, signal)) {

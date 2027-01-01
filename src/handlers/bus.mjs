@@ -9,6 +9,9 @@ import { BUS_OPERATORS, COMMUNITY_BUS_ROUTES, BUS_GTFS_SOURCES } from '../data/b
 import { RAILWAY_LINES } from '../data/railway-lines.mjs';
 import { STATION_NAME_MAP, STATION_DISPLAY_NAMES } from '../data/station-names.mjs';
 import { jsonResponse, buildErrorResponse, handleApiError, buildGovFacilitySearchSupport, isInternalError, isAbortError, cancelledResponse } from '../lib/common.mjs';
+import { parseUserLocation, evaluateLocationQuality, formatLocationPrivacyNote, roundCoord, directionsUrl } from '../lib/geo.mjs';
+import { getGtfsSqliteIndex } from '../lib/gtfs-sqlite.mjs';
+import { rankNearby, walkMinutes } from './nearby-format.mjs';
 import { getDisplayStationName, getCommunityBusDisplayName, resolveLang, detectLanguage } from '../lib/lang.mjs';
 import { getMunicipalityDisplayName } from '../data/municipality-names.mjs';
 import { MinHeap } from '../lib/heap.mjs';
@@ -40,6 +43,34 @@ export {
  * #144: バス・横断乗り継ぎの所要時間目安（停留所数＋乗換ベースの概算）と乗換過多注記を返す。
  * 推定値であることを明示し、乗換 4 回以上を非現実的案として警告する。
  */
+// 英語・中国語表示名 → 日本語名の O(1) 逆引き辞書（線形走査排除）
+const _busDisplayNameReverse = (() => {
+  const m = new Map();
+  for (const [jp, trans] of Object.entries(STATION_DISPLAY_NAMES)) {
+    const en = (trans?.en || '').toLowerCase();
+    const zh = trans?.zh || '';
+    if (en && !m.has(en)) m.set(en, jp);
+    if (zh && !m.has(zh)) m.set(zh, jp);
+  }
+  return m;
+})();
+
+function lookupBusDisplayNameReverse(input, normInput) {
+  const trimmed = String(input || '').trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (_busDisplayNameReverse.has(lower)) return _busDisplayNameReverse.get(lower);
+  if (_busDisplayNameReverse.has(trimmed)) return _busDisplayNameReverse.get(trimmed);
+  if (normInput && normInput !== trimmed) {
+    const normLower = normInput.toLowerCase();
+    if (_busDisplayNameReverse.has(normLower)) return _busDisplayNameReverse.get(normLower);
+    if (_busDisplayNameReverse.has(normInput)) return _busDisplayNameReverse.get(normInput);
+  }
+  if (STATION_NAME_MAP[trimmed]) return STATION_NAME_MAP[trimmed];
+  if (normInput && normInput !== trimmed && STATION_NAME_MAP[normInput]) return STATION_NAME_MAP[normInput];
+  return null;
+}
+
 export function computeBusEstimate(segments, userLang = 'ja') {
   const safeSegs = Array.isArray(segments) ? segments : [];
   const pathScore = scorePath(safeSegs);
@@ -231,22 +262,13 @@ export async function searchBusTransfer(fromInput, toInput, vehiclePref, externa
       if (!adj.has(s)) adj.set(s, []);
     }
   }
-  // 英語・中国語のバス停名/駅名を日本語に解決（STATION_DISPLAY_NAMES の en/zh → 日本語 逆引き）
+  // 英語・中国語のバス停名/駅名を日本語に解決（O(1) 逆引き辞書を使用）
   const resolveBusStopLang = (name) => {
     const trimmed = String(name || '').trim();
     if (!trimmed || allNodes.has(trimmed)) return trimmed;
     const norm = normalizeBusStop(trimmed);
     if (allNodes.has(norm)) return norm;
-    // STATION_DISPLAY_NAMES の en / zh 表示名と一致する日本語名を探す
-    const lower = trimmed.toLowerCase();
-    for (const [jp, trans] of Object.entries(STATION_DISPLAY_NAMES)) {
-      const en = (trans.en || '').toLowerCase();
-      const zh = trans.zh || '';
-      if ((en && lower === en) || (zh && trimmed === zh)) return jp;
-    }
-    // STATION_NAME_MAP の英語エイリアス（Oshiage→押上 等）も試す
-    if (STATION_NAME_MAP[trimmed]) return STATION_NAME_MAP[trimmed];
-    return null;
+    return lookupBusDisplayNameReverse(trimmed, norm);
   };
   const resolve = (name) => {
     const langResolved = resolveBusStopLang(name) || name;
@@ -353,10 +375,60 @@ export async function searchBusTransfer(fromInput, toInput, vehiclePref, externa
 
 export async function searchBus(args, ctx = {}) {
   const signal = ctx?.signal || null;
-  const busstopName = (args.busstop_name || '').trim();
-  const fromInput = (args.from || '').trim();
+  const userLocation = parseUserLocation(args?.user_location);
+  let busstopName = (args.busstop_name || '').trim();
+  let fromInput = (args.from || '').trim();
   const toInput = (args.to || '').trim();
   const vehicleInput = (args.vehicle || '').trim();
+  let nearestBusWalk = undefined;
+  let locQuality = undefined;
+  let privacyNote = undefined;
+
+  // 携帯利用時の位置情報から最寄りバス停を自動解決（from / busstop_name 未指定時）
+  if (userLocation && !fromInput && !busstopName) {
+    const ul = resolveLang(args) || (toInput ? detectLanguage(toInput) : 'ja') || 'ja';
+    if (isAbortError(null, signal)) return cancelledResponse(ul);
+    try {
+      const rawGeo = ctx?._busStopGeo ? await ctx._busStopGeo(signal) : await fetchBusStopGeo(signal);
+      const mergedGeo = rawGeo && typeof rawGeo === 'object' ? { ...rawGeo } : {};
+      if (!ctx?._busStopGeo) {
+        const gtfsIdx = getGtfsSqliteIndex();
+        if (gtfsIdx.enabled) {
+          for (const g of gtfsIdx.findNearbyStops(userLocation.lat, userLocation.lon, 2000, { limit: 10 })) {
+            if (!g.stop_name || mergedGeo[g.stop_name]) continue;
+            mergedGeo[g.stop_name] = { lat: g.lat, lon: g.lon, operator: String(g.feed_id || '').replace(/^bus:/, '') };
+          }
+        }
+      }
+      let nearest = rankNearby(userLocation.lat, userLocation.lon, mergedGeo, 1000, 1)[0] || null;
+      if (!nearest) nearest = rankNearby(userLocation.lat, userLocation.lon, mergedGeo, 2000, 1)[0] || null;
+      if (!nearest) {
+        const msg = ul === 'en'
+          ? 'No bus stops found within 2 km of your location.'
+          : ul === 'zh'
+            ? '您所在位置半径2公里内未找到公交站。'
+            : '現在地から半径2km以内にバス停が見つかりませんでした。';
+        return jsonResponse({ status: 'NO_DATA', detected_language: ul, message: msg, privacy_note: formatLocationPrivacyNote(ul) });
+      }
+      const originPt = { lat: roundCoord(userLocation.lat, 5), lon: roundCoord(userLocation.lon, 5) };
+      const stopPt = { lat: roundCoord(nearest.lat, 5), lon: roundCoord(nearest.lon, 5) };
+      nearestBusWalk = {
+        stop: getDisplayStationName(nearest.name, ul),
+        distance_m: nearest.distance_m,
+        walk_minutes: walkMinutes(nearest.distance_m),
+        directions_url: directionsUrl(originPt, stopPt),
+      };
+      locQuality = evaluateLocationQuality(userLocation, { lang: ul }) || undefined;
+      privacyNote = formatLocationPrivacyNote(ul);
+      if (toInput) fromInput = nearest.name;
+      else busstopName = nearest.name;
+    } catch (error) {
+      if (isAbortError(error, signal)) return cancelledResponse(ul);
+      if (!isInternalError(error)) odptBreaker.onFailure(error);
+      return handleApiError(error, { userLang: ul });
+    }
+  }
+
   // 🔴 from のみ（または to のみ）指定では乗り継ぎ探索できないため INVALID_INPUT にする
   //   （従来はバス停検索モードに落ちて全件リストを SUCCESS で返していた）
   if ((fromInput || toInput) && !(fromInput && toInput)) {
@@ -610,7 +682,10 @@ export async function searchBus(args, ctx = {}) {
         data_source: 'ODPT BusroutePattern + BusTimetable + odpt:Station/odpt:BusstopPole (geo-link) + コミュニティバス駅接続(自治体公式データ)',
         ai_transit_advice: aiAdvice,
         test_mode: testAdv.testMode,
-        simulated_failure_type: testAdv.failureType || undefined
+        simulated_failure_type: testAdv.failureType || undefined,
+        origin_bus_stop_walk: nearestBusWalk,
+        location_quality: locQuality,
+        privacy_note: privacyNote
       });
     } catch (error) {
       // 🔴 v2.58.21: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す
@@ -690,25 +765,12 @@ export async function searchBus(args, ctx = {}) {
         simulated_failure_type: testAdv.failureType || undefined
       });
     }
-    // 英語・中国語のバス停名を日本語に解決（例: Sakurabashi→桜橋、Tsukishima→月島）
+    // 英語・中国語のバス停名を日本語に解決（O(1) 逆引き辞書を使用）
     const resolveBusStopLang = (input) => {
       const trimmed = String(input || '').trim();
       if (!trimmed) return trimmed;
       const norm = normalizeBusStop(trimmed);
-      const lower = trimmed.toLowerCase();
-      const normLower = norm.toLowerCase();
-      for (const [jp, trans] of Object.entries(STATION_DISPLAY_NAMES)) {
-        const en = (trans.en || '').toLowerCase();
-        const zh = trans.zh || '';
-        // 入力（例: Kawasaki Station）と normalizeBusStop 結果（例: 川崎）の両方で駅名解決
-        if ((en && (lower === en || normLower === en)) || (zh && (trimmed === zh || norm === zh))) return jp;
-      }
-      // 🔴 normalizeBusStop で「駅/Station/站」サフィックス除去・駅名正規化された結果も参照する
-      // （例: 「Kawasaki Station」→ normalizeBusStop → 「川崎」→ STATION_NAME_MAP['川崎'] は無いが
-      //   STATION_NAME_MAP['Kawasaki'] はある。norm がローマ字の場合は STATION_NAME_MAP[norm] を引く）
-      if (STATION_NAME_MAP[trimmed]) return STATION_NAME_MAP[trimmed];
-      if (norm !== trimmed && STATION_NAME_MAP[norm]) return STATION_NAME_MAP[norm];
-      return trimmed;
+      return lookupBusDisplayNameReverse(trimmed, norm) || trimmed;
     };
     const resolvedBusstop = resolveBusStopLang(busstopName);
     const busstopVariants = (input) => {
@@ -883,7 +945,10 @@ export async function searchBus(args, ctx = {}) {
       fallback_url: "https://www.kotsu.metro.tokyo.jp/bus/",
       ai_transit_advice: aiAdvice,
       test_mode: testAdv.testMode,
-      simulated_failure_type: testAdv.failureType || undefined
+      simulated_failure_type: testAdv.failureType || undefined,
+      nearest_bus_stop_walk: nearestBusWalk,
+      location_quality: locQuality,
+      privacy_note: privacyNote
     });
     } catch (error) {
       // 🔴 v2.58.21: キャンセル（AbortSignal）で中断された場合は API エラーにせず CANCELLED を返す

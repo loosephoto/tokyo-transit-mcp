@@ -10,7 +10,12 @@ import { findShortestPath } from './search-route.mjs';
 
 export { MinHeap };
 
+const _transferGraphCache = new WeakMap();
+
 export function buildTransferGraph(patterns) {
+  if (Array.isArray(patterns) && _transferGraphCache.has(patterns)) {
+    return _transferGraphCache.get(patterns);
+  }
   const adj = new Map(); // stopName -> Set(neighborStopName)
   const stopToPatterns = new Map(); // stopName -> [{operator, patternId, stops: [normName,...]}]
   const addEdge = (a, b) => {
@@ -34,45 +39,56 @@ export function buildTransferGraph(patterns) {
       prevValid = s;
     }
   }
-  return { adj, stopToPatterns };
+  const graph = { adj, stopToPatterns };
+  if (Array.isArray(patterns)) {
+    _transferGraphCache.set(patterns, graph);
+  }
+  return graph;
 }
 
+let _baseTrainNameGraph = null;
+
 export function buildTrainNameGraph() {
-  const adj = new Map(); // stationName -> Set(neighborStationName)
-  const add = (a, b) => {
-    if (!adj.has(a)) adj.set(a, new Set());
-    if (!adj.has(b)) adj.set(b, new Set());
-    adj.get(a).add(b);
-    adj.get(b).add(a);
-  };
-  for (const stations of Object.values(RAILWAY_LINES)) {
-    for (let i = 0; i < stations.length - 1; i++) add(stations[i], stations[i + 1]);
-  }
-  // 路線間乗換: 同一駅名に複数路線が来る場合、それらの隣接を駅名レベルで統合
-  // （例: 内幸町は千代田線・半蔵門線等にあるため、各路線の隣接をマージ）
-  const stationToLines = {};
-  for (const [line, stations] of Object.entries(RAILWAY_LINES)) {
-    for (const st of stations) {
-      if (!stationToLines[st]) stationToLines[st] = [];
-      stationToLines[st].push(line);
+  if (!_baseTrainNameGraph) {
+    const adj = new Map(); // stationName -> Set(neighborStationName)
+    const add = (a, b) => {
+      if (!adj.has(a)) adj.set(a, new Set());
+      if (!adj.has(b)) adj.set(b, new Set());
+      adj.get(a).add(b);
+      adj.get(b).add(a);
+    };
+    for (const stations of Object.values(RAILWAY_LINES)) {
+      for (let i = 0; i < stations.length - 1; i++) add(stations[i], stations[i + 1]);
     }
-  }
-  // 同一駅に2路線以上来る場合、その駅の全隣接を互いに結ぶ（乗換エッジ）
-  for (const [st, lines] of Object.entries(stationToLines)) {
-    if (lines.length >= 2) {
-      // この駅を通る全路線の隣接駅を集約
-      const neighbors = new Set();
-      for (const line of lines) {
-        const arr = RAILWAY_LINES[line];
-        const idx = arr.indexOf(st);
-        if (idx > 0) neighbors.add(arr[idx - 1]);
-        if (idx < arr.length - 1) neighbors.add(arr[idx + 1]);
+    // 路線間乗換: 同一駅名に複数路線が来る場合、それらの隣接を駅名レベルで統合
+    const stationToLines = {};
+    for (const [line, stations] of Object.entries(RAILWAY_LINES)) {
+      for (const st of stations) {
+        if (!stationToLines[st]) stationToLines[st] = [];
+        stationToLines[st].push(line);
       }
-      neighbors.delete(st);
-      for (const n of neighbors) add(st, n);
     }
+    for (const [st, lines] of Object.entries(stationToLines)) {
+      if (lines.length >= 2) {
+        const neighbors = new Set();
+        for (const line of lines) {
+          const arr = RAILWAY_LINES[line];
+          const idx = arr.indexOf(st);
+          if (idx > 0) neighbors.add(arr[idx - 1]);
+          if (idx < arr.length - 1) neighbors.add(arr[idx + 1]);
+        }
+        neighbors.delete(st);
+        for (const n of neighbors) add(st, n);
+      }
+    }
+    _baseTrainNameGraph = adj;
   }
-  return adj;
+  // 呼び出し側（bus.mjs）が駅ノードを追加するため、キャッシュ本体を汚染しない浅いクローンを返す
+  const clone = new Map();
+  for (const [k, s] of _baseTrainNameGraph) {
+    clone.set(k, new Set(s));
+  }
+  return clone;
 }
 
 // ---------- 標柱時刻表（odpt:BusstopPoleTimetable） ----------

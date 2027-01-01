@@ -32,9 +32,11 @@ function runOne(relPath) {
     const childEnv = { ...process.env };
     // オフライン回帰テストはローカル .env のキーを誤って吸い込んで実 API を叩かないよう、
     // 明示的に TOKYO_TRANSIT_OFFLINE_ALLOW_NET=1 が指定されない限り API キーを空で固定する。
+    // あわせて各社公式運行状況ページの直接取得も遮断し、リアルタイム障害でテスト結果が揺れないようにする。
     if (process.env.TOKYO_TRANSIT_OFFLINE_ALLOW_NET !== '1') {
       childEnv.ODPT_API_KEY = '';
       childEnv.FLIGHT_API_KEY = '';
+      childEnv.TOKYO_TRANSIT_OFFLINE_NO_NET = '1';
     }
     const child = spawn(process.execPath, [relPath], {
       cwd: root,

@@ -621,16 +621,50 @@ export async function fetchStationGeo(signal, options = {}) {
 }
 
 export async function fetchBusStopStationLinks(thresholdM = 500, signal = undefined, stationGeoOverride = null) {
+  const cacheKey = `${cache.busStopStationLinks.key}:${thresholdM}`;
+  if (!stationGeoOverride) {
+    const cached = cache.get(cacheKey);
+    if (cached) return cached;
+  }
   const busGeo = await fetchBusStopGeo(signal);
   const stGeo = stationGeoOverride || await fetchStationGeo(signal);
   const links = {}; // バス停名 -> 駅名
+  const stEntries = Object.entries(stGeo);
+  if (!stEntries.length) return links;
+
+  // 空間グリッド索引で近隣 3x3 セル内の駅のみ haversineM を計算し、O(B*S) 全探索を回避する
+  const cellDeg = Math.max(0.005, thresholdM / 111_320);
+  const grid = new Map();
+  for (const [sName, s] of stEntries) {
+    const gx = Math.floor(s.lat / cellDeg);
+    const gy = Math.floor(s.lon / cellDeg);
+    const key = `${gx}:${gy}`;
+    let bucket = grid.get(key);
+    if (!bucket) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push([sName, s]);
+  }
+
   for (const [bName, b] of Object.entries(busGeo)) {
+    const gx = Math.floor(b.lat / cellDeg);
+    const gy = Math.floor(b.lon / cellDeg);
     let best = null, bestD = Infinity;
-    for (const [sName, s] of Object.entries(stGeo)) {
-      const d = haversineM(b.lat, b.lon, s.lat, s.lon);
-      if (d < bestD) { bestD = d; best = sName; }
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const bucket = grid.get(`${gx + dx}:${gy + dy}`);
+        if (!bucket) continue;
+        for (const [sName, s] of bucket) {
+          const d = haversineM(b.lat, b.lon, s.lat, s.lon);
+          if (d < bestD) { bestD = d; best = sName; }
+        }
+      }
     }
     if (best && bestD <= thresholdM) links[bName] = best;
+  }
+  if (!stationGeoOverride && Object.keys(busGeo).length > 0 && stEntries.length > 0) {
+    cache.set(cacheKey, links, cache.busStopStationLinks.ttl);
   }
   return links;
 }

@@ -11,7 +11,7 @@ import { getJstDateStr, validateFlightDate } from './time.mjs';
 import { isHolidayScheduleDate } from './jp-holidays.mjs';
 import { haversineM } from './geo.mjs';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const DAY_MS = 86_400_000;
 const MAX_STALE_TTL_MS = 7 * DAY_MS;
 const DAY_COLUMNS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -111,6 +111,8 @@ export function resolveActiveServiceIds(calendarRows, calendarDatesMap, options 
 function initGtfsSchema(db, { reset }) {
   if (reset) {
     db.exec(`
+      DROP TABLE IF EXISTS odpt_train_timetable;
+      DROP TABLE IF EXISTS odpt_timetable_meta;
       DROP TABLE IF EXISTS gtfs_stops_fts;
       DROP TABLE IF EXISTS gtfs_calendar_dates;
       DROP TABLE IF EXISTS gtfs_calendar;
@@ -220,6 +222,29 @@ function initGtfsSchema(db, { reset }) {
       stop_name,
       tokenize='trigram'
     );
+
+    CREATE TABLE IF NOT EXISTS odpt_timetable_meta (
+      railway_id TEXT NOT NULL,
+      calendar TEXT NOT NULL,
+      fetched_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      stale_until INTEGER NOT NULL,
+      train_count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (railway_id, calendar)
+    );
+    CREATE INDEX IF NOT EXISTS idx_odpt_tt_meta_stale ON odpt_timetable_meta(stale_until);
+    CREATE TABLE IF NOT EXISTS odpt_train_timetable (
+      railway_id TEXT NOT NULL,
+      calendar TEXT NOT NULL,
+      station_tail TEXT NOT NULL,
+      train_id TEXT NOT NULL DEFAULT '',
+      train_type TEXT NOT NULL DEFAULT '',
+      direction TEXT NOT NULL DEFAULT '',
+      destination_tail TEXT NOT NULL DEFAULT '',
+      departure_time TEXT NOT NULL DEFAULT '',
+      arrival_time TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_odpt_tt_lookup ON odpt_train_timetable(railway_id, calendar, station_tail);
   `);
 }
 
@@ -280,7 +305,7 @@ export class GtfsSqliteIndex {
       const sql = allowStale
         ? "SELECT feed_id FROM gtfs_feeds WHERE feed_type = 'bus' AND stale_until > ? ORDER BY feed_id ASC"
         : "SELECT feed_id FROM gtfs_feeds WHERE feed_type = 'bus' AND expires_at > ? ORDER BY feed_id ASC";
-      return this._handle.db.prepare(sql).all(now).map((r) => r.feed_id);
+      return this._stmt(sql).all(now).map((r) => r.feed_id);
     } catch {
       return [];
     }
@@ -289,14 +314,14 @@ export class GtfsSqliteIndex {
   touchFeedIfHashMatches(feedId, zipSha256, ttlMs, { staleTtlMs, now = Date.now() } = {}) {
     if (!this._handle || !feedId || !zipSha256) return false;
     try {
-      const row = this._handle.db.prepare(
+      const row = this._stmt(
         'SELECT zip_sha256 FROM gtfs_feeds WHERE feed_id = ?'
       ).get(feedId);
       if (!row || row.zip_sha256 !== zipSha256) return false;
       const effectiveStaleTtl = Number.isFinite(staleTtlMs) && staleTtlMs >= ttlMs
         ? staleTtlMs
         : Math.min(MAX_STALE_TTL_MS, Math.max(ttlMs * 24, DAY_MS));
-      this._handle.db.prepare(
+      this._stmt(
         'UPDATE gtfs_feeds SET fetched_at = ?, expires_at = ?, stale_until = ? WHERE feed_id = ?'
       ).run(now, now + ttlMs, now + effectiveStaleTtl, feedId);
       return true;
@@ -407,7 +432,7 @@ export class GtfsSqliteIndex {
   getBusFeedRecords(feedId, { allowStale = false, now = Date.now() } = {}) {
     if (!this._handle || !feedId) return null;
     try {
-      const feed = this._handle.db.prepare(
+      const feed = this._stmt(
         'SELECT fetched_at, expires_at, stale_until, zip_sha256 FROM gtfs_feeds WHERE feed_id = ?'
       ).get(feedId);
       if (!feed) return null;
@@ -415,7 +440,7 @@ export class GtfsSqliteIndex {
       const isUsableStale = allowStale && Number(feed.stale_until) > now;
       if (!isFresh && !isUsableStale) return null;
 
-      const rows = this._handle.db.prepare(
+      const rows = this._stmt(
         'SELECT record_json FROM gtfs_bus_records WHERE feed_id = ? ORDER BY seq ASC'
       ).all(feedId);
       const records = [];
@@ -442,7 +467,7 @@ export class GtfsSqliteIndex {
     const maxRows = Math.max(1, Math.min(200, Number(limit) || 30));
     try {
       if (trimmed.length >= 3) {
-        const rows = this._handle.db.prepare(`
+        const rows = this._stmt(`
           SELECT s.feed_id, s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
           FROM gtfs_stops_fts f
           JOIN gtfs_stops s ON s.feed_id = f.feed_id AND s.stop_id = f.stop_id
@@ -455,7 +480,7 @@ export class GtfsSqliteIndex {
         return rows.map(toPlainRow);
       }
       const esc = escapeLike(trimmed);
-      const rows = this._handle.db.prepare(`
+      const rows = this._stmt(`
         SELECT s.feed_id, s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
         FROM gtfs_stops s
         JOIN gtfs_feeds fd ON fd.feed_id = s.feed_id
@@ -479,7 +504,7 @@ export class GtfsSqliteIndex {
     const likeFeed = `${escapeLike(feedPrefix)}%`;
     const maxRows = Math.max(1, Math.min(200, Number(limit) || 30));
     try {
-      const rows = this._handle.db.prepare(`
+      const rows = this._stmt(`
         SELECT rs.feed_id, rs.route_id, r.short_name, r.long_name, r.origin_stop, r.dest_stop, rs.stop_sequence
         FROM gtfs_route_stops rs
         JOIN gtfs_routes r ON r.feed_id = rs.feed_id AND r.route_id = rs.route_id
@@ -509,7 +534,7 @@ export class GtfsSqliteIndex {
     const likeFeed = `${escapeLike(feedPrefix)}%`;
     const maxRows = Math.max(1, Math.min(200, Number(limit) || 10));
     try {
-      const candidates = this._handle.db.prepare(`
+      const candidates = this._stmt(`
         SELECT s.feed_id, s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
         FROM gtfs_stops s
         JOIN gtfs_feeds fd ON fd.feed_id = s.feed_id
@@ -671,7 +696,7 @@ export class GtfsSqliteIndex {
     if (!this._handle) return { hit: false, lines: null };
     const key = normStopName(stationName);
     try {
-      const feed = this._handle.db.prepare(
+      const feed = this._stmt(
         'SELECT expires_at, stale_until FROM gtfs_feeds WHERE feed_id = ?'
       ).get(feedId);
       if (!feed) return { hit: false, lines: null };
@@ -682,12 +707,12 @@ export class GtfsSqliteIndex {
       const stale = !isFresh;
       if (!key) return { hit: true, stale, lines: null };
 
-      const stopCheck = this._handle.db.prepare(
+      const stopCheck = this._stmt(
         'SELECT 1 AS found FROM gtfs_stops WHERE feed_id = ? AND norm_name = ? LIMIT 1'
       ).get(feedId, key);
       if (!stopCheck) return { hit: true, stale, lines: null };
 
-      const calRowsRaw = this._handle.db.prepare(
+      const calRowsRaw = this._stmt(
         'SELECT service_id, sunday, monday, tuesday, wednesday, thursday, friday, saturday, start_date, end_date FROM gtfs_calendar WHERE feed_id = ?'
       ).all(feedId);
       const calendarRows = calRowsRaw.map((raw) => {
@@ -708,7 +733,7 @@ export class GtfsSqliteIndex {
         };
       });
 
-      const cdRowsRaw = this._handle.db.prepare(
+      const cdRowsRaw = this._stmt(
         'SELECT date, service_id, exception_type FROM gtfs_calendar_dates WHERE feed_id = ?'
       ).all(feedId);
       const calendarDatesMap = new Map();
@@ -756,6 +781,123 @@ export class GtfsSqliteIndex {
     }
   }
 
+  /**
+   * ODPT `odpt:TrainTimetable` レコード群を駅（station_tail）単位に正規化して SQLite へ永続索引化する。
+   * 次回検索時に 50MB 超の JSON を再パースせず、該当駅・路線・カレンダーの行のみを高速取得できる。
+   */
+  indexOdptTimetable(railwayId, calendar, records = [], { ttlMs = 3_600_000, staleTtlMs, now = Date.now() } = {}) {
+    if (!this._handle || !railwayId || !calendar) return false;
+    if (!Array.isArray(records) || records.length === 0) return false;
+    const db = this._handle.db;
+    const effectiveStaleTtl = Number.isFinite(staleTtlMs) && staleTtlMs >= ttlMs
+      ? staleTtlMs
+      : Math.min(MAX_STALE_TTL_MS, Math.max(ttlMs * 24, DAY_MS));
+    const tailOf = (id) => String(id || '').split('.').pop()?.toLowerCase() || '';
+
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      this._stmt('DELETE FROM odpt_train_timetable WHERE railway_id = ? AND calendar = ?').run(railwayId, calendar);
+      this._stmt('DELETE FROM odpt_timetable_meta WHERE railway_id = ? AND calendar = ?').run(railwayId, calendar);
+      this._stmt(`
+        INSERT INTO odpt_timetable_meta (railway_id, calendar, fetched_at, expires_at, stale_until, train_count)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(railwayId, calendar, now, now + ttlMs, now + effectiveStaleTtl, records.length);
+
+      const ins = this._stmt(`
+        INSERT INTO odpt_train_timetable (
+          railway_id, calendar, station_tail, train_id, train_type, direction, destination_tail, departure_time, arrival_time
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const rec of records) {
+        const trainId = strOrEmpty(rec?.['odpt:train']);
+        const trainType = strOrEmpty(rec?.['odpt:trainType']);
+        const direction = strOrEmpty(rec?.['odpt:railDirection']);
+        const destRaw = Array.isArray(rec?.['odpt:destinationStation'])
+          ? (rec['odpt:destinationStation'][0] || '')
+          : (rec?.['odpt:destinationStation'] || '');
+        const destTail = tailOf(destRaw);
+        const objs = Array.isArray(rec?.['odpt:trainTimetableObject']) ? rec['odpt:trainTimetableObject'] : [];
+        for (const obj of objs) {
+          const depTail = tailOf(obj?.['odpt:departureStation']);
+          const arrTail = tailOf(obj?.['odpt:arrivalStation']);
+          const depTime = strOrEmpty(obj?.['odpt:departureTime']);
+          const arrTime = strOrEmpty(obj?.['odpt:arrivalTime']);
+          if (depTail && arrTail && depTail === arrTail) {
+            ins.run(railwayId, calendar, depTail, trainId, trainType, direction, destTail, depTime, arrTime);
+          } else {
+            if (depTail && depTime) {
+              ins.run(railwayId, calendar, depTail, trainId, trainType, direction, destTail, depTime, '');
+            }
+            if (arrTail && arrTime) {
+              ins.run(railwayId, calendar, arrTail, trainId, trainType, direction, destTail, '', arrTime);
+            }
+          }
+        }
+      }
+      db.exec('COMMIT;');
+      return true;
+    } catch (err) {
+      try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+      console.warn(`[gtfs-index] indexOdptTimetable failed for ${railwayId}/${calendar} (${err?.message || err})`);
+      return false;
+    }
+  }
+
+  /**
+   * 永続索引化された ODPT 列車時刻表から、指定路線×カレンダー×駅末尾ID集合の発着行を取得する。
+   * 全路線が鮮度有効（allowStale=true 時は stale_until 有効）なら hit: true を返す。
+   */
+  queryOdptTimetable(railwayIds, calendar, stationTails, { allowStale = false, now = Date.now() } = {}) {
+    if (!this._handle || !Array.isArray(railwayIds) || !railwayIds.length || !calendar) {
+      return { hit: false, stale: false, missingRailways: Array.isArray(railwayIds) ? railwayIds : [], rows: [] };
+    }
+    const tails = [...new Set((stationTails || []).map((t) => String(t || '').trim().toLowerCase()).filter(Boolean))];
+    try {
+      const missingRailways = [];
+      const hitRailways = [];
+      let anyStale = false;
+      const metaStmt = this._stmt(
+        'SELECT expires_at, stale_until FROM odpt_timetable_meta WHERE railway_id = ? AND calendar = ?'
+      );
+      for (const rw of railwayIds) {
+        const meta = metaStmt.get(rw, calendar);
+        if (!meta) {
+          missingRailways.push(rw);
+          continue;
+        }
+        const isFresh = Number(meta.expires_at) > now;
+        const isUsableStale = allowStale && Number(meta.stale_until) > now;
+        if (!isFresh && !isUsableStale) {
+          missingRailways.push(rw);
+          continue;
+        }
+        if (!isFresh) anyStale = true;
+        hitRailways.push(rw);
+      }
+      if (!tails.length || !hitRailways.length) {
+        return { hit: missingRailways.length === 0, stale: anyStale, missingRailways, rows: [] };
+      }
+      const rwPlaceholders = hitRailways.map(() => '?').join(', ');
+      const tailPlaceholders = tails.map(() => '?').join(', ');
+      const rawRows = this._stmt(`
+        SELECT railway_id, calendar, station_tail, train_id, train_type, direction, destination_tail, departure_time, arrival_time
+        FROM odpt_train_timetable
+        WHERE railway_id IN (${rwPlaceholders})
+          AND calendar = ?
+          AND station_tail IN (${tailPlaceholders})
+      `).all(...hitRailways, calendar, ...tails);
+      return {
+        hit: missingRailways.length === 0,
+        stale: anyStale,
+        missingRailways,
+        rows: rawRows.map(toPlainRow),
+      };
+    } catch (err) {
+      console.warn(`[gtfs-index] queryOdptTimetable failed (${err?.message || err})`);
+      return { hit: false, stale: false, missingRailways: railwayIds, rows: [] };
+    }
+  }
+
   sweepExpiredFeeds(now = Date.now()) {
     if (!this._handle) return 0;
     const db = this._handle.db;
@@ -765,6 +907,14 @@ export class GtfsSqliteIndex {
       const expired = db.prepare('SELECT feed_id FROM gtfs_feeds WHERE stale_until <= ?').all(now);
       for (const row of expired) {
         deleteFeedRows(db, row.feed_id);
+        removed++;
+      }
+      const expiredTt = db.prepare('SELECT railway_id, calendar FROM odpt_timetable_meta WHERE stale_until <= ?').all(now);
+      const delTtRows = this._stmt('DELETE FROM odpt_train_timetable WHERE railway_id = ? AND calendar = ?');
+      const delTtMeta = this._stmt('DELETE FROM odpt_timetable_meta WHERE railway_id = ? AND calendar = ?');
+      for (const row of expiredTt) {
+        delTtRows.run(row.railway_id, row.calendar);
+        delTtMeta.run(row.railway_id, row.calendar);
         removed++;
       }
       db.exec('COMMIT;');
@@ -784,6 +934,8 @@ export class GtfsSqliteIndex {
     db.exec('BEGIN IMMEDIATE;');
     try {
       db.exec(`
+        DELETE FROM odpt_train_timetable;
+        DELETE FROM odpt_timetable_meta;
         DELETE FROM gtfs_stops_fts;
         DELETE FROM gtfs_calendar_dates;
         DELETE FROM gtfs_calendar;

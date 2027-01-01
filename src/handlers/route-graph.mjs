@@ -140,6 +140,28 @@ for (const w of WALK_TRANSFERS) {
   }
 }
 
+// 同一駅での路線間エッジ（ここまでで全エッジの構築完了）
+// ダイクストラ内部ループでの Object.entries / split('@') を排除する事前構築済み隣接リスト
+const NODE_LINE = new Map();
+const GRAPH_ADJ = new Map();
+for (const [node, neighbors] of Object.entries(GRAPH)) {
+  const line = node.split('@')[1] || '';
+  NODE_LINE.set(node, line);
+  const adjList = [];
+  for (const [next, w] of Object.entries(neighbors)) {
+    const nextLine = next.split('@')[1] || '';
+    if (!NODE_LINE.has(next)) NODE_LINE.set(next, nextLine);
+    adjList.push({
+      next,
+      nextLine,
+      w,
+      isTransfer: w >= TRANSFER_PENALTY,
+      edgeKey: `${node}|${next}`,
+    });
+  }
+  GRAPH_ADJ.set(node, adjList);
+}
+
 // ==========================================
 // 同名別駅: 同じ駅名だが別の場所にある駅（乗換不可・誤認リスク大）。
 // グラフ上はマイナー側に識別子を付与して分離済み（例: 小川町（東武東上線））。
@@ -390,7 +412,7 @@ export function findShortestPath(start, goal, options = {}) {
     let seq = 0;
     const pq = new MinHeap((a, b) => costOf(a) - costOf(b) || a.transfers - b.transfers || a.seq - b.seq);
     for (const n of sNodes) {
-      if (!blockedLines.has(n.split('@')[1])) {
+      if (!blockedLines.has(NODE_LINE.get(n) ?? n.split('@')[1])) {
         best[n] = { transfers: 0, dist: 0 };
         pq.push({ node: n, transfers: 0, dist: 0, seq: seq++ });
       }
@@ -407,17 +429,21 @@ export function findShortestPath(start, goal, options = {}) {
         }
         continue;
       }
-      for (const [next, w] of Object.entries(GRAPH[node] || {})) {
-        if (blockedLines.has(node.split('@')[1]) || blockedLines.has(next.split('@')[1])) continue;
-        if (blockedEdges.size > 0 && blockedEdges.has(`${node}|${next}`)) continue;
-        const isTransfer = w >= TRANSFER_PENALTY;
-        const nTransfers = transfers + (isTransfer ? 1 : 0);
-        const nDist = dist + (isTransfer ? 0 : w);
-        const cur = best[next];
+      const curLine = NODE_LINE.get(node);
+      if (blockedLines.size > 0 && blockedLines.has(curLine)) continue;
+      const adjList = GRAPH_ADJ.get(node);
+      if (!adjList) continue;
+      for (let i = 0; i < adjList.length; i++) {
+        const edge = adjList[i];
+        if (blockedLines.size > 0 && blockedLines.has(edge.nextLine)) continue;
+        if (blockedEdges.size > 0 && blockedEdges.has(edge.edgeKey)) continue;
+        const nTransfers = transfers + (edge.isTransfer ? 1 : 0);
+        const nDist = dist + (edge.isTransfer ? 0 : edge.w);
+        const cur = best[edge.next];
         if (!cur || betterThan({ transfers: nTransfers, dist: nDist }, cur)) {
-          best[next] = { transfers: nTransfers, dist: nDist };
-          prev[next] = node;
-          pq.push({ node: next, transfers: nTransfers, dist: nDist, seq: seq++ });
+          best[edge.next] = { transfers: nTransfers, dist: nDist };
+          prev[edge.next] = node;
+          pq.push({ node: edge.next, transfers: nTransfers, dist: nDist, seq: seq++ });
         }
       }
     }

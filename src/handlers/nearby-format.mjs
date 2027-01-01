@@ -42,19 +42,32 @@ export function radiusLadder(baseM) {
 
 // 内蔵駅座標マップ（本辞書優先・EXTRA は欠落のみ）。ODPT の生値があれば上書き・補完する。
 // STATION_TO_LINES に実在する鉄道駅のみを取り込み、フェリー港（大島（伊豆大島）・日の出桟橋等）や旧表記キーの混入を防ぐ。
+let _builtInStationGeoBase = null;
+const _stationGeoMapCache = new WeakMap();
+
 export function buildStationGeoMap(odptGeo) {
-  const map = {};
-  for (const [k, c] of Object.entries(STATION_COORDS)) {
-    if (STATION_TO_LINES[k] && c && typeof c.lat === 'number' && typeof c.lon === 'number') map[k] = { lat: c.lat, lon: c.lon };
-  }
-  for (const [k, c] of Object.entries(STATION_COORDS_EXTRA)) {
-    if (!map[k] && STATION_TO_LINES[k] && Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number') {
-      map[k] = { lat: c[0], lon: c[1] };
+  if (!_builtInStationGeoBase) {
+    const base = {};
+    for (const [k, c] of Object.entries(STATION_COORDS)) {
+      if (STATION_TO_LINES[k] && c && typeof c.lat === 'number' && typeof c.lon === 'number') base[k] = { lat: c.lat, lon: c.lon };
     }
+    for (const [k, c] of Object.entries(STATION_COORDS_EXTRA)) {
+      if (!base[k] && STATION_TO_LINES[k] && Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number') {
+        base[k] = { lat: c[0], lon: c[1] };
+      }
+    }
+    _builtInStationGeoBase = base;
   }
-  for (const [k, c] of Object.entries(odptGeo || {})) {
+  if (!odptGeo || typeof odptGeo !== 'object') return _builtInStationGeoBase;
+  if (_stationGeoMapCache.has(odptGeo)) return _stationGeoMapCache.get(odptGeo);
+  const keys = Object.keys(odptGeo);
+  if (keys.length === 0) return _builtInStationGeoBase;
+  const map = { ..._builtInStationGeoBase };
+  for (const k of keys) {
+    const c = odptGeo[k];
     if (c && typeof c.lat === 'number' && typeof c.lon === 'number') map[k] = { lat: c.lat, lon: c.lon };
   }
+  _stationGeoMapCache.set(odptGeo, map);
   return map;
 }
 
@@ -71,7 +84,12 @@ export function linesForStation(name) {
 // 半径内を距離昇順で最大 limit 件（geo エントリの付加フィールドもそのまま持たせる）
 export function rankNearby(lat, lon, geoMap, radiusM, limit) {
   const out = [];
+  const dLat = radiusM / 111_320;
+  const dLon = radiusM / (111_320 * Math.max(0.1, Math.cos((lat * Math.PI) / 180)));
+  const minLat = lat - dLat, maxLat = lat + dLat;
+  const minLon = lon - dLon, maxLon = lon + dLon;
   for (const [name, c] of Object.entries(geoMap)) {
+    if (c.lat < minLat || c.lat > maxLat || c.lon < minLon || c.lon > maxLon) continue;
     const d = haversineM(lat, lon, c.lat, c.lon);
     if (d <= radiusM) out.push({ name, ...c, distance_m: Math.round(d) });
   }
@@ -140,8 +158,13 @@ export const BIKE_NETWORK_LABELS = {
 export function rankBikePorts(lat, lon, bikeData, radiusM, limit) {
   const out = [];
   const statuses = (bikeData && bikeData.statuses) || {};
+  const dLat = radiusM / 111_320;
+  const dLon = radiusM / (111_320 * Math.max(0.1, Math.cos((lat * Math.PI) / 180)));
+  const minLat = lat - dLat, maxLat = lat + dLat;
+  const minLon = lon - dLon, maxLon = lon + dLon;
   for (const s of (bikeData && bikeData.stations) || []) {
     if (typeof s.lat !== 'number' || typeof s.lon !== 'number') continue;
+    if (s.lat < minLat || s.lat > maxLat || s.lon < minLon || s.lon > maxLon) continue;
     // ネットワーク名前空間キーを優先し、注入テスト等の従来フラットキーにも対応
     const st = statuses[`${s.network}:${s.station_id}`] || statuses[s.station_id];
     if (!st || !st.is_renting || !(st.num_bikes_available > 0)) continue;

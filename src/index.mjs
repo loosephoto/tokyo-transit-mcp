@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tokyo Transit MCP Server v2.66.0 (Production Ready)
+ * Tokyo Transit MCP Server v2.67.0 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -43,7 +43,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.66.0' },
+  { name: 'tokyo-transit-mcp', version: '2.67.0' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -244,9 +244,15 @@ server.registerTool('get_station_info', {
 // get_weather
 server.registerTool('get_weather', {
   title: 'Get Weather',
-  description: '天気情報取得 - 気象庁APIから天気・気温を取得。高温時は熱中症の留意を返す。ai_transit_advice はLLM向けの留意メモ（ja/zh は `【留意】`、en は `[Note]` で始まる）で、そのまま貼らず回答に織り込む。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '天気情報取得 - 気象庁APIから天気・気温を取得。area_name または user_location（現在地の緯度経度）で指定可能。高温時は熱中症の留意を返す。ai_transit_advice はLLM向けの留意メモ（ja/zh は `【留意】`、en は `[Note]` で始まる）で、そのまま貼らず回答に織り込む。language（ja/en/zh）指定で応答言語を強制可能。',
   inputSchema: z.object({
-    area_name: z.string().describe('地域名（例: 東京, 横浜）'),
+    area_name: z.string().optional().describe('地域名（例: 東京, 横浜）。user_location 未指定時は必須。'),
+    user_location: z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180),
+      accuracy_m: z.number().min(0).optional().describe('測位精度（メートル・任意）'),
+      observed_at: z.string().optional().describe('取得時刻（ISO 8601・任意）')
+    }).optional().describe('ユーザーの現在位置（緯度経度）。area_name 未指定時に予報区・最寄り自治体を自動解決。'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は地域名から自動判定）')
   }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
@@ -334,10 +340,16 @@ server.registerTool('search_flight', {
 // search_fare
 server.registerTool('search_fare', {
   title: 'Search Fare',
-  description: '🚃 運賃検索 - 2駅間の運賃をODPTデータから検索します（東京メトロ・都営・横浜市営・TX・りんかい・ゆりかもめ・多摩モノレール対応）。サーバー内で運賃を直接返します。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '🚃 運賃検索 - 2駅間の運賃をODPTデータから検索します（東京メトロ・都営・横浜市営・TX・りんかい・ゆりかもめ・多摩モノレール対応）。ODPT事業者間の乗り継ぎは合算＋乗継割引（メトロ・都営70円引）を返し、JR・私鉄等の対象外路線は status: NO_DATA としつつ公表距離制運賃表に基づく概算 estimated_fare を付与。user_location 指定時は最寄り駅を出発駅として自動解決。language（ja/en/zh）指定で応答言語を強制可能。',
   inputSchema: z.object({
-    from: z.string().describe('出発駅'),
+    from: z.string().optional().describe('出発駅（user_location 未指定時は必須）'),
     to: z.string().describe('到着駅'),
+    user_location: z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180),
+      accuracy_m: z.number().min(0).optional().describe('測位精度（メートル・任意）'),
+      observed_at: z.string().optional().describe('取得時刻（ISO 8601・任意）')
+    }).optional().describe('ユーザーの現在位置（緯度経度）。from 未指定時に最寄り駅を出発駅として自動解決。'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）')
   }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
@@ -347,13 +359,19 @@ server.registerTool('search_fare', {
 // get_timetable
 server.registerTool('get_timetable', {
   title: 'Get Timetable',
-  description: '🕐 時刻表検索 - 指定駅の時刻表をODPTデータから検索します。直接時刻を提供します。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '🕐 時刻表検索 - 指定駅（または user_location の最寄り駅）の時刻表をODPTデータから検索します。after="now" で現在時刻（位置指定時は徒歩分加算後）以降に絞り込み可能。language（ja/en/zh）指定で応答言語を強制可能。',
   inputSchema: z.object({
-    station_name: z.string().describe('駅名'),
+    station_name: z.string().optional().describe('駅名（user_location 未指定時は必須）'),
+    user_location: z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180),
+      accuracy_m: z.number().min(0).optional().describe('測位精度（メートル・任意）'),
+      observed_at: z.string().optional().describe('取得時刻（ISO 8601・任意）')
+    }).optional().describe('ユーザーの現在位置（緯度経度）。station_name 未指定時に最寄り駅を自動選定し、after="now" 時は徒歩分を加味。'),
     railway: z.string().optional().describe('路線名（省略可）'),
     calendar: z.enum(['Weekday', 'SaturdayHoliday', '平日', '土休日']).optional().describe('対象カレンダー（省略時は検索日/当日の曜日で自動判定。土日=SaturdayHoliday）'),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('検索日 YYYY-MM-DD（省略時は当日。calendar 未指定時の曜日・祝日判定に使用）'),
-    after: z.string().regex(/^\d{1,2}:\d{2}$/).optional().describe('指定時刻以降の列車に絞り込む HH:MM（省略時は全時間帯を方面均等配分で表示。00:00〜03:59 は深夜帯 24:00〜27:59 扱い）'),
+    after: z.string().regex(/^(?:\d{1,2}:\d{2}|now)$/i).optional().describe('指定時刻以降の列車に絞り込む HH:MM または "now"（省略時は全時間帯を方面均等配分で表示。00:00〜03:59 は深夜帯 24:00〜27:59 扱い）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は駅名から自動判定）')
   }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
@@ -363,11 +381,17 @@ server.registerTool('get_timetable', {
 // search_bus
 server.registerTool('search_bus', {
   title: 'Search Bus',
-  description: '🚌🚃 バス路線・乗り継ぎ・横断乗り継ぎ検索 - バス停/系統を検索、from+to でバス→電車→バスの乗り継ぎ経路を探索。ノンステップバス情報を含む。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '🚌🚃 バス路線・乗り継ぎ・横断乗り継ぎ検索 - バス停/系統を検索、from+to でバス→電車→バスの乗り継ぎ経路を探索。user_location 指定時は最寄りバス停を自動解決。ノンステップバス情報を含む。language（ja/en/zh）指定で応答言語を強制可能。',
   inputSchema: z.object({
     busstop_name: z.string().optional().describe('バス停名（部分一致・バス停検索モード）'),
     from: z.string().optional().describe('出発バス停名（乗り継ぎ検索モード: to と共に指定・バス→電車→バスも可）'),
     to: z.string().optional().describe('到着バス停名（乗り継ぎ検索モード: from と共に指定）'),
+    user_location: z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180),
+      accuracy_m: z.number().min(0).optional().describe('測位精度（メートル・任意）'),
+      observed_at: z.string().optional().describe('取得時刻（ISO 8601・任意）')
+    }).optional().describe('ユーザーの現在位置（緯度経度）。from / busstop_name 未指定時に最寄りバス停を自動解決。'),
     vehicle: z.enum(['bus', 'train', 'community_bus', 'ferry', 'any']).optional().describe('優先する乗り物（乗り継ぎ検索モードのみ）。bus=バス優先, train=電車優先, community_bus=コミュニティバス優先, ferry=水上バス優先, any=自動（最短）。指定乗り物が極端に遠回りになる場合は better_alternative でより良い経路を進言。'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時はバス停名から自動判定）')
   }).strict(),
@@ -378,9 +402,16 @@ server.registerTool('search_bus', {
 // get_running_status
 server.registerTool('get_running_status', {
   title: 'Get Running Status',
-  description: '🚦 リアルタイム運行状況検索 - 指定事業者（または全事業者）の列車運行状況を公式ページから取得し、路線別ステータス（平常運転/遅延/一部運休/運転見合わせ）で返す。operator 指定で絞り込み、省略/ all で全事業者。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '🚦 リアルタイム運行状況検索 - 指定事業者（または全事業者）の列車運行状況を公式ページ／ODPTから取得し、路線別ステータス（平常運転/遅延/一部運休/運転見合わせ）で返す。operator 指定で絞り込み、user_location 指定時は現在地周辺の駅が属する事業者のみ自動絞り込み。language（ja/en/zh）指定で応答言語を強制可能。',
   inputSchema: z.object({
-    operator: z.string().optional().describe('事業者キー（例: jreast, tokyometro, tobu。省略 or all で全事業者）'),
+    operator: z.string().optional().describe('事業者キー（例: jreast, tokyometro, tobu, tokyu, keio, keisei, tokyomonorail, yurikamome, minatomirai。省略 or all で全事業者）'),
+    user_location: z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180),
+      accuracy_m: z.number().min(0).optional().describe('測位精度（メートル・任意）'),
+      observed_at: z.string().optional().describe('取得時刻（ISO 8601・任意）')
+    }).optional().describe('ユーザーの現在位置（緯度経度）。operator 未指定/all 時に周辺駅の事業者のみを取得。'),
+    radius_m: z.number().min(100).max(10000).optional().describe('user_location 指定時の周辺駅検索半径（メートル・省略時 1500、0件時は 3000 へ自動拡大）'),
     language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は operator から自動判定）')
   }).strict(),
   annotations: DEFAULT_TOOL_ANNOTATIONS,
