@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tokyo Transit MCP Server v2.67.0 (Production Ready)
+ * Tokyo Transit MCP Server v2.68.0 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -43,7 +43,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.67.0' },
+  { name: 'tokyo-transit-mcp', version: '2.68.0' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -359,7 +359,7 @@ server.registerTool('search_fare', {
 // get_timetable
 server.registerTool('get_timetable', {
   title: 'Get Timetable',
-  description: '🕐 時刻表検索 - 指定駅（または user_location の最寄り駅）の時刻表をODPTデータから検索します。after="now" で現在時刻（位置指定時は徒歩分加算後）以降に絞り込み可能。language（ja/en/zh）指定で応答言語を強制可能。',
+  description: '🕐 時刻表検索 - 指定駅（または user_location の最寄り駅）の時刻表をODPTから検索。最寄り駅が対象外なら代替リンクを明示しつつ徒歩圏内（2km以内）の次点対象駅へ自動フォールバックし周辺候補も提示。after="now"（徒歩分加味）・language指定対応。',
   inputSchema: z.object({
     station_name: z.string().optional().describe('駅名（user_location 未指定時は必須）'),
     user_location: z.object({

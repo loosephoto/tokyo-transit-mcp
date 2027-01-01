@@ -14,7 +14,7 @@ import { normalizeStationName, getStationRomanToJa } from './search-route.mjs';
 import { resolveStationQueryName } from './route-graph.mjs';
 import { getToeiGtfsStationTimetable } from '../lib/toei-gtfs-timetable.mjs';
 import { formatLocationPrivacyNote, parseUserLocation, evaluateLocationQuality, roundCoord, directionsUrl } from '../lib/geo.mjs';
-import { buildStationGeoMap, rankNearby, walkMinutes } from './nearby-format.mjs';
+import { buildStationGeoMap, rankNearby, walkMinutes, linesForStation } from './nearby-format.mjs';
 import { getGtfsSqliteIndex } from '../lib/gtfs-sqlite.mjs';
 import { STATION_TO_LINES } from './route-graph.mjs';
 import { parseTestMode, buildTestAdvice, getTransitAdvice, detectFailureType } from '../advice/transit-advice.mjs';
@@ -221,6 +221,13 @@ export function stationRecordMatches(record, stationName, romanToJa = {}) {
 }
 
 export const TIMETABLE_OPERATORS = ['TokyoMetro', 'Toei', 'YokohamaMunicipal', 'TWR', 'MIR', 'TamaMonorail'];
+// user_location の最寄り駅が ODPT 時刻表対象外の場合に、次点対象駅へ自動フォールバックする徒歩圏内上限（m）
+export const TIMETABLE_FALLBACK_WALK_RADIUS_M = 2000;
+const TIMETABLE_NEARBY_SEARCH_RADIUS_M = 5000;
+const TIMETABLE_NEARBY_COVERED_LIMIT = 5;
+const ALL_TIMETABLE_RAILWAY_IDS = Object.keys(ODPT_RAILWAY_NAME_MAP)
+  .filter(sid => TIMETABLE_OPERATORS.includes(sid.split('.')[0]))
+  .map(sid => `odpt.Railway:${sid}`);
 
 // 駅名 → ODPT 時刻表対象路線 ID 配列の逆引き索引（モジュール読み込み時に 1 回だけ構築）
 const STATION_TO_TIMETABLE_RAILWAYS = (() => {
@@ -299,10 +306,15 @@ export async function getTimetable(args, ctx = {}) {
   let resolvedFromLocation = undefined;
   let locationQuality = undefined;
   let privacyNote = undefined;
+  let nearestUncoveredStation = undefined;
+  let nearbyCoveredStations = undefined;
+  let fallbackNotice = undefined;
+  let uncoveredWithoutWalkableFallback = false;
   let originWalkMin = 0;
 
   if (!String(rawStation || '').trim() && userLocation) {
-    const nearest = rankNearby(userLocation.lat, userLocation.lon, buildStationGeoMap(null), 5000, 1)[0] || null;
+    const nearbyStations = rankNearby(userLocation.lat, userLocation.lon, buildStationGeoMap(null), TIMETABLE_NEARBY_SEARCH_RADIUS_M, 100);
+    const nearest = nearbyStations[0] || null;
     if (!nearest) {
       const msg = initialLang === 'en'
         ? 'No railway stations found within 5 km of your location.'
@@ -311,16 +323,98 @@ export async function getTimetable(args, ctx = {}) {
           : '現在地から半径5km以内に鉄道駅が見つかりませんでした。';
       return jsonResponse({ status: 'NO_DATA', detected_language: initialLang, message: msg, privacy_note: formatLocationPrivacyNote(initialLang) });
     }
-    rawStation = nearest.name;
-    originWalkMin = walkMinutes(nearest.distance_m);
+    const roundedUserLoc = { lat: roundCoord(userLocation.lat, 5), lon: roundCoord(userLocation.lon, 5) };
+    const roundedNearestLoc = { lat: roundCoord(nearest.lat, 5), lon: roundCoord(nearest.lon, 5) };
+    const nearestWalk = walkMinutes(nearest.distance_m);
+    const nearestDisp = getDisplayStationName(nearest.name, initialLang);
+    const requestedRailwayIds = args.railway ? matchTimetableRailwayIds(args.railway, ALL_TIMETABLE_RAILWAY_IDS) : null;
+    const railwayExplicitlyUncovered = Boolean(args.railway && requestedRailwayIds.length === 0);
+    const getCoveredIds = (stName) => {
+      const ids = STATION_TO_TIMETABLE_RAILWAYS.get(stName) || [];
+      if (requestedRailwayIds && requestedRailwayIds.length > 0) {
+        return ids.filter(id => requestedRailwayIds.includes(id));
+      }
+      return ids;
+    };
+
     locationQuality = evaluateLocationQuality(userLocation, { lang: initialLang }) || undefined;
     privacyNote = formatLocationPrivacyNote(initialLang);
-    resolvedFromLocation = {
-      station: getDisplayStationName(nearest.name, initialLang),
-      distance_m: nearest.distance_m,
-      walk_minutes: originWalkMin,
-      directions_url: directionsUrl({ lat: roundCoord(userLocation.lat, 5), lon: roundCoord(userLocation.lon, 5) }, { lat: roundCoord(nearest.lat, 5), lon: roundCoord(nearest.lon, 5) }),
-    };
+
+    if (railwayExplicitlyUncovered || getCoveredIds(nearest.name).length > 0) {
+      rawStation = nearest.name;
+      originWalkMin = nearestWalk;
+      resolvedFromLocation = {
+        station: nearestDisp,
+        distance_m: nearest.distance_m,
+        walk_minutes: originWalkMin,
+        directions_url: directionsUrl(roundedUserLoc, roundedNearestLoc),
+      };
+    } else {
+      // 最寄り駅が ODPT 時刻表対象外: 対象外の明示・代替リンクを維持しつつ徒歩圏内の次点対象駅へフォールバックする
+      const nearestLines = linesForStation(nearest.name).map(l => getDisplayLineName(l, initialLang));
+      const nearestFallbackUrl = `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(nearest.name)}`;
+      const nearestUncoveredMsg = initialLang === 'en'
+        ? `No timetable data found for ${nearestDisp} in ODPT (JR East and most private railways are not covered).`
+        : initialLang === 'zh'
+          ? `ODPT中未找到 ${nearestDisp} 的时程表数据（JR东日本及大部分私铁不在覆盖范围内）。`
+          : `${nearestDisp} の時刻表データはODPTにありません（JR東日本・大部分の私鉄は対象外）。`;
+      nearestUncoveredStation = {
+        station: nearestDisp,
+        distance_m: nearest.distance_m,
+        walk_minutes: nearestWalk,
+        ...(nearestLines.length ? { railways: nearestLines.join(' / ') } : {}),
+        status: 'NO_DATA',
+        reason: 'not_covered_by_odpt',
+        message: nearestUncoveredMsg,
+        fallback_url: nearestFallbackUrl,
+        directions_url: directionsUrl(roundedUserLoc, roundedNearestLoc),
+      };
+
+      const nearbyCovered = nearbyStations.filter(st => getCoveredIds(st.name).length > 0);
+      nearbyCoveredStations = nearbyCovered.slice(0, TIMETABLE_NEARBY_COVERED_LIMIT).map((st) => {
+        const coveredLines = getCoveredIds(st.name)
+          .map(id => ODPT_RAILWAY_NAME_MAP[String(id).replace(/^odpt\.Railway:/, '')])
+          .filter(Boolean)
+          .map(jaName => getDisplayLineName(jaName, initialLang));
+        return {
+          station: getDisplayStationName(st.name, initialLang),
+          distance_m: st.distance_m,
+          walk_minutes: walkMinutes(st.distance_m),
+          railways: [...new Set(coveredLines)].join(' / '),
+          directions_url: directionsUrl(roundedUserLoc, { lat: roundCoord(st.lat, 5), lon: roundCoord(st.lon, 5) }),
+        };
+      });
+
+      const walkableFallback = nearbyCovered.find(st => st.distance_m <= TIMETABLE_FALLBACK_WALK_RADIUS_M) || null;
+      if (walkableFallback) {
+        const targetDisp = getDisplayStationName(walkableFallback.name, initialLang);
+        const targetWalk = walkMinutes(walkableFallback.distance_m);
+        rawStation = walkableFallback.name;
+        originWalkMin = targetWalk;
+        resolvedFromLocation = {
+          station: targetDisp,
+          distance_m: walkableFallback.distance_m,
+          walk_minutes: targetWalk,
+          directions_url: directionsUrl(roundedUserLoc, { lat: roundCoord(walkableFallback.lat, 5), lon: roundCoord(walkableFallback.lon, 5) }),
+          fallback_from_uncovered_nearest: true,
+        };
+        fallbackNotice = initialLang === 'en'
+          ? `Your nearest station ${nearestDisp} (${nearest.distance_m} m, approx. ${nearestWalk} min walk) is not covered by ODPT timetables. Showing the nearest covered station within walking range: ${targetDisp} (${walkableFallback.distance_m} m, approx. ${targetWalk} min walk). Check the fallback link for ${nearestDisp}'s timetable.`
+          : initialLang === 'zh'
+            ? `最近车站 ${nearestDisp}（${nearest.distance_m}米，步行约${nearestWalk}分钟）不在 ODPT 时刻表覆盖范围内。已切换至步行范围内最近的覆盖车站：${targetDisp}（${walkableFallback.distance_m}米，步行约${targetWalk}分钟）。${nearestDisp} 的时刻表请通过备用链接查看。`
+            : `最寄り駅の${nearestDisp}（${nearest.distance_m}m・徒歩約${nearestWalk}分）はODPT時刻表の対象外です。徒歩圏内（${TIMETABLE_FALLBACK_WALK_RADIUS_M / 1000}km以内）で最寄りの対象駅「${targetDisp}」（${walkableFallback.distance_m}m・徒歩約${targetWalk}分）の時刻表を表示します。${nearestDisp}の時刻表は代替リンクで確認できます。`;
+      } else {
+        rawStation = nearest.name;
+        originWalkMin = nearestWalk;
+        resolvedFromLocation = {
+          station: nearestDisp,
+          distance_m: nearest.distance_m,
+          walk_minutes: nearestWalk,
+          directions_url: nearestUncoveredStation.directions_url,
+        };
+        uncoveredWithoutWalkableFallback = true;
+      }
+    }
   }
 
   const { stationName, lineHint } = resolveStationQueryName(rawStation);
@@ -357,7 +451,14 @@ export async function getTimetable(args, ctx = {}) {
         : `無効な時刻です（${rawAfterInput}）。HH:MM 形式（例: 08:30）または "now" を指定してください。`;
     return jsonResponse(buildErrorResponse('INVALID_INPUT', msg, { userLang, after: rawAfterInput }));
   }
-  const locFields = resolvedFromLocation ? { resolved_from_location: resolvedFromLocation, location_quality: locationQuality, privacy_note: privacyNote } : {};
+  const locFields = resolvedFromLocation ? {
+    resolved_from_location: resolvedFromLocation,
+    location_quality: locationQuality,
+    privacy_note: privacyNote,
+    ...(nearestUncoveredStation ? { nearest_uncovered_station: nearestUncoveredStation } : {}),
+    ...(nearbyCoveredStations !== undefined ? { nearby_covered_stations: nearbyCoveredStations } : {}),
+    ...(fallbackNotice ? { fallback_notice: fallbackNotice } : {}),
+  } : {};
   const targetCalendar = resolveTimetableCalendar(calendarArg, serviceDate || undefined);
   if (!odptBreaker.canExecute()) return jsonResponse(buildErrorResponse('CIRCUIT_BREAKER_OPEN', 'ODPT API利用不可。', { userLang }));
   // 🔴 v2.58.40: ここで HALF-OPEN 探査枠を取得済み。通信せずに終わる早期 return やキャンセルでは枠を解放する。
@@ -390,16 +491,56 @@ export async function getTimetable(args, ctx = {}) {
             ? `在${getDisplayStationName(stationName, userLang)}未找到路线「${railwayFilter}」的时程表（${targetCalendar}）。${coverage0}`
             : `${getDisplayStationName(stationName, userLang)}の「${railwayFilter}」の時刻表はODPTの対象外です（${targetCalendar}）。${coverage0}`;
         releaseIfNoFetch();
-        return jsonResponse({ status: 'NO_DATA', detected_language: userLang, station: getDisplayStationName(stationName, userLang), railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, total: 0, message: msg0, data_source: 'ODPT TrainTimetable (not covered)', fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}` });
+        return jsonResponse({ status: 'NO_DATA', detected_language: userLang, station: getDisplayStationName(stationName, userLang), railway: getDisplayLineName(railwayFilter, userLang), calendar: targetCalendar, total: 0, message: msg0, data_source: 'ODPT TrainTimetable (not covered)', fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`, ...locFields });
       }
     }
     // 絞り込んだ取得結果は全量マージのキャッシュと混ぜない（不完全なスナップショットで
     // 全量キャッシュを汚さないため、フィルタ解決済み路線ID集合ベースのキーにする）。
     // さらに railway 未指定時でも、駅が STATION_TO_LINES に実在すれば所属する ODPT 時刻表対象路線のみに絞り込み、
     // 全21路線（42リクエスト・約58MB）の無駄な取得を回避する。
-    const stationScopedRailways = (!fetchRailways && STATION_TO_TIMETABLE_RAILWAYS.has(stationName))
-      ? STATION_TO_TIMETABLE_RAILWAYS.get(stationName)
+    const stationScopedRailways = !fetchRailways
+      ? (STATION_TO_TIMETABLE_RAILWAYS.has(rawStation)
+        ? STATION_TO_TIMETABLE_RAILWAYS.get(rawStation)
+        : (STATION_TO_TIMETABLE_RAILWAYS.has(stationName) ? STATION_TO_TIMETABLE_RAILWAYS.get(stationName) : null))
       : null;
+    // 既知の非ODPT駅（STATION_TO_TIMETABLE_RAILWAYS に空配列で登録済み）は全量取得せずに即 NO_DATA を返す。
+    // 未登録名（stationScopedRailways === null）は既存の都営GTFSフォールバック等のため通常経路へ流す。
+    if (!fetchRailways && stationScopedRailways !== null && stationScopedRailways.length === 0) {
+      releaseIfNoFetch();
+      const disp = getDisplayStationName(stationName, userLang);
+      let noDataMsg = userLang === 'en'
+        ? `No timetable data found for ${disp} in ODPT (JR East and most private railways are not covered).`
+        : userLang === 'zh'
+          ? `ODPT中未找到 ${disp} 的时程表数据（JR东日本及大部分私铁不在覆盖范围内）。`
+          : `${disp} の時刻表データはODPTにありません（JR東日本・大部分の私鉄は対象外）。`;
+      if (nearbyCoveredStations?.length > 0) {
+        const best = nearbyCoveredStations[0];
+        noDataMsg += userLang === 'en'
+          ? ` Nearest covered station is ${best.station} (${best.distance_m} m, approx. ${best.walk_minutes} min walk), which exceeds the ${TIMETABLE_FALLBACK_WALK_RADIUS_M / 1000} km auto-fallback range; see nearby_covered_stations to choose one.`
+          : userLang === 'zh'
+            ? ` 最近的覆盖车站为 ${best.station}（${best.distance_m}米，步行约${best.walk_minutes}分钟），超出 ${TIMETABLE_FALLBACK_WALK_RADIUS_M / 1000} 公里自动切换范围；请参阅 nearby_covered_stations 选择。`
+            : ` 最寄りの対象駅は${best.station}（${best.distance_m}m・徒歩約${best.walk_minutes}分）で、自動フォールバック範囲（${TIMETABLE_FALLBACK_WALK_RADIUS_M / 1000}km以内）外です。nearby_covered_stations の候補から選び直せます。`;
+      } else if (uncoveredWithoutWalkableFallback) {
+        noDataMsg += userLang === 'en'
+          ? ` No ODPT-covered stations were found within ${TIMETABLE_NEARBY_SEARCH_RADIUS_M / 1000} km.`
+          : userLang === 'zh'
+            ? ` 半径 ${TIMETABLE_NEARBY_SEARCH_RADIUS_M / 1000} 公里内未找到 ODPT 覆盖的车站。`
+            : ` 半径${TIMETABLE_NEARBY_SEARCH_RADIUS_M / 1000}km以内にODPT時刻表対象の駅は見つかりませんでした。`;
+      }
+      return jsonResponse({
+        status: 'NO_DATA',
+        detected_language: userLang,
+        station: disp,
+        calendar: targetCalendar,
+        service_date: serviceDate || getJstDateStr(),
+        after: rawAfter || undefined,
+        total: 0,
+        message: noDataMsg,
+        data_source: 'ODPT TrainTimetable (not covered)',
+        fallback_url: `https://transit.yahoo.co.jp/station/list?q=${encodeURIComponent(stationName)}`,
+        ...locFields,
+      });
+    }
     const effectiveScopedRailways = fetchRailways || (stationScopedRailways && stationScopedRailways.length > 0 ? stationScopedRailways : null);
     const mergedKey = effectiveScopedRailways
       ? `${cache.trainTimetable.key}:merged:${effectiveScopedRailways.slice().sort().join(',')}`
@@ -407,9 +548,11 @@ export async function getTimetable(args, ctx = {}) {
     const cached = cache.get(mergedKey);
     const gtfsIdx = ctx?._gtfsIndex || getGtfsSqliteIndex();
     const romanToJa = await getStationRomanToJa();
+    // 括弧付き同名駅（例: 浅草（つくばエクスプレス））は ODPT 駅ID照合時に基本駅名へ正規化する
+    const matchStationName = stationName.replace(/[（(][^）)]+[）)]$/, '').trim() || stationName;
     const candidateTails = (() => {
-      const s = new Set([String(stationName || '').toLowerCase()]);
-      const lowerName = String(stationName || '').toLowerCase();
+      const s = new Set([String(matchStationName || '').toLowerCase()]);
+      const lowerName = String(matchStationName || '').toLowerCase();
       for (const [tail, ja] of Object.entries(romanToJa)) {
         if (String(ja || '').toLowerCase() === lowerName) s.add(tail.toLowerCase());
       }
@@ -500,7 +643,7 @@ export async function getTimetable(args, ctx = {}) {
 
     // レコードが指定駅を通るか判定（純関数 stationRecordMatches 参照）。
     // 日本語駅名とローマ字IDの両対応（例: 新宿 ⇔ ...Shinjuku）
-    const recordMatchesStation = (t) => stationRecordMatches(t, stationName, romanToJa);
+    const recordMatchesStation = (t) => stationRecordMatches(t, matchStationName, romanToJa);
 
     // #82: 対象 calendar のみに絞り込む（平日検索に土休日列車を混入させない）
     const matched = allTimetables.filter(t => {
@@ -518,7 +661,7 @@ export async function getTimetable(args, ctx = {}) {
       for (const obj of (t['odpt:trainTimetableObject'] || [])) {
         const depId = obj['odpt:departureStation'] || '';
         const depTail = stationIdTail(depId).toLowerCase();
-        const atDep = depTail && stationIdMatchesStation(depTail, stationName, romanToJa);
+        const atDep = depTail && stationIdMatchesStation(depTail, matchStationName, romanToJa);
         if (atDep && obj['odpt:departureTime']) {
           const sm = timeToSortMinutes(obj['odpt:departureTime']);
           if (sm) return sm.minutes;
@@ -555,8 +698,8 @@ export async function getTimetable(args, ctx = {}) {
         const arrId = obj['odpt:arrivalStation'] || '';
         const depTail = stationIdTail(depId).toLowerCase();
         const arrTail = stationIdTail(arrId).toLowerCase();
-        const atDep = depTail && stationIdMatchesStation(depTail, stationName, romanToJa);
-        const atArr = arrTail && stationIdMatchesStation(arrTail, stationName, romanToJa);
+        const atDep = depTail && stationIdMatchesStation(depTail, matchStationName, romanToJa);
+        const atArr = arrTail && stationIdMatchesStation(arrTail, matchStationName, romanToJa);
         if (atDep && obj['odpt:departureTime']) {
           const raw = obj['odpt:departureTime'];
           times.push({ kind: 'departure', time: normalizeOvernightTime(raw), sort: timeToSortMinutes(raw), nextDay: (timeToSortMinutes(raw)?.nextDay) || false });

@@ -180,55 +180,58 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
     candidates: [],
     disclaimer: labels.disclaimer,
   };
+  if (options.skipNetwork && options.mock && hazardField) {
+    // -test 地震シミュレーション: 通信は行わないため、自治体コードや座標が解決できない地点でも
+    // 実データではなく模擬（モック）候補を明示付きで返す。
+    const isEn = userLang === 'en';
+    const isZh = userLang === 'zh';
+    const mockNames = isEn ? ['Mock Shelter A', 'Mock Shelter B', 'Mock Shelter C']
+      : isZh ? ['模拟避难场所A', '模拟避难场所B', '模拟避难场所C']
+      : ['模擬避難場所A', '模擬避難場所B', '模擬避難場所C'];
+    const prefix = isEn ? '[Mock] ' : isZh ? '【模拟】' : '【模擬】';
+    const muni = base.municipality || (isEn ? 'Nearby area' : isZh ? '附近地区' : '周辺エリア');
+    const dists = [300, 650, 1100];
+    const mockCandidates = mockNames.map((nm, i) => ({
+      name: prefix + nm,
+      address: isEn ? `${muni} (mock)` : isZh ? `${muni}（模拟）` : `${muni}（模擬）`,
+      common_id: `MOCK-SHELTER-${i + 1}`,
+      distance_m: dists[i],
+      hazard_compatible: true,
+      ...(loc ? {
+        latitude: Number((loc.lat + (i + 1) * 0.002).toFixed(5)),
+        longitude: Number((loc.lon + (i + 1) * 0.002).toFixed(5)),
+      } : {}),
+      remarks: isEn ? 'Simulation mock data (not a real facility)'
+        : isZh ? '模拟用虚构数据（非实际设施）'
+        : 'シミュレーション用の架空データ（実在しません）',
+      mock: true,
+    }));
+    return {
+      ...base,
+      source: isEn ? 'Simulation mock (not GSI data)'
+        : isZh ? '模拟数据（非国土地理院数据）'
+        : 'シミュレーション用模擬データ（国土地理院データではありません）',
+      source_url: null,
+      candidates: mockCandidates,
+      data_available: true,
+      mock: true,
+      reason: 'simulation_mock',
+      note: isEn
+        ? 'These are mock shelter candidates for simulation only; they are not real designated emergency shelters.'
+        : isZh
+          ? '这些是仅供模拟使用的模拟避难场所候选，并非实际的指定紧急避难场所。'
+          : 'これはシミュレーション用の模擬候補であり、実際の指定緊急避難場所ではありません。',
+      disclaimer: isEn
+        ? 'Simulation-only mock data. Always verify actual designated shelters, opening status and evacuation routes with local-authority information and on-site instructions.'
+        : isZh
+          ? '仅供模拟的虚构数据。请务必通过当地政府官方信息和现场指示确认实际的指定避难场所、开放状态与避难路线。'
+          : 'シミュレーション用の模擬データです。実際の指定緊急避難場所・開設状況・避難経路は自治体の公式情報と現場の指示で必ず確認してください。',
+    };
+  }
   if (!municipalityCode || !hazardField || !loc) {
     return { ...base, data_available: false, reason: 'location_not_covered', note: failureNote('covered') };
   }
   if (options.skipNetwork) {
-    // -test 地震シミュレーション: 通信は行わないため、実データではなく模擬（モック）候補を明示付きで返す。
-    if (options.mock) {
-      const isEn = userLang === 'en';
-      const isZh = userLang === 'zh';
-      const mockNames = isEn ? ['Mock Shelter A', 'Mock Shelter B', 'Mock Shelter C']
-        : isZh ? ['模拟避难场所A', '模拟避难场所B', '模拟避难场所C']
-        : ['模擬避難場所A', '模擬避難場所B', '模擬避難場所C'];
-      const prefix = isEn ? '[Mock] ' : isZh ? '【模拟】' : '【模擬】';
-      const muni = base.municipality || '';
-      const dists = [300, 650, 1100];
-      const mockCandidates = mockNames.map((nm, i) => ({
-        name: prefix + nm,
-        address: isEn ? `${muni} (mock)` : isZh ? `${muni}（模拟）` : `${muni}（模擬）`,
-        common_id: `MOCK-SHELTER-${i + 1}`,
-        distance_m: dists[i],
-        hazard_compatible: true,
-        latitude: Number((loc.lat + (i + 1) * 0.002).toFixed(5)),
-        longitude: Number((loc.lon + (i + 1) * 0.002).toFixed(5)),
-        remarks: isEn ? 'Simulation mock data (not a real facility)'
-          : isZh ? '模拟用虚构数据（非实际设施）'
-          : 'シミュレーション用の架空データ（実在しません）',
-        mock: true,
-      }));
-      return {
-        ...base,
-        source: isEn ? 'Simulation mock (not GSI data)'
-          : isZh ? '模拟数据（非国土地理院数据）'
-          : 'シミュレーション用模擬データ（国土地理院データではありません）',
-        source_url: null,
-        candidates: mockCandidates,
-        data_available: true,
-        mock: true,
-        reason: 'simulation_mock',
-        note: isEn
-          ? 'These are mock shelter candidates for simulation only; they are not real designated emergency shelters.'
-          : isZh
-            ? '这些是仅供模拟使用的模拟避难场所候选，并非实际的指定紧急避难场所。'
-            : 'これはシミュレーション用の模擬候補であり、実際の指定緊急避難場所ではありません。',
-        disclaimer: isEn
-          ? 'Simulation-only mock data. Always verify actual designated shelters, opening status and evacuation routes with local-authority information and on-site instructions.'
-          : isZh
-            ? '仅供模拟的虚构数据。请务必通过当地政府官方信息和现场指示确认实际的指定避难场所、开放状态与避难路线。'
-            : 'シミュレーション用の模擬データです。実際の指定緊急避難場所・開設状況・避難経路は自治体の公式情報と現場の指示で必ず確認してください。',
-      };
-    }
     return { ...base, data_available: false, reason: 'simulation_no_fetch', note: failureNote('simulation') };
   }
   const data = await fetchGsiEmergencyShelters(municipalityCode);

@@ -2,6 +2,12 @@
 
 Tokyo Transit MCP Server の過去の変更履歴（GitHub Releases とも併用）。
 
+### v2.68.0（2027-01-01）— #150/#151: `-test 地震` 未解決地点の模擬候補対応＆`get_timetable` の位置情報フォールバック
+
+- **#150 `-test 地震` の模擬避難場所候補**: `getGroundEmergencyShelters` の `options.skipNetwork && options.mock && hazardField` 分岐を `!municipalityCode || !hazardField || !loc` の早期リターンより前へ移動。自治体コードや座標が解決できない地点（例: `東向島`、`from_location` のみ、座標未登録の架空地点）でも模擬候補 3 件（`data_available: true` / `mock: true` / `reason: "simulation_mock"` / `mock_data: ["ground_emergency_shelters"]`）を返す。非シミュレーション時の `location_not_covered` 明示と外部 API 呼び出し 0 件・生座標非露出は維持。
+- **#151 `get_timetable` の位置情報対象外駅フォールバック**: `user_location` 指定時の最寄り駅が ODPT 時刻表対象外の場合、`nearest_uncovered_station`（`NO_DATA` / `reason: "not_covered_by_odpt"` / 代替リンク）と `nearby_covered_stations`（5km 以内・最大 5 件・距離/徒歩分/路線/徒歩経路リンク）を付与し、徒歩圏内（2km 以内）の次点対象駅へ自動フォールバック（`after: "now"` は対象駅までの徒歩分を加味・`fallback_notice` を 3 言語で返却）。徒歩圏外や 5km 以内に対象駅がない場合は外部通信 0 件で `NO_DATA`＋候補一覧を返す。括弧付き同名駅の駅 ID 照合を基本駅名へ正規化し、`get_timetable` のツール説明文を更新。
+- **回帰テスト**: `tests/issue-150-151-regression.test.mjs` を新設（オフライン・11 ケース）。
+
 ### v2.66.0（2026-12-31）— `-test 地震` の避難場所候補を通信なしの模擬（モック）データで返す
 
 `-test 地震` では外部取得を行わない方針を保ちつつ、避難場所候補が空になっていたため、通信せずに明示付きの模擬（モック）候補を返すようにしました。
