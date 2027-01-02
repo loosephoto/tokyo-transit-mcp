@@ -38,7 +38,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.70.3](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.70.3)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.70.4](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.70.4)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 

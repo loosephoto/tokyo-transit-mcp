@@ -11,6 +11,7 @@ import {
   getWeather,
 } from '../src/advice/weather.mjs';
 import {
+  P2P_TSUNAMI_FALLBACK_CACHE_TTL_MS,
   parseP2pTsunamiActiveWarning,
   fetchJmaTsunamiSafety,
   checkSevereWaterWeather,
@@ -166,6 +167,20 @@ try {
     // 24時間超の古い電文は昇格しない
     assert.equal(parseP2pTsunamiActiveWarning([{ time: oldStr, cancelled: false, areas: [{ name: '東京湾内湾', grade: 'Warning' }] }], nowMs), null);
 
+    // 配列順序が逆（古い有効電文が先頭・新しい解除電文が 2 番目）でも解除優先で昇格しない
+    const olderActiveStr = formatJstSlash(nowMs - 20 * 60 * 1000);
+    assert.equal(parseP2pTsunamiActiveWarning([
+      { time: olderActiveStr, cancelled: false, areas: [{ name: '東京湾内湾', grade: 'Warning' }] },
+      { time: recentStr, cancelled: true, areas: [] },
+    ], nowMs), null);
+
+    // 同一時刻（または 5 秒以内）に有効電文と解除電文が混在しても解除優先で昇格しない
+    const nearTieCancelStr = formatJstSlash(nowMs - 10 * 60 * 1000 - 3000);
+    assert.equal(parseP2pTsunamiActiveWarning([
+      { time: recentStr, cancelled: false, areas: [{ name: '東京湾内湾', grade: 'Warning' }] },
+      { time: nearTieCancelStr, cancelled: true, areas: [] },
+    ], nowMs), null);
+
     // JMA OPEN + P2P 有効津波警報 → fail-safe 昇格
     forceJmaOpen();
     axios.get = async (url) => {
@@ -190,6 +205,7 @@ try {
     assert.equal(ts.source, 'P2PQuake (JMA Tsunami Relay Fallback)');
     assert.equal(ts.areas[0].name, '東京湾内湾');
     assert.equal(ts.areas[0].kind, '津波警報');
+    assert.equal(cache._store.get(cache.jmaTsunami.key)?.ttl, P2P_TSUNAMI_FALLBACK_CACHE_TTL_MS, 'P2P昇格キャッシュTTLは60秒');
 
     // searchFerry 統合でも EMERGENCY_MODE_ACTIVE（tsunami）へ昇格
     const fRes = await searchFerry({ from_port: '浅草', to_port: '浜離宮', language: 'ja' });

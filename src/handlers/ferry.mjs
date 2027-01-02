@@ -253,6 +253,8 @@ const JMA_TSUNAMI_DETAIL_BASE_URL = 'https://www.jma.go.jp/bosai/tsunami/data/';
 export const P2P_TSUNAMI_URL = 'https://api.p2pquake.net/v2/jma/tsunami?limit=3';
 const P2P_TSUNAMI_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const P2P_TSUNAMI_TIMEOUT_MS = 5000;
+const P2P_CANCEL_TIE_WINDOW_MS = 5000;
+export const P2P_TSUNAMI_FALLBACK_CACHE_TTL_MS = 60000;
 
 const P2P_GRADE_MAP = {
   MajorWarning: { kind: '大津波警報', en_kind: 'Major Tsunami Warning' },
@@ -272,16 +274,36 @@ function parseP2pJstTimestamp(raw) {
 
 /**
  * P2P地震情報 API（v2/jma/tsunami）のレスポンスから「直近 24 時間以内の有効な津波警報・注意報」のみを抽出する。
- * 解除済み（cancelled: true）や古い電文は null を返し、安全判定を「解除済み（安全）」へ誤倒させない。
+ * 配列順序に依存せず最新時刻で評価し、解除電文（cancelled: true）を優先する。
+ * 解除済み・古い電文は null を返し、安全判定を「解除済み（安全）」へ誤倒させない。
  */
 export function parseP2pTsunamiActiveWarning(records, nowMs = Date.now()) {
   if (!Array.isArray(records) || records.length === 0) return null;
-  const latest = records[0];
-  if (!latest || typeof latest !== 'object') return null;
+
+  const timestamped = [];
+  for (const item of records) {
+    if (!item || typeof item !== 'object') continue;
+    const ts = parseP2pJstTimestamp(item.issue?.time || item.time);
+    if (!ts) continue;
+    timestamped.push({ item, ts });
+  }
+  if (timestamped.length === 0) return null;
+
+  // 最新時刻の降順で評価（同一時刻なら cancelled: true を先頭にして解除優先）
+  timestamped.sort((a, b) => {
+    if (b.ts.ms !== a.ts.ms) return b.ts.ms - a.ts.ms;
+    return (b.item.cancelled === true ? 1 : 0) - (a.item.cancelled === true ? 1 : 0);
+  });
+
+  const { item: latest, ts } = timestamped[0];
   if (latest.cancelled === true) return null;
 
-  const ts = parseP2pJstTimestamp(latest.issue?.time || latest.time);
-  if (!ts) return null;
+  // 最新電文の時刻以降（または 5 秒以内）に解除電文があれば解除優先として昇格しない
+  const hasNewerOrTieCancel = timestamped.some(
+    (entry) => entry.item.cancelled === true && entry.ts.ms >= ts.ms - P2P_CANCEL_TIE_WINDOW_MS
+  );
+  if (hasNewerOrTieCancel) return null;
+
   if (nowMs - ts.ms > P2P_TSUNAMI_MAX_AGE_MS || ts.ms - nowMs > 60 * 60 * 1000) return null;
 
   const rawAreas = Array.isArray(latest.areas) ? latest.areas : [];
@@ -349,7 +371,7 @@ export async function fetchJmaTsunamiSafety(signal = null, options = {}) {
     if (allowP2p) {
       const p2p = await fetchP2pTsunamiFallback(signal);
       if (p2p?.active) {
-        cache.set(cache.jmaTsunami.key, p2p, cache.jmaTsunami.ttl);
+        cache.set(cache.jmaTsunami.key, p2p, P2P_TSUNAMI_FALLBACK_CACHE_TTL_MS);
         return p2p;
       }
     }
@@ -402,7 +424,7 @@ export async function fetchJmaTsunamiSafety(signal = null, options = {}) {
     if (allowP2p) {
       const p2p = await fetchP2pTsunamiFallback(signal);
       if (p2p?.active) {
-        cache.set(cache.jmaTsunami.key, p2p, cache.jmaTsunami.ttl);
+        cache.set(cache.jmaTsunami.key, p2p, P2P_TSUNAMI_FALLBACK_CACHE_TTL_MS);
         return p2p;
       }
     }
