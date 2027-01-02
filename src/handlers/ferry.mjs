@@ -2,7 +2,7 @@
  * フェリー・水上バス・津波安全ハンドラ（モノリス分割 Phase 4b-2）
  * 依存: config / data/ferry-ports / data/misc / lib / advice（一方通行）
  */
-import { cache, odptBreaker, jmaBreaker, API_BASE_URL, API_KEY, DEFAULT_HTTP_HEADERS } from '../config.mjs';
+import { cache, odptBreaker, jmaBreaker, p2pTsunamiBreaker, API_BASE_URL, API_KEY, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { FERRY_PORT_MAP, FERRY_PORT_NAMES, FERRY_GTFS_SOURCES, FERRY_PORT_TSUNAMI_AREAS } from '../data/ferry-ports.mjs';
 import { MULTILINGUAL_ADVICE } from '../data/misc.mjs';
 import { buildOfficialLinks, JMA_OFFICIAL_LINKS } from '../data/official-links.mjs';
@@ -250,6 +250,82 @@ export async function listFerryPorts(args, ctx = {}) {
 
 export const JMA_TSUNAMI_LIST_URL = 'https://www.jma.go.jp/bosai/tsunami/data/list.json';
 const JMA_TSUNAMI_DETAIL_BASE_URL = 'https://www.jma.go.jp/bosai/tsunami/data/';
+export const P2P_TSUNAMI_URL = 'https://api.p2pquake.net/v2/jma/tsunami?limit=3';
+const P2P_TSUNAMI_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const P2P_TSUNAMI_TIMEOUT_MS = 5000;
+
+const P2P_GRADE_MAP = {
+  MajorWarning: { kind: '大津波警報', en_kind: 'Major Tsunami Warning' },
+  Warning: { kind: '津波警報', en_kind: 'Tsunami Warning' },
+  Watch: { kind: '津波注意報', en_kind: 'Tsunami Advisory' },
+};
+
+function parseP2pJstTimestamp(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^(\d{4})\/(\d{2})\/(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
+  if (!m) return null;
+  const ms = (m[7] || '0').padEnd(3, '0');
+  const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${ms}+09:00`;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? { ms: parsed, iso } : null;
+}
+
+/**
+ * P2P地震情報 API（v2/jma/tsunami）のレスポンスから「直近 24 時間以内の有効な津波警報・注意報」のみを抽出する。
+ * 解除済み（cancelled: true）や古い電文は null を返し、安全判定を「解除済み（安全）」へ誤倒させない。
+ */
+export function parseP2pTsunamiActiveWarning(records, nowMs = Date.now()) {
+  if (!Array.isArray(records) || records.length === 0) return null;
+  const latest = records[0];
+  if (!latest || typeof latest !== 'object') return null;
+  if (latest.cancelled === true) return null;
+
+  const ts = parseP2pJstTimestamp(latest.issue?.time || latest.time);
+  if (!ts) return null;
+  if (nowMs - ts.ms > P2P_TSUNAMI_MAX_AGE_MS || ts.ms - nowMs > 60 * 60 * 1000) return null;
+
+  const rawAreas = Array.isArray(latest.areas) ? latest.areas : [];
+  const areas = [];
+  for (const a of rawAreas) {
+    const mapped = P2P_GRADE_MAP[a?.grade];
+    if (!mapped || !a?.name) continue;
+    areas.push({
+      name: String(a.name),
+      en_name: '',
+      kind: mapped.kind,
+      en_kind: mapped.en_kind,
+      code: '',
+      max_height_m: a?.maxHeight?.description || (a?.maxHeight?.value != null ? `${a.maxHeight.value}m` : null),
+      arrival_condition: a?.firstHeight?.condition || null,
+    });
+  }
+  if (areas.length === 0) return null;
+
+  return {
+    available: true,
+    active: true,
+    fallback: true,
+    areas,
+    source: 'P2PQuake (JMA Tsunami Relay Fallback)',
+    updated_at: ts.iso,
+    headline: 'P2P地震情報リレーにより津波警報・注意報を検知（気象庁API到達不能時の安全側フォールバック）',
+    detail_url: JMA_OFFICIAL_LINKS.tsunami,
+  };
+}
+
+async function fetchP2pTsunamiFallback(signal = null) {
+  if (!p2pTsunamiBreaker.canExecute()) return null;
+  try {
+    const res = await axios.get(P2P_TSUNAMI_URL, { timeout: P2P_TSUNAMI_TIMEOUT_MS, headers: DEFAULT_HTTP_HEADERS, signal });
+    const parsed = parseJsonResponse(res.data);
+    p2pTsunamiBreaker.onSuccess();
+    return parseP2pTsunamiActiveWarning(parsed);
+  } catch (error) {
+    if (isAbortError(error, signal)) throw error;
+    p2pTsunamiBreaker.onFailure(error);
+    return null;
+  }
+}
 
 export function isActiveTsunamiWarning(kind) {
   const text = String(kind || '');
@@ -257,15 +333,26 @@ export function isActiveTsunamiWarning(kind) {
     && !/解除|No Tsunami/i.test(text);
 }
 
-export async function fetchJmaTsunamiSafety(signal = null) {
+export async function fetchJmaTsunamiSafety(signal = null, options = {}) {
   if (isAbortError(null, signal)) {
     const e = new Error('aborted');
     e.name = 'AbortError';
     throw e;
   }
+  const allowP2p = options?.allowP2pFallback !== false
+    && (process.env.TOKYO_TRANSIT_OFFLINE_NO_NET !== '1' || Boolean(options?.allowFallbackInOfflineTest));
   const cached = cache.get(cache.jmaTsunami.key);
   if (cached) return cached;
   if (!jmaBreaker.canExecute()) {
+    // JMA 断時は P2P 地震情報リレーで有効な津波警報・注意報を検知できた場合のみ fail-safe 昇格する。
+    // 解除済み・未検知・通信失敗時は安全と断定せず MARITIME_SAFETY_UNKNOWN を維持する。
+    if (allowP2p) {
+      const p2p = await fetchP2pTsunamiFallback(signal);
+      if (p2p?.active) {
+        cache.set(cache.jmaTsunami.key, p2p, cache.jmaTsunami.ttl);
+        return p2p;
+      }
+    }
     return { available: false, active: false, areas: [], source: 'JMA Tsunami Information', error: 'JMA circuit breaker OPEN' };
   }
   try {
@@ -312,6 +399,13 @@ export async function fetchJmaTsunamiSafety(signal = null) {
   } catch (error) {
     if (isAbortError(error, signal)) throw error;
     jmaBreaker.onFailure(error);
+    if (allowP2p) {
+      const p2p = await fetchP2pTsunamiFallback(signal);
+      if (p2p?.active) {
+        cache.set(cache.jmaTsunami.key, p2p, cache.jmaTsunami.ttl);
+        return p2p;
+      }
+    }
     // 安全判定APIの一時障害は航路そのものを「安全」と断定しない。
     return { available: false, active: false, areas: [], source: 'JMA Tsunami Information', error: redactApiSecrets(error.message) };
   }
@@ -416,7 +510,7 @@ export async function checkSevereWaterWeather(fromPort, toPort, userLang, signal
   let results;
   try {
     results = await Promise.all(targets.map((t) =>
-      getWeatherAdvice(userLang, t.areaCode, t.subArea, { signal, skipBreakerCheck: true }).catch((e) => {
+      getWeatherAdvice(userLang, t.areaCode, t.subArea, { signal, skipBreakerCheck: true, allowOpenMeteoFallback: false }).catch((e) => {
         if (isAbortError(e, signal)) throw e;
         return null;
       })

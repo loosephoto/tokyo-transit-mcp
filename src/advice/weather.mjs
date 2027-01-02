@@ -2,7 +2,7 @@
  * 天気・AI天気アドバイス（モノリス分割 Phase 4a）
  * 依存: config / data/misc / lib/lang / lib/common
  */
-import { jmaBreaker, cache, DEFAULT_HTTP_HEADERS } from '../config.mjs';
+import { jmaBreaker, openMeteoBreaker, cache, DEFAULT_HTTP_HEADERS } from '../config.mjs';
 import { MULTILINGUAL_ADVICE, JMA_AREA_MAP, JMA_AREA_LABELS, PLACE_MUNICIPALITY, PLACE_SUBAREA, TEMP_AREA_BY_SUBAREA } from '../data/misc.mjs';
 import { STATION_COORDS } from '../data/railway-lines.mjs';
 import { STATION_COORDS_EXTRA } from '../data/station-coords-extra.mjs';
@@ -57,27 +57,148 @@ function jmaCodeFromStationCoords(name) {
   return c ? prefectureCodeFromCoords(c[0], c[1]) : null;
 }
 
+// 47都道府県＋離島一次細分区域の代表座標（Open-Meteo jma_seamless フォールバック用）
+export const JMA_AREA_COORDS = {
+  '011000': { lat: 45.415, lon: 141.673 }, '012000': { lat: 43.770, lon: 142.365 },
+  '013000': { lat: 44.020, lon: 144.273 }, '014030': { lat: 42.923, lon: 143.196 },
+  '014100': { lat: 42.984, lon: 144.381 }, '015000': { lat: 42.315, lon: 140.974 },
+  '016000': { lat: 43.062, lon: 141.354 }, '017000': { lat: 41.768, lon: 140.728 },
+  '020000': { lat: 40.824, lon: 140.740 }, '030000': { lat: 39.703, lon: 141.152 },
+  '040000': { lat: 38.268, lon: 140.869 }, '050000': { lat: 39.720, lon: 140.102 },
+  '060000': { lat: 38.255, lon: 140.339 }, '070000': { lat: 37.760, lon: 140.474 },
+  '080000': { lat: 36.341, lon: 140.446 }, '090000': { lat: 36.565, lon: 139.883 },
+  '100000': { lat: 36.391, lon: 139.060 }, '110000': { lat: 35.861, lon: 139.645 },
+  '120000': { lat: 35.607, lon: 140.106 }, '130000': { lat: 35.689, lon: 139.691 },
+  '130020': { lat: 34.746, lon: 139.397 }, '130030': { lat: 33.111, lon: 139.789 },
+  '130040': { lat: 27.095, lon: 142.197 }, '140000': { lat: 35.443, lon: 139.638 },
+  '150000': { lat: 37.902, lon: 139.023 }, '160000': { lat: 36.695, lon: 137.211 },
+  '170000': { lat: 36.594, lon: 136.625 }, '180000': { lat: 36.065, lon: 136.221 },
+  '190000': { lat: 35.664, lon: 138.568 }, '200000': { lat: 36.651, lon: 138.181 },
+  '210000': { lat: 35.391, lon: 136.722 }, '220000': { lat: 34.976, lon: 138.383 },
+  '230000': { lat: 35.180, lon: 136.906 }, '240000': { lat: 34.730, lon: 136.508 },
+  '250000': { lat: 35.004, lon: 135.868 }, '260000': { lat: 35.021, lon: 135.755 },
+  '270000': { lat: 34.686, lon: 135.520 }, '280000': { lat: 34.691, lon: 135.183 },
+  '290000': { lat: 34.685, lon: 135.832 }, '300000': { lat: 34.226, lon: 135.167 },
+  '310000': { lat: 35.503, lon: 134.238 }, '320000': { lat: 35.472, lon: 133.050 },
+  '330000': { lat: 34.661, lon: 133.934 }, '340000': { lat: 34.396, lon: 132.459 },
+  '350000': { lat: 34.185, lon: 131.471 }, '360000': { lat: 34.065, lon: 134.559 },
+  '370000': { lat: 34.340, lon: 134.043 }, '380000': { lat: 33.841, lon: 132.765 },
+  '390000': { lat: 33.559, lon: 133.531 }, '400000': { lat: 33.606, lon: 130.418 },
+  '410000': { lat: 33.249, lon: 130.298 }, '420000': { lat: 32.744, lon: 129.873 },
+  '430000': { lat: 32.789, lon: 130.741 }, '440000': { lat: 33.238, lon: 131.612 },
+  '450000': { lat: 31.911, lon: 131.423 }, '460000': { lat: 31.560, lon: 130.558 },
+  '471000': { lat: 26.212, lon: 127.680 },
+};
+
+const OPEN_METEO_TIMEOUT_MS = 5000;
+const OPEN_METEO_SOURCE = 'Open-Meteo (JMA model fallback)';
+
+/**
+ * WMO 天気コード（Open-Meteo）を日本語の簡易天気表現へ変換する。
+ */
+export function mapWmoCodeToJaWeather(wmoCode) {
+  const code = Number(wmoCode);
+  if (!Number.isFinite(code)) return 'くもり';
+  if (code === 0) return '晴れ';
+  if (code === 1 || code === 2) return '晴れ 時々 くもり';
+  if (code === 3) return 'くもり';
+  if (code === 45 || code === 48) return '霧';
+  if ((code >= 51 && code <= 57) || code === 61 || code === 63 || code === 80 || code === 81) return '雨';
+  if (code === 65 || code === 66 || code === 67 || code === 82) return '大雨';
+  if (code === 71 || code === 73 || code === 77 || code === 85) return '雪';
+  if (code === 75 || code === 86) return '大雪';
+  if (code === 95 || code === 96 || code === 99) return '雨で雷を伴い激しく降る';
+  return 'くもり';
+}
+
+/**
+ * JMA 本家 API 障害時の地上天気フォールバック（Open-Meteo API / models=jma_seamless）。
+ * 波高・特別警報は含まれないため、水上安全判定には使用しないこと。
+ */
+export async function fetchOpenMeteoJmaFallback(areaCode, subAreaCode = null, { signal = null, userLocation = null } = {}) {
+  if (!openMeteoBreaker.canExecute()) return null;
+  const coord = (userLocation && Number.isFinite(Number(userLocation.lat)) && Number.isFinite(Number(userLocation.lon)))
+    ? { lat: Number(userLocation.lat), lon: Number(userLocation.lon) }
+    : (JMA_AREA_COORDS[subAreaCode] || JMA_AREA_COORDS[areaCode] || null);
+  if (!coord) return null;
+
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${coord.lat}&longitude=${coord.lon}`
+    + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max'
+    + '&models=jma_seamless&timezone=Asia%2FTokyo&forecast_days=1';
+  try {
+    const res = await axios.get(url, { timeout: OPEN_METEO_TIMEOUT_MS, headers: DEFAULT_HTTP_HEADERS, signal });
+    const parsed = parseJsonResponse(res.data);
+    const daily = parsed?.daily;
+    if (!daily || !Array.isArray(daily.weather_code) || daily.weather_code.length === 0) {
+      throw new Error('Open-Meteo response missing daily.weather_code');
+    }
+    const weather = mapWmoCodeToJaWeather(daily.weather_code[0]);
+    const windMax = Number(daily.wind_speed_10m_max?.[0]);
+    // Open-Meteo の風速既定単位は km/h（54km/h ≒ 15m/s, 36km/h ≒ 10m/s）
+    const windText = Number.isFinite(windMax) && windMax >= 54
+      ? '非常に強い風'
+      : (Number.isFinite(windMax) && windMax >= 36 ? 'やや強い風' : '');
+    const rawMaxTemp = Number(daily.temperature_2m_max?.[0]);
+    const maxTemp = Number.isFinite(rawMaxTemp) ? Math.round(rawMaxTemp) : null;
+    const isRainy = weather.includes('雨') || weather.includes('雪');
+    const isHot = maxTemp !== null && maxTemp >= 33;
+    const sev = parseSevereWeather(weather, windText, '', '');
+    openMeteoBreaker.onSuccess();
+    return {
+      weather,
+      windText,
+      waveText: '',
+      isRainy,
+      isHot,
+      isSevere: sev.isSevere,
+      isSpecial: false, // 警報・特別警報テキストは含まれない
+      isSevereWind: sev.isSevereWind,
+      isHighWave: false,
+      areaRegionName: '',
+      maxTemp,
+      source: OPEN_METEO_SOURCE,
+      fallback: true,
+    };
+  } catch (error) {
+    if (isAbortError(error, signal)) throw error;
+    openMeteoBreaker.onFailure(error);
+    return null;
+  }
+}
+
 export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCode = null, options = {}) {
   const injectedForecast = options?.forecastData || null;
   const signal = options?.signal || null;
+  const allowOpenMeteo = options?.allowOpenMeteoFallback !== false
+    && (process.env.TOKYO_TRANSIT_OFFLINE_NO_NET !== '1' || Boolean(options?.allowFallbackInOfflineTest));
   const cacheKey = `${cache.jmaWeather.key}:${areaCode}:${subAreaCode || 'default'}`;
   // 新鮮キャッシュはブレーカー OPEN 時でも安全に返せるため canExecute() より先に参照する。
   const cached = injectedForecast ? null : cache.get(cacheKey);
   let acquiredProbe = false;
   if (!cached && !injectedForecast && !options?.skipBreakerCheck) {
     if (!jmaBreaker.canExecute()) {
+      if (allowOpenMeteo) {
+        const om = await fetchOpenMeteoJmaFallback(areaCode, subAreaCode, { signal, userLocation: options?.userLocation });
+        if (om) {
+          cache.set(cacheKey, om, cache.jmaWeather.ttl);
+          const adviceKey = om.isSevere ? 'typhoon' : (om.isHot ? 'hot' : (om.isRainy ? 'rainy' : 'fair'));
+          const advice = (MULTILINGUAL_ADVICE[adviceKey] && (MULTILINGUAL_ADVICE[adviceKey][userLang] || MULTILINGUAL_ADVICE[adviceKey].ja)) || '';
+          return { ...om, advice, maxTemp: om.maxTemp ?? undefined };
+        }
+      }
       const err = new Error('JMA_API_UNAVAILABLE');
       err.code = 'JMA_UNAVAILABLE';
       throw err;
     }
     acquiredProbe = true;
   }
-  let weather, windText = '', waveText = '', isRainy = false, isHot = false, isSevere = false, isSpecial = false, isSevereWind = false, isHighWave = false, maxTemp = null, areaRegionName = '';
+  let weather, windText = '', waveText = '', isRainy = false, isHot = false, isSevere = false, isSpecial = false, isSevereWind = false, isHighWave = false, maxTemp = null, areaRegionName = '', source = 'JMA', fallback = false;
   if (cached) {
     weather = cached.weather; windText = cached.windText || ''; waveText = cached.waveText || '';
     isRainy = cached.isRainy; isHot = cached.isHot; isSevere = cached.isSevere || false;
     isSpecial = cached.isSpecial || false; isSevereWind = cached.isSevereWind || false; isHighWave = cached.isHighWave || false;
     areaRegionName = cached.areaRegionName || ''; maxTemp = cached.maxTemp ?? null;
+    source = cached.source || 'JMA'; fallback = Boolean(cached.fallback);
   }
   else {
     // #93: JMA API 呼び出しの失敗を jmaBreaker に必ず通知する。
@@ -126,7 +247,7 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
       // 🔴 #94/#95: maxTemp もキャッシュに保存・復元する。
       // 従来は maxTemp をキャッシュ保存せず、キャッシュヒット時に max_temp が応答から消えていた。
       if (!injectedForecast) {
-        cache.set(cacheKey, { weather, windText, waveText, isRainy, isHot, isSevere, isSpecial, isSevereWind, isHighWave, areaRegionName, maxTemp }, cache.jmaWeather.ttl);
+        cache.set(cacheKey, { weather, windText, waveText, isRainy, isHot, isSevere, isSpecial, isSevereWind, isHighWave, areaRegionName, maxTemp, source: 'JMA', fallback: false }, cache.jmaWeather.ttl);
         jmaBreaker.onSuccess();
       }
     } catch (error) {
@@ -135,13 +256,22 @@ export async function getWeatherAdvice(userLang, areaCode = '130000', subAreaCod
         throw error;
       }
       if (!injectedForecast) jmaBreaker.onFailure(error);
+      if (!injectedForecast && allowOpenMeteo) {
+        const om = await fetchOpenMeteoJmaFallback(areaCode, subAreaCode, { signal, userLocation: options?.userLocation });
+        if (om) {
+          cache.set(cacheKey, om, cache.jmaWeather.ttl);
+          const adviceKey = om.isSevere ? 'typhoon' : (om.isHot ? 'hot' : (om.isRainy ? 'rainy' : 'fair'));
+          const advice = (MULTILINGUAL_ADVICE[adviceKey] && (MULTILINGUAL_ADVICE[adviceKey][userLang] || MULTILINGUAL_ADVICE[adviceKey].ja)) || '';
+          return { ...om, advice, maxTemp: om.maxTemp ?? undefined };
+        }
+      }
       throw error;
     }
   }
   // #89: 荒天（強風・高波・特別警報）は typhoon 系アドバイスに昇格
   const adviceKey = isSevere ? 'typhoon' : (isHot ? 'hot' : (isRainy ? 'rainy' : 'fair'));
   const advice = (MULTILINGUAL_ADVICE[adviceKey] && (MULTILINGUAL_ADVICE[adviceKey][userLang] || MULTILINGUAL_ADVICE[adviceKey].ja)) || '';
-  return { advice, weather, windText, waveText, isRainy, isHot, isSevere, isSpecial, isSevereWind, isHighWave, areaRegionName, maxTemp: maxTemp ?? undefined };
+  return { advice, weather, windText, waveText, isRainy, isHot, isSevere, isSpecial, isSevereWind, isHighWave, areaRegionName, maxTemp: maxTemp ?? undefined, source, fallback };
 }
 
 // 🔴 v2.50.1: 気象庁府県予報 JSON から最高気温を抽出する純関数（単体テスト可能）。
@@ -419,7 +549,7 @@ export async function getWeather(args, ctx = {}) {
     const directSub = lookupSource ? placeToSubarea(lookupSource) : null;
     const fallbackSub = (!directSub && normalizedArea !== lookupSource) ? placeToSubarea(subAreaQuery) : null;
     const subArea = directSub || (fallbackSub && !ISLAND_SUBAREAS.has(fallbackSub) ? fallbackSub : null);
-    const { advice, weather, windText, waveText, isHot, isSevere, maxTemp, areaRegionName } = await getWeatherAdvice(userLang, areaCode, subArea, { forecastData: injectedForecast, signal });
+    const { advice, weather, windText, waveText, isHot, isSevere, maxTemp, areaRegionName, source, fallback } = await getWeatherAdvice(userLang, areaCode, subArea, { forecastData: injectedForecast, signal, userLocation });
     // #93: 駅名指定時は「上野（台東区）」のように自治体名を併記。「渋谷」→「渋谷区」等は自治体名のみ表示。
     const muni = lookupSource ? (placeToMunicipality(lookupSource) || (normalizedArea !== lookupSource ? placeToMunicipality(normalizedArea) : null)) : null;
     const muniLabel = muni ? (muni[userLang] || muni.ja) : null;
@@ -461,6 +591,13 @@ export async function getWeather(args, ctx = {}) {
             ? '当前显示伊豆诸岛北部（伊豆大岛）的天气预报。如需查询江东区都营新宿线大岛站，请指定「大島駅」或「Ojima」。'
             : '「大島」は伊豆諸島北部（伊豆大島）の予報を表示しています。江東区・都営新宿線の大島駅を調べる場合は「大島駅」と指定してください。')
       : undefined;
+    const fallbackWarningNote = fallback
+      ? (userLang === 'en'
+          ? 'Fallback to Open-Meteo (JMA seamless model) because the JMA API is currently unavailable. Official warnings and advisories are not included; please confirm with JMA.'
+          : userLang === 'zh'
+            ? '因日本气象厅 API 当前不可用，已回退至 Open-Meteo（气象厅数值模型）。不含警报与特别警报信息，请通过气象厅官方渠道核实。'
+            : '気象庁APIに接続できないため、Open-Meteo（気象庁数値モデル）へフォールバックしました。警報・注意報・特別警報は含まれないため、気象庁公式情報をご確認ください。')
+      : undefined;
     return jsonResponse({
       status: "SUCCESS",
       // 留意メモを先頭に配置（LLMが後半を省略しないよう）
@@ -470,6 +607,9 @@ export async function getWeather(args, ctx = {}) {
       area_code: areaCode,
       region: areaRegionName || undefined,
       note: disambiguationNote,
+      data_source: fallback ? source : undefined,
+      weather_fallback: fallback || undefined,
+      warning_note: fallbackWarningNote,
       weather: translateWeather(weather, userLang),
       // #89: 風・波・荒天情報を明示（強風・高波・特別警報の検出結果）
       wind: windText ? translateWeather(windText, userLang) : undefined,

@@ -154,6 +154,8 @@ class CircuitBreaker {
 const odptBreaker = new CircuitBreaker('ODPT_API_BREAKER', 3, 180000);
 const jmaBreaker = new CircuitBreaker('JMA_API_BREAKER', 2, 120000);
 const gsiTileBreaker = new CircuitBreaker('GSI_TILE_BREAKER', 3, 60000);
+const openMeteoBreaker = new CircuitBreaker('OPEN_METEO_BREAKER', 3, 120000);
+const p2pTsunamiBreaker = new CircuitBreaker('P2P_TSUNAMI_BREAKER', 3, 120000);
 
 // ==========================================
 // 🐢 ODPT API 並列制御とレート制限（429）対策
@@ -339,6 +341,8 @@ class SyncedCacheMap extends Map {
     _sqliteKv.clear();
     _l1StaleStore.clear();
     gsiTileBreaker.onSuccess();
+    openMeteoBreaker.onSuccess();
+    p2pTsunamiBreaker.onSuccess();
     super.clear();
   }
 }
@@ -467,5 +471,7 @@ export {
   odptBreaker,
   jmaBreaker,
   gsiTileBreaker,
+  openMeteoBreaker,
+  p2pTsunamiBreaker,
   cache,
 };
