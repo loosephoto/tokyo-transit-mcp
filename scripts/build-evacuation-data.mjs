@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 /**
  * 国土地理院「指定緊急避難場所・指定避難所データ」Parquet 2 表を取得・SHA-256 検証し、
- * tokyo-transit-mcp の運行圏（9 都県）向け軽量 gzip 圧縮 JSON へ変換するスクリプト。
+ * tokyo-transit-mcp の運行圏（9 都県）向け軽量 gzip 圧縮 JSON 2 表とメタデータ JSON へ変換するスクリプト。
  *
  * 実行方法:
- *   npm run evacuation:build
+ *   npm run evacuation:build            # 取得・SHA-256 検証・健全性チェック・再ビルド
+ *   npm run evacuation:check            # SHA256SUMS.txt のみ確認して更新有無を判定（--check-only）
+ *   node scripts/build-evacuation-data.mjs --allow-drop   # 前回比 20% 超減少チェックを緩和
  *
  * 取得元:
  *   https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi
- *   （出典: 国土地理院「指定緊急避難場所・指定避難所データ」市町村登録・2026-11-14 取得）
  *
  * 出力ファイル:
  *   src/data/evacuation-emergency-sites.json.gz
  *   src/data/evacuation-designated-shelters.json.gz
+ *   src/data/evacuation-meta.json
  *
  * 依存: hyparquet, hyparquet-compressors（devDependencies のみ。ランタイム依存ゼロ）
  */
@@ -39,9 +41,16 @@ const DESIGNATED_FILE = 'data/designated_shelters.parquet';
 
 const EMERGENCY_OUT = path.join(DATA_DIR, 'evacuation-emergency-sites.json.gz');
 const DESIGNATED_OUT = path.join(DATA_DIR, 'evacuation-designated-shelters.json.gz');
+const META_OUT = path.join(DATA_DIR, 'evacuation-meta.json');
 
 // 運行圏 9 都県（茨城・栃木・群馬・埼玉・千葉・東京・神奈川・山梨・静岡）
 const TARGET_PREFECTURES = new Set(['08', '09', '10', '11', '12', '13', '14', '19', '22']);
+
+// 異常データ防御ゲート（最小件数・最小自治体数・前回比減少率上限）
+const MIN_EMERGENCY_ROWS = 15000;
+const MIN_DESIGNATED_ROWS = 10000;
+const MIN_MUNICIPALITIES = 300;
+const MAX_DROP_RATIO = 0.2;
 
 // 日本領域の妥当な緯度経度範囲（異常値除外用）
 const JP_LAT_MIN = 20.0;
@@ -61,6 +70,10 @@ const HAZARD_BITS = {
   is_volcanic: 1 << 7,      // 128: 火山現象
 };
 
+const CLI_ARGS = new Set(process.argv.slice(2));
+const CHECK_ONLY = CLI_ARGS.has('--check-only');
+const ALLOW_DROP = CLI_ARGS.has('--allow-drop');
+
 function round6(num) {
   return Math.round(num * 1e6) / 1e6;
 }
@@ -79,6 +92,23 @@ function sha256Hex(buffer) {
 function toStr(v) {
   if (v === null || v === undefined) return '';
   return String(v).trim();
+}
+
+function appendGithubOutput(entries) {
+  const outPath = process.env.GITHUB_OUTPUT;
+  if (!outPath) return;
+  const lines = Object.entries(entries).map(([k, v]) => `${k}=${v ?? ''}`);
+  fs.appendFileSync(outPath, `${lines.join('\n')}\n`, 'utf8');
+}
+
+function readExistingMeta() {
+  if (!fs.existsSync(META_OUT)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(META_OUT, 'utf8'));
+  } catch (err) {
+    console.warn(`既存メタデータ読み込みに失敗（再生成します）: ${err?.message || err}`);
+    return null;
+  }
 }
 
 function parseSha256Sums(text) {
@@ -121,7 +151,10 @@ async function fetchAndVerifyParquet(relPath, shaMap) {
   }
   console.log(`  SHA-256 検証OK: ${actual} (${(buf.byteLength / 1024 / 1024).toFixed(2)} MB)`);
   // hyparquet が要求する独立した ArrayBuffer へ切り出す
-  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  return {
+    sha256: actual,
+    arrayBuffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+  };
 }
 
 async function readParquetRows(arrayBuffer) {
@@ -142,7 +175,7 @@ function writeGzipJson(outPath, payload) {
 function buildEmergencyPayload(allRows) {
   const municipalities = {};
   const rows = [];
-  let retrievedDate = '2026-11-14';
+  let retrievedDate = '';
   let skippedInvalidCoord = 0;
 
   for (const r of allRows) {
@@ -164,7 +197,7 @@ function buildEmergencyPayload(allRows) {
     }
 
     const retDate = toStr(r.data_retrieved_date);
-    if (retDate) retrievedDate = retDate;
+    if (retDate && retDate > retrievedDate) retrievedDate = retDate;
 
     let hazardMask = 0;
     for (const [col, bit] of Object.entries(HAZARD_BITS)) {
@@ -200,6 +233,7 @@ function buildEmergencyPayload(allRows) {
       row_count: rows.length,
       rows,
     },
+    municipalityCount: Object.keys(municipalities).length,
     skippedInvalidCoord,
   };
 }
@@ -207,7 +241,7 @@ function buildEmergencyPayload(allRows) {
 function buildDesignatedPayload(allRows) {
   const municipalities = {};
   const rows = [];
-  let retrievedDate = '2026-11-14';
+  let retrievedDate = '';
   let skippedInvalidCoord = 0;
 
   for (const r of allRows) {
@@ -229,7 +263,7 @@ function buildDesignatedPayload(allRows) {
     }
 
     const retDate = toStr(r.data_retrieved_date);
-    if (retDate) retrievedDate = retDate;
+    if (retDate && retDate > retrievedDate) retrievedDate = retDate;
 
     const designationBit = (r.is_general_shelter ? 1 : 0) | (r.is_welfare_shelter ? 2 : 0);
 
@@ -261,13 +295,90 @@ function buildDesignatedPayload(allRows) {
       row_count: rows.length,
       rows,
     },
+    municipalityCount: Object.keys(municipalities).length,
     skippedInvalidCoord,
   };
 }
 
+/**
+ * ビルド結果の健全性（基準日形式・最小件数・最小自治体数・前回比急減）を検証する。
+ */
+function validateBuildSanity(emgBuilt, shlBuilt, prevMeta) {
+  const retrievedDate = emgBuilt.payload.retrieved_date || shlBuilt.payload.retrieved_date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(retrievedDate)) {
+    throw new Error(`基準日（data_retrieved_date）の形式が不正です: ${JSON.stringify(retrievedDate)}`);
+  }
+
+  if (emgBuilt.payload.row_count < MIN_EMERGENCY_ROWS) {
+    throw new Error(`指定緊急避難場所の件数が最小閾値未満です: ${emgBuilt.payload.row_count} < ${MIN_EMERGENCY_ROWS}`);
+  }
+  if (shlBuilt.payload.row_count < MIN_DESIGNATED_ROWS) {
+    throw new Error(`指定避難所の件数が最小閾値未満です: ${shlBuilt.payload.row_count} < ${MIN_DESIGNATED_ROWS}`);
+  }
+  if (emgBuilt.municipalityCount < MIN_MUNICIPALITIES) {
+    throw new Error(`指定緊急避難場所の自治体数が最小閾値未満です: ${emgBuilt.municipalityCount} < ${MIN_MUNICIPALITIES}`);
+  }
+  if (shlBuilt.municipalityCount < MIN_MUNICIPALITIES) {
+    throw new Error(`指定避難所の自治体数が最小閾値未満です: ${shlBuilt.municipalityCount} < ${MIN_MUNICIPALITIES}`);
+  }
+
+  if (!ALLOW_DROP && prevMeta?.files) {
+    const prevEmg = Number(prevMeta.files[EMERGENCY_FILE]?.row_count);
+    const prevShl = Number(prevMeta.files[DESIGNATED_FILE]?.row_count);
+    const minRatio = 1 - MAX_DROP_RATIO;
+
+    if (Number.isFinite(prevEmg) && prevEmg > 0 && emgBuilt.payload.row_count < prevEmg * minRatio) {
+      throw new Error(
+        `指定緊急避難場所が前回比 20% 超減少しました: prev=${prevEmg}, new=${emgBuilt.payload.row_count}（意図的な更新なら --allow-drop を指定）`
+      );
+    }
+    if (Number.isFinite(prevShl) && prevShl > 0 && shlBuilt.payload.row_count < prevShl * minRatio) {
+      throw new Error(
+        `指定避難所が前回比 20% 超減少しました: prev=${prevShl}, new=${shlBuilt.payload.row_count}（意図的な更新なら --allow-drop を指定）`
+      );
+    }
+  }
+
+  return retrievedDate;
+}
+
+async function runCheckOnly(shaMap, prevMeta) {
+  const remoteEmg = shaMap.get(EMERGENCY_FILE);
+  const remoteShl = shaMap.get(DESIGNATED_FILE);
+  if (!remoteEmg || !remoteShl) {
+    throw new Error('SHA256SUMS.txt に対象 Parquet 2 表のハッシュが揃っていません');
+  }
+
+  const localEmg = prevMeta?.files?.[EMERGENCY_FILE]?.sha256 || '';
+  const localShl = prevMeta?.files?.[DESIGNATED_FILE]?.sha256 || '';
+  const updateAvailable = remoteEmg !== localEmg || remoteShl !== localShl;
+
+  appendGithubOutput({
+    update_available: updateAvailable ? 'true' : 'false',
+    remote_emergency_sha256: remoteEmg,
+    remote_designated_sha256: remoteShl,
+    local_emergency_sha256: localEmg,
+    local_designated_sha256: localShl,
+  });
+
+  if (updateAvailable) {
+    console.log('更新検知: 上流 Parquet の SHA-256 に差分があります');
+    console.log(`  ${EMERGENCY_FILE}: local=${localEmg || '(none)'} -> remote=${remoteEmg}`);
+    console.log(`  ${DESIGNATED_FILE}: local=${localShl || '(none)'} -> remote=${remoteShl}`);
+  } else {
+    console.log('up_to_date: 上流 Parquet 2 表は最新です（SHA-256 一致）');
+    console.log(`  基準日: ${prevMeta?.retrieved_date || '(unknown)'}`);
+    console.log(`  ${EMERGENCY_FILE}: ${remoteEmg}`);
+    console.log(`  ${DESIGNATED_FILE}: ${remoteShl}`);
+  }
+}
+
 async function main() {
-  console.log('=== 国土地理院 避難場所・指定避難所データ ビルド開始 ===');
-  console.log(`対象都県コード: ${[...TARGET_PREFECTURES].sort().join(', ')}`);
+  console.log(CHECK_ONLY
+    ? '=== 国土地理院 避難場所データ 更新チェック（--check-only）==='
+    : '=== 国土地理院 避難場所・指定避難所データ ビルド開始 ===');
+
+  const prevMeta = readExistingMeta();
 
   // 1. SHA256SUMS.txt 取得
   console.log(`ダウンロード中: ${SHA256SUMS_URL}`);
@@ -277,8 +388,16 @@ async function main() {
     throw new Error('SHA256SUMS.txt の解析結果が空です');
   }
 
+  // 更新チェックのみならここで終了（Parquet 本体はダウンロードしない）
+  if (CHECK_ONLY) {
+    await runCheckOnly(shaMap, prevMeta);
+    return;
+  }
+
+  console.log(`対象都県コード: ${[...TARGET_PREFECTURES].sort().join(', ')}`);
+
   // 2. Parquet 2 表のダウンロード・SHA-256 検証
-  const [emgBuf, shlBuf] = await Promise.all([
+  const [emgData, shlData] = await Promise.all([
     fetchAndVerifyParquet(EMERGENCY_FILE, shaMap),
     fetchAndVerifyParquet(DESIGNATED_FILE, shaMap),
   ]);
@@ -286,26 +405,67 @@ async function main() {
   // 3. Parquet 読み込み & 9 都県抽出
   console.log('Parquet 解析中...');
   const [emgAll, shlAll] = await Promise.all([
-    readParquetRows(emgBuf),
-    readParquetRows(shlBuf),
+    readParquetRows(emgData.arrayBuffer),
+    readParquetRows(shlData.arrayBuffer),
   ]);
   console.log(`  全国件数: 指定緊急避難場所=${emgAll.length.toLocaleString()}, 指定避難所=${shlAll.length.toLocaleString()}`);
 
   const emgBuilt = buildEmergencyPayload(emgAll);
   const shlBuilt = buildDesignatedPayload(shlAll);
 
-  // 4. gzip JSON 出力
+  // 4. 健全性防御ゲート
+  const retrievedDate = validateBuildSanity(emgBuilt, shlBuilt, prevMeta);
+  emgBuilt.payload.retrieved_date = retrievedDate;
+  shlBuilt.payload.retrieved_date = retrievedDate;
+
+  // 5. gzip JSON 2 表およびメタデータ JSON 出力
   const emgSize = writeGzipJson(EMERGENCY_OUT, emgBuilt.payload);
   const shlSize = writeGzipJson(DESIGNATED_OUT, shlBuilt.payload);
 
+  const meta = {
+    dataset_id: DATASET_ID,
+    retrieved_date: retrievedDate,
+    source_agency: '国土地理院',
+    source_url: DATASET_SOURCE_URL,
+    gsi_portal_url: GSI_PORTAL_URL,
+    gsi_terms_url: GSI_TERMS_URL,
+    prefecture_codes: [...TARGET_PREFECTURES].sort(),
+    files: {
+      [EMERGENCY_FILE]: {
+        sha256: emgData.sha256,
+        row_count: emgBuilt.payload.row_count,
+        municipality_count: emgBuilt.municipalityCount,
+      },
+      [DESIGNATED_FILE]: {
+        sha256: shlData.sha256,
+        row_count: shlBuilt.payload.row_count,
+        municipality_count: shlBuilt.municipalityCount,
+      },
+    },
+  };
+  fs.mkdirSync(path.dirname(META_OUT), { recursive: true });
+  fs.writeFileSync(META_OUT, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+
+  appendGithubOutput({
+    retrieved_date: retrievedDate,
+    prev_retrieved_date: prevMeta?.retrieved_date || '',
+    emergency_count: emgBuilt.payload.row_count,
+    prev_emergency_count: prevMeta?.files?.[EMERGENCY_FILE]?.row_count ?? '',
+    designated_count: shlBuilt.payload.row_count,
+    prev_designated_count: prevMeta?.files?.[DESIGNATED_FILE]?.row_count ?? '',
+    emergency_sha256: emgData.sha256,
+    designated_sha256: shlData.sha256,
+  });
+
   const totalGzMB = ((emgSize.gzBytes + shlSize.gzBytes) / 1024 / 1024).toFixed(2);
   console.log('\n=== ビルド結果 ===');
-  console.log(`指定緊急避難場所: ${emgBuilt.payload.row_count.toLocaleString()} 件 (${Object.keys(emgBuilt.payload.municipalities).length} 自治体, 異常座標除外=${emgBuilt.skippedInvalidCoord})`);
+  console.log(`指定緊急避難場所: ${emgBuilt.payload.row_count.toLocaleString()} 件 (${emgBuilt.municipalityCount} 自治体, 異常座標除外=${emgBuilt.skippedInvalidCoord})`);
   console.log(`  -> ${path.relative(ROOT_DIR, EMERGENCY_OUT)}: ${(emgSize.rawBytes / 1024 / 1024).toFixed(2)} MB (raw) / ${(emgSize.gzBytes / 1024 / 1024).toFixed(2)} MB (gzip)`);
-  console.log(`指定避難所: ${shlBuilt.payload.row_count.toLocaleString()} 件 (${Object.keys(shlBuilt.payload.municipalities).length} 自治体, 異常座標除外=${shlBuilt.skippedInvalidCoord})`);
+  console.log(`指定避難所: ${shlBuilt.payload.row_count.toLocaleString()} 件 (${shlBuilt.municipalityCount} 自治体, 異常座標除外=${shlBuilt.skippedInvalidCoord})`);
   console.log(`  -> ${path.relative(ROOT_DIR, DESIGNATED_OUT)}: ${(shlSize.rawBytes / 1024 / 1024).toFixed(2)} MB (raw) / ${(shlSize.gzBytes / 1024 / 1024).toFixed(2)} MB (gzip)`);
+  console.log(`メタデータ: -> ${path.relative(ROOT_DIR, META_OUT)}`);
   console.log(`合計 gzip サイズ: ${totalGzMB} MB`);
-  console.log(`基準日 (data_retrieved_date): ${emgBuilt.payload.retrieved_date}`);
+  console.log(`基準日 (data_retrieved_date): ${retrievedDate}`);
 }
 
 main().catch((err) => {

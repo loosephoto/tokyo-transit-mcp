@@ -1,0 +1,125 @@
+name: update-evacuation-data
+
+on:
+  schedule:
+    # 毎週月曜 09:00 JST (00:00 UTC) に上流データセットの更新を確認
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'ハッシュ一致時でも強制再ビルドする'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-evacuation-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: check & update GSI evacuation dataset
+    runs-on: ubuntu-latest
+    env:
+      ODPT_API_KEY: ''
+      FLIGHT_API_KEY: ''
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: check upstream SHA256SUMS
+        id: check
+        run: npm run evacuation:check
+
+      - name: rebuild evacuation data (with SHA-256 & sanity guards)
+        id: build
+        if: steps.check.outputs.update_available == 'true' || inputs.force_rebuild == true
+        run: npm run evacuation:build
+
+      - name: syntax check
+        if: steps.check.outputs.update_available == 'true' || inputs.force_rebuild == true
+        run: npm run build
+
+      - name: offline regression tests
+        if: steps.check.outputs.update_available == 'true' || inputs.force_rebuild == true
+        run: npm test
+
+      - name: create or update pull request
+        if: steps.check.outputs.update_available == 'true' || inputs.force_rebuild == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETRIEVED_DATE: ${{ steps.build.outputs.retrieved_date }}
+          PREV_DATE: ${{ steps.build.outputs.prev_retrieved_date }}
+          EMG_COUNT: ${{ steps.build.outputs.emergency_count }}
+          PREV_EMG_COUNT: ${{ steps.build.outputs.prev_emergency_count }}
+          SHL_COUNT: ${{ steps.build.outputs.designated_count }}
+          PREV_SHL_COUNT: ${{ steps.build.outputs.prev_designated_count }}
+          EMG_SHA256: ${{ steps.build.outputs.emergency_sha256 }}
+          SHL_SHA256: ${{ steps.build.outputs.designated_sha256 }}
+        run: |
+          set -euo pipefail
+          TARGET_FILES=(
+            src/data/evacuation-emergency-sites.json.gz
+            src/data/evacuation-designated-shelters.json.gz
+            src/data/evacuation-meta.json
+          )
+
+          if [ -z "$(git status --porcelain -- "${TARGET_FILES[@]}")" ]; then
+            echo "データ差分がないため PR 作成をスキップします。"
+            exit 0
+          fi
+
+          BRANCH="chore/update-evacuation-data"
+          TITLE="chore: 国土地理院 避難場所・指定避難所データ更新 (${RETRIEVED_DATE})"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git add -- "${TARGET_FILES[@]}"
+          git commit -m "$TITLE"
+          git push --force-with-lease origin "$BRANCH"
+
+          BODY_FILE="$(mktemp)"
+          cat <<EOF > "$BODY_FILE"
+          上流データセット [\`japan-opendata/japan-evacuation-shelters-gsi\`](https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi) の更新を検知し、SHA-256 検証・健全性チェック・全オフライン回帰テスト通過後に自動生成しました。
+
+          ## 更新サマリー
+          | 項目 | 更新前 | 更新後 |
+          | :--- | :--- | :--- |
+          | 基準日 (\`data_retrieved_date\`) | ${PREV_DATE:-不明} | ${RETRIEVED_DATE} |
+          | 指定緊急避難場所（9 都県） | ${PREV_EMG_COUNT:-不明} 件 | ${EMG_COUNT} 件 |
+          | 指定避難所（9 都県） | ${PREV_SHL_COUNT:-不明} 件 | ${SHL_COUNT} 件 |
+
+          ## 上流 SHA-256
+          - \`data/emergency_evacuation_sites.parquet\`: \`${EMG_SHA256}\`
+          - \`data/designated_shelters.parquet\`: \`${SHL_SHA256}\`
+
+          ## 自動検証
+          - SHA-256 検証（\`SHA256SUMS.txt\` 一致）: OK
+          - 健全性防御ゲート（最小件数・自治体数・前回比 20% 超急減ガード）: OK
+          - \`npm run build\`: OK
+          - \`npm test\`: OK
+          EOF
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')"
+          if [ -n "$EXISTING_PR" ]; then
+            echo "既存 PR #${EXISTING_PR} を更新します。"
+            gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file "$BODY_FILE"
+          else
+            echo "新規 PR を作成します。"
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
+          fi

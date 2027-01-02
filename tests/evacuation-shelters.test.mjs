@@ -68,12 +68,23 @@ try {
   await test('evacuation-shelters.mjs: 9都県データ2表のロード・件数・GSI必須注意事項4項目', async () => {
     const stats = getEvacuationDatasetStats();
     assert.equal(stats.dataset_id, 'japan-opendata/japan-evacuation-shelters-gsi');
-    assert.equal(stats.retrieved_date, '2026-11-14');
+    assert.match(EVACUATION_DATASET_META.retrieved_date, /^\d{4}-\d{2}-\d{2}$/, 'retrieved_date が YYYY-MM-DD 形式');
+    assert.equal(stats.retrieved_date, EVACUATION_DATASET_META.retrieved_date);
     assert.deepEqual(stats.prefecture_codes, ['08', '09', '10', '11', '12', '13', '14', '19', '22']);
     assert.ok(stats.emergency_site_count > 15000, `emergency_site_count=${stats.emergency_site_count}`);
     assert.ok(stats.designated_shelter_count > 10000, `designated_shelter_count=${stats.designated_shelter_count}`);
     assert.ok(stats.emergency_municipality_count > 300);
     assert.ok(stats.designated_municipality_count > 300);
+
+    // evacuation-meta.json と実データの整合性（SHA-256 形式・件数・自治体数）
+    const emgMeta = EVACUATION_DATASET_META.files['data/emergency_evacuation_sites.parquet'];
+    const shlMeta = EVACUATION_DATASET_META.files['data/designated_shelters.parquet'];
+    assert.match(emgMeta?.sha256 || '', /^[0-9a-f]{64}$/, 'emergency sha256 64桁hex');
+    assert.match(shlMeta?.sha256 || '', /^[0-9a-f]{64}$/, 'designated sha256 64桁hex');
+    assert.equal(emgMeta.row_count, stats.emergency_site_count, 'emergency row_count 一致');
+    assert.equal(emgMeta.municipality_count, stats.emergency_municipality_count, 'emergency municipality_count 一致');
+    assert.equal(shlMeta.row_count, stats.designated_shelter_count, 'designated row_count 一致');
+    assert.equal(shlMeta.municipality_count, stats.designated_municipality_count, 'designated municipality_count 一致');
 
     for (const lang of ['ja', 'en', 'zh']) {
       assert.equal(EVACUATION_DATASET_META.gsi_notices[lang].length, 4, `${lang}: GSI注意4項目`);
@@ -154,7 +165,7 @@ try {
       assert.equal(res.data_available, true, `${loc}/${hazard}: data_available`);
       assert.equal(res.data_freshness, 'snapshot', `${loc}/${hazard}: snapshot`);
       assert.equal(res.snapshot_fallback, true, `${loc}/${hazard}: snapshot_fallback`);
-      assert.equal(res.as_of, '2026-11-14', `${loc}/${hazard}: as_of`);
+      assert.equal(res.as_of, EVACUATION_DATASET_META.retrieved_date, `${loc}/${hazard}: as_of`);
       assert.equal(res.gsi_notices?.length, 4, `${loc}/${hazard}: gsi_notices 4件`);
       assert.ok(res.candidates.length > 0, `${loc}/${hazard}: candidates > 0`);
       assert.ok(res.candidates.every(c => c.opening_status === 'unknown'));
@@ -192,7 +203,7 @@ try {
     const scS = rStation.structuredContent;
     const txtS = rStation.content?.[0]?.text || '';
     assert.equal(scS.status, 'SUCCESS');
-    assert.equal(scS.as_of, '2026-11-14');
+    assert.equal(scS.as_of, EVACUATION_DATASET_META.retrieved_date);
     assert.equal(scS.data_freshness, 'snapshot');
     assert.ok(scS.emergency_evacuation_sites.candidates.length > 0);
     assert.ok(scS.designated_shelters.candidates.length > 0);
@@ -201,7 +212,7 @@ try {
     assert.equal(scS.gsi_notices.length, 4);
     assert.ok(txtS.includes('🏠 指定緊急避難場所'));
     assert.ok(txtS.includes('🏫 指定避難所'));
-    assert.ok(txtS.includes('2026-11-14'));
+    assert.ok(txtS.includes(EVACUATION_DATASET_META.retrieved_date));
     assert.ok(txtS.includes('出典：国土地理院'));
 
     // ランドマーク（スカイツリー）emergency のみ

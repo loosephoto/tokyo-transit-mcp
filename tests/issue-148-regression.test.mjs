@@ -10,6 +10,7 @@ import axios from 'axios';
 import { cache, jmaBreaker, odptBreaker } from '../src/config.mjs';
 import { searchRoute } from '../src/handlers/search-route.mjs';
 import { getGroundEmergencyShelters } from '../src/advice/earthquake.mjs';
+import { EVACUATION_DATASET_META } from '../src/data/evacuation-shelters.mjs';
 import { MULTILINGUAL_ADVICE, FAILURE_SEVERITY_BY_ADVICE_KEY } from '../src/data/misc.mjs';
 
 const origGet = axios.get;
@@ -174,7 +175,7 @@ try {
     assert.equal(rUpFallback.data_available, true);
     assert.equal(rUpFallback.data_freshness, 'snapshot');
     assert.equal(rUpFallback.snapshot_fallback, true);
-    assert.equal(rUpFallback.as_of, '2026-11-14');
+    assert.equal(rUpFallback.as_of, EVACUATION_DATASET_META.retrieved_date);
     assert.ok(rUpFallback.candidates.length > 0);
     cache._store.clear();
     const rUp = await getGroundEmergencyShelters('上野', 'earthquake', 'ja', { disableOfflineFallback: true });

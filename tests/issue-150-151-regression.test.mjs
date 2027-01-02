@@ -12,6 +12,7 @@ import axios from 'axios';
 import { cache, jmaBreaker, odptBreaker } from '../src/config.mjs';
 import { searchRoute } from '../src/handlers/search-route.mjs';
 import { getGroundEmergencyShelters } from '../src/advice/earthquake.mjs';
+import { EVACUATION_DATASET_META } from '../src/data/evacuation-shelters.mjs';
 import { getTimetable, TIMETABLE_FALLBACK_WALK_RADIUS_M } from '../src/handlers/timetable.mjs';
 
 const origGet = axios.get;
@@ -142,7 +143,7 @@ try {
     const rHigashiSnap = await getGroundEmergencyShelters('東向島', 'earthquake', 'ja');
     assert.equal(rHigashiSnap.data_available, true);
     assert.equal(rHigashiSnap.data_freshness, 'snapshot');
-    assert.equal(rHigashiSnap.as_of, '2026-11-14');
+    assert.equal(rHigashiSnap.as_of, EVACUATION_DATASET_META.retrieved_date);
     assert.ok(rHigashiSnap.candidates.length > 0);
 
     const rHigashi = await getGroundEmergencyShelters('東向島', 'earthquake', 'ja', { disableOfflineFallback: true });

@@ -52,7 +52,8 @@
     "bus:en:odpt": "node scripts/fill-bus-en-odpt.mjs",
     "bus:en:todo": "node scripts/bus-en-todo.mjs export",
     "bus:en:import": "node scripts/bus-en-todo.mjs import",
-    "evacuation:build": "node scripts/build-evacuation-data.mjs"
+    "evacuation:build": "node scripts/build-evacuation-data.mjs",
+    "evacuation:check": "node scripts/build-evacuation-data.mjs --check-only"
   },
   "keywords": [
     "mcp",

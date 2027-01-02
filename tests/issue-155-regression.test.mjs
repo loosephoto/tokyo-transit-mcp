@@ -14,6 +14,7 @@ import axios from 'axios';
 import { cache, jmaBreaker, odptBreaker } from '../src/config.mjs';
 import { GSI_MUNICIPALITY_LABELS } from '../src/data/misc.mjs';
 import { buildOfficialLinks, MUNICIPALITY_OFFICIAL_LINKS, JMA_OFFICIAL_LINKS, NATIONAL_SHELTER_LINK } from '../src/data/official-links.mjs';
+import { EVACUATION_DATASET_META } from '../src/data/evacuation-shelters.mjs';
 import {
   estimateWalkMinutes,
   calculateBearingDeg,
@@ -327,7 +328,7 @@ try {
     assert.equal(rUpSnap.data_available, true);
     assert.equal(rUpSnap.data_freshness, 'snapshot');
     assert.equal(rUpSnap.snapshot_fallback, true);
-    assert.equal(rUpSnap.as_of, '2026-11-14');
+    assert.equal(rUpSnap.as_of, EVACUATION_DATASET_META.retrieved_date);
     assert.ok(rUpSnap.candidates.length > 0);
 
     const rUp = await getGroundEmergencyShelters('渋谷', 'earthquake', 'ja', { disableOfflineFallback: true });

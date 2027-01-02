@@ -1,0 +1,31 @@
+{
+  "dataset_id": "japan-opendata/japan-evacuation-shelters-gsi",
+  "retrieved_date": "2026-11-14",
+  "source_agency": "国土地理院",
+  "source_url": "https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi",
+  "gsi_portal_url": "https://hinanmap.gsi.go.jp/hinanjocp/hinanbasho/koukaidate.html",
+  "gsi_terms_url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html",
+  "prefecture_codes": [
+    "08",
+    "09",
+    "10",
+    "11",
+    "12",
+    "13",
+    "14",
+    "19",
+    "22"
+  ],
+  "files": {
+    "data/emergency_evacuation_sites.parquet": {
+      "sha256": "62b0a27082240056cf8dda732b924774ccddef85545a0d3d91e66c0bac9562cb",
+      "row_count": 20301,
+      "municipality_count": 360
+    },
+    "data/designated_shelters.parquet": {
+      "sha256": "b654523154cddd13b04c987fbd7b861c923b15d987f615e42357aa6ba858cd6c",
+      "row_count": 16317,
+      "municipality_count": 373
+    }
+  }
+}

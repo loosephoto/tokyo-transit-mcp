@@ -14,6 +14,18 @@ import { haversineDistance } from '../lib/geo.mjs';
 
 const EMERGENCY_GZ_PATH = fileURLToPath(new URL('./evacuation-emergency-sites.json.gz', import.meta.url));
 const DESIGNATED_GZ_PATH = fileURLToPath(new URL('./evacuation-designated-shelters.json.gz', import.meta.url));
+const META_JSON_PATH = fileURLToPath(new URL('./evacuation-meta.json', import.meta.url));
+
+// 軽量メタデータ（約 600 バイト）のみ即時読み込み、基準日等を自動更新へ追随させる
+const DATASET_META_FILE = JSON.parse(fs.readFileSync(META_JSON_PATH, 'utf8'));
+const RETRIEVED_DATE = String(DATASET_META_FILE.retrieved_date || '2026-11-14');
+
+function formatYmdKanji(ymd) {
+  const m = String(ymd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return String(ymd);
+  return `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日`;
+}
+const RETRIEVED_DATE_KANJI = formatYmdKanji(RETRIEVED_DATE);
 
 // 空間グリッドの 1 セル幅（度）。緯度 35°付近で約 5.5km × 4.5km。
 const CELL_DEG = 0.05;
@@ -54,35 +66,37 @@ export const HAZARD_LABELS = {
   all: { ja: '全災害種別', en: 'All hazards', zh: '全部灾害类型' },
 };
 
-// 出典・国土地理院「ご利用上の注意」4 項目・法的区分（日/英/中純度厳守）
+// 出典・国土地理院「ご利用上の注意」4 項目・法的区分（日/英/中純度厳守・基準日は evacuation-meta.json から動的参照）
 export const EVACUATION_DATASET_META = {
-  dataset_id: 'japan-opendata/japan-evacuation-shelters-gsi',
-  retrieved_date: '2026-11-14',
-  source_url: 'https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi',
-  gsi_portal_url: 'https://hinanmap.gsi.go.jp/hinanjocp/hinanbasho/koukaidate.html',
-  gsi_terms_url: 'https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html',
+  dataset_id: DATASET_META_FILE.dataset_id || 'japan-opendata/japan-evacuation-shelters-gsi',
+  retrieved_date: RETRIEVED_DATE,
+  source_url: DATASET_META_FILE.source_url || 'https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi',
+  gsi_portal_url: DATASET_META_FILE.gsi_portal_url || 'https://hinanmap.gsi.go.jp/hinanjocp/hinanbasho/koukaidate.html',
+  gsi_terms_url: DATASET_META_FILE.gsi_terms_url || 'https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html',
+  prefecture_codes: DATASET_META_FILE.prefecture_codes || [],
+  files: DATASET_META_FILE.files || {},
   attribution: {
-    ja: '出典：国土地理院「指定緊急避難場所・指定避難所データ」（市町村登録・2026年11月14日取得）を加工して作成（Japan Open Data Lab）',
-    en: 'Source: Geospatial Information Authority of Japan (GSI) "Designated Emergency Evacuation Sites and Designated Shelters Data" (municipal registrations, retrieved 2026-11-14), processed via Japan Open Data Lab',
-    zh: '来源：日本国土地理院“指定紧急避难场所・指定避难所数据”（市町村登记・2026年11月14日获取），经 Japan Open Data Lab 加工整理',
+    ja: `出典：国土地理院「指定緊急避難場所・指定避難所データ」（市町村登録・${RETRIEVED_DATE_KANJI}取得）を加工して作成（Japan Open Data Lab）`,
+    en: `Source: Geospatial Information Authority of Japan (GSI) "Designated Emergency Evacuation Sites and Designated Shelters Data" (municipal registrations, retrieved ${RETRIEVED_DATE}), processed via Japan Open Data Lab`,
+    zh: `来源：日本国土地理院“指定紧急避难场所・指定避难所数据”（市町村登记・${RETRIEVED_DATE_KANJI}获取），经 Japan Open Data Lab 加工整理`,
   },
   gsi_notices: {
     ja: [
       '1. 本データは災害対策基本法第49条の4・第49条の7に基づき市町村長が指定し登録した情報です。最新でない場合や未掲載の場合があるため、最新かつ詳細の状況は必ず当該市町村にご確認ください。',
       '2. 「指定緊急避難場所」（命を守るため緊急的に避難する場所・災害種別ごとに指定）と「指定避難所」（被災者が一定期間滞在するための施設）の違いを理解した上でご利用ください。',
-      '3. 本データ（国土地理院原典）は随時更新されます。本収録データは 2026-11-14 時点のスナップショットです。',
+      `3. 本データ（国土地理院原典）は随時更新されます。本収録データは ${RETRIEVED_DATE} 時点のスナップショットです。`,
       '4. 本データを用いた情報を第三者に提供する場合は、上記 1〜3 の注意事項が正確に伝わるよう十分にご留意ください。',
     ],
     en: [
       '1. This data is registered by municipal mayors under Articles 49-4 and 49-7 of the Basic Act on Disaster Management. Records may be outdated or incomplete; always confirm the latest official status with the relevant municipality.',
       '2. Understand the distinction between Designated Emergency Evacuation Sites (immediate life-saving evacuation, designated per hazard type) and Designated Shelters (facilities for temporary stay after a disaster).',
-      '3. Upstream GSI data is updated continuously. This offline snapshot reflects data retrieved on 2026-11-14.',
+      `3. Upstream GSI data is updated continuously. This offline snapshot reflects data retrieved on ${RETRIEVED_DATE}.`,
       '4. When sharing derived information with third parties, ensure notices 1 to 3 above are accurately conveyed.',
     ],
     zh: [
       '1. 本数据依据《灾害对策基本法》第49条之4及第49条之7，由各市町村长指定并登记。数据可能并非最新或存在未收录情况，请务必向当地市町村核实最新及详细状况。',
       '2. 请理解“指定紧急避难场所”（为保护生命而紧急避难的场所，按灾害类型分别指定）与“指定避难所”（受灾者一定期间暂住的设施）的区别。',
-      '3. 国土地理院原始数据会不定期更新。本离线快照为 2026-11-14 获取时的数据。',
+      `3. 国土地理院原始数据会不定期更新。本离线快照为 ${RETRIEVED_DATE} 获取时的数据。`,
       '4. 向第三方提供基于本数据的信息时，请确保准确传达上述 1 至 3 项注意事项。',
     ],
   },

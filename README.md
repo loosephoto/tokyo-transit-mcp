@@ -487,7 +487,7 @@ find_nearby_shelters(lat: 35.6896, lon: 139.7006, shelter_type: "designated", we
 > 3. 本データ（国土地理院原典）は随時更新されますのでご注意ください（本サーバー収録分は `2026-11-14` 時点のスナップショットです）。
 > 4. 本データを用いた情報を第三者に提供する場合は、上記 1〜3 の注意事項が正確に伝わるよう十分にご留意ください。
 >
-> データ再ビルド: `npm run evacuation:build`（SHA-256 検証付き、`devDependencies` の `hyparquet` / `hyparquet-compressors` を使用しランタイム依存は増えません）。
+> データ再ビルド: `npm run evacuation:build`（SHA-256 検証・健全性チェック付き、`devDependencies` の `hyparquet` / `hyparquet-compressors` を使用しランタイム依存は増えません）。更新確認のみは `npm run evacuation:check`。GitHub Actions（`.github/workflows/update-evacuation-data.yml`）で毎週月曜に上流 `SHA256SUMS.txt` を確認し、差分がある場合は検証通過後に自動で PR を作成します。
 
 
 
