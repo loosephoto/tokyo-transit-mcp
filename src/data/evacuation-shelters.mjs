@@ -31,6 +31,9 @@ const RETRIEVED_DATE_KANJI = formatYmdKanji(RETRIEVED_DATE);
 const CELL_DEG = 0.05;
 const KM_PER_DEG_LAT = 111.32;
 
+// 自治体推定を高確度とみなす最大距離（m）。超える場合は low 確度として扱い自治体ポータルを断定しない。
+export const MUNICIPALITY_HIGH_CONFIDENCE_MAX_M = 1500;
+
 // 災害種別ビットマスク（scripts/build-evacuation-data.mjs と同一）
 export const HAZARD_BITS = {
   earthquake: 1 << 0,    // 1: 地震
@@ -143,9 +146,33 @@ function loadCompressedStore(filePath) {
   };
 }
 
+function buildMunicipalityStats(rows) {
+  const stats = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const code = String(r[1] || '').trim().padStart(5, '0');
+    if (!code) continue;
+    let entry = stats.get(code);
+    if (!entry) {
+      entry = { total: 0, byHazard: {} };
+      stats.set(code, entry);
+    }
+    entry.total++;
+    const mask = Number(r[6]) || 0;
+    for (const key of HAZARD_ORDER) {
+      if ((mask & HAZARD_BITS[key]) !== 0) {
+        entry.byHazard[key] = (entry.byHazard[key] || 0) + 1;
+      }
+    }
+  }
+  return stats;
+}
+
 function getEmergencyStore() {
   if (!_emergencyStore) {
-    _emergencyStore = loadCompressedStore(EMERGENCY_GZ_PATH);
+    const loaded = loadCompressedStore(EMERGENCY_GZ_PATH);
+    loaded.municipalityStats = buildMunicipalityStats(loaded.rows || []);
+    _emergencyStore = loaded;
   }
   return _emergencyStore;
 }
@@ -226,6 +253,28 @@ export function getMunicipalityLabelFromSnapshot(municipalityCode) {
   return null;
 }
 
+/**
+ * 指定自治体のオフライン指定緊急避難場所の収録件数（全体・災害種別別）を返す。
+ */
+export function getMunicipalityEmergencyCoverage(municipalityCode, hazardType = 'earthquake') {
+  const code = municipalityCode ? String(municipalityCode).trim().padStart(5, '0') : '';
+  if (!code) return null;
+  const emg = getEmergencyStore();
+  const entry = emg.municipalityStats.get(code);
+  const totalSites = entry ? entry.total : 0;
+  const hazardSites = hazardType === 'all'
+    ? totalSites
+    : (entry ? (entry.byHazard[hazardType] || 0) : 0);
+  return {
+    municipality_code: code,
+    municipality: getMunicipalityLabelFromSnapshot(code) || code,
+    total_sites: totalSites,
+    hazard_sites: hazardSites,
+    has_any_emergency_sites: totalSites > 0,
+    has_hazard_sites: hazardSites > 0,
+  };
+}
+
 function findNearestRowInStore(store, lat, lon, maxRadiusM) {
   const indices = iterCandidateIndices(store, lat, lon, maxRadiusM);
   let best = null;
@@ -248,28 +297,42 @@ function findNearestRowInStore(store, lat, lon, maxRadiusM) {
 }
 
 /**
- * 座標から最寄りの指定緊急避難場所（なければ指定避難所）の自治体情報を逆引きする。
+ * 座標から最寄りの指定緊急避難場所・指定避難所の両方を比較し、距離が近い方の自治体情報を逆引きする。
+ * 同距離の場合は指定緊急避難場所（emergency_site）を優先する。
  */
 export function findNearestMunicipalityFromSnapshot(lat, lon, maxRadiusM = 15000) {
   if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return null;
   const qLat = Number(lat);
   const qLon = Number(lon);
   const emgBest = findNearestRowInStore(getEmergencyStore(), qLat, qLon, maxRadiusM);
-  if (emgBest) {
-    return {
-      municipality_code: emgBest.municipality_code,
-      prefecture_code: emgBest.prefecture_code,
-      municipality: emgBest.municipality,
-      distance_m: emgBest.distance_m,
-    };
-  }
   const shlBest = findNearestRowInStore(getDesignatedStore(), qLat, qLon, maxRadiusM);
-  if (!shlBest) return null;
+  if (!emgBest && !shlBest) return null;
+
+  let chosen = null;
+  let source = null;
+  if (emgBest && shlBest) {
+    if (shlBest.distance_m < emgBest.distance_m) {
+      chosen = shlBest;
+      source = 'designated_shelter';
+    } else {
+      chosen = emgBest;
+      source = 'emergency_site';
+    }
+  } else if (emgBest) {
+    chosen = emgBest;
+    source = 'emergency_site';
+  } else {
+    chosen = shlBest;
+    source = 'designated_shelter';
+  }
+
   return {
-    municipality_code: shlBest.municipality_code,
-    prefecture_code: shlBest.prefecture_code,
-    municipality: shlBest.municipality,
-    distance_m: shlBest.distance_m,
+    municipality_code: chosen.municipality_code,
+    prefecture_code: chosen.prefecture_code,
+    municipality: chosen.municipality,
+    distance_m: chosen.distance_m,
+    source,
+    confidence: chosen.distance_m <= MUNICIPALITY_HIGH_CONFIDENCE_MAX_M ? 'high' : 'low',
   };
 }
 

@@ -172,6 +172,14 @@ export const MUNICIPALITY_OFFICIAL_LINKS = {
       zh: '台东区防灾门户',
     },
   },
+  '13107': {
+    url: 'https://www.city.sumida.lg.jp/anzen_anshin/bousai/index.html',
+    label: {
+      ja: '墨田区防災情報',
+      en: 'Sumida City Disaster Prevention Info',
+      zh: '墨田区防灾信息',
+    },
+  },
   '13108': {
     url: 'https://bosai.city.koto.lg.jp/',
     label: {

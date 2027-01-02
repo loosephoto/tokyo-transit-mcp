@@ -14,12 +14,15 @@ import {
   EVACUATION_DATASET_META,
   HAZARD_LABELS,
   findNearestMunicipalityFromSnapshot,
+  getMunicipalityEmergencyCoverage,
+  getMunicipalityLabelFromSnapshot,
   isWithinEvacuationCoverage,
   searchOfflineEmergencySites,
   searchOfflineDesignatedShelters,
 } from '../data/evacuation-shelters.mjs';
+import { GSI_MUNICIPALITY_LABELS } from '../data/misc.mjs';
 import { buildOfficialLinks } from '../data/official-links.mjs';
-import { buildDisasterPresentation } from '../advice/earthquake.mjs';
+import { buildDisasterPresentation, getGsiMunicipalityCode } from '../advice/earthquake.mjs';
 import {
   SHELTER_WALK_M_PER_MIN,
   estimateWalkMinutes,
@@ -72,6 +75,7 @@ const MAX_RADIUS_M = 20000;
 const DEFAULT_LIMIT = 5;
 const MIN_LIMIT = 1;
 const MAX_LIMIT = 20;
+const FAR_EMERGENCY_NOTICE_THRESHOLD_M = 1000;
 
 const DESIGNATION_LABELS = {
   general: { ja: '一般避難所', en: 'General shelter', zh: '一般避难所' },
@@ -201,6 +205,98 @@ function enrichCandidate(raw, index, { refLat, refLon, accuracyM, lang }) {
   return enriched;
 }
 
+function buildLowConfidenceMuniNote(distanceM, lang) {
+  const L = normalizeLang(lang);
+  if (L === 'en') {
+    return `Municipality was estimated from the nearest registered facility (approx. ${distanceM} m away), so confidence is low. Official links are kept at the prefectural and national level; confirm your actual municipality directly.`;
+  }
+  if (L === 'zh') {
+    return `自治体信息系根据最近的登记设施（直线约 ${distanceM} 米）推测，确信度较低。官方链接仅提供都道府县与国家层级，请直接确认所在自治体。`;
+  }
+  return `自治体は最寄りの登録施設（直線約${distanceM}m）からの推定であり確度が低いため、公式リンクは都道府県・国レベルに留めています。実際の所在自治体をご確認ください。`;
+}
+
+function buildEmergencyCoverageNotice({ nearestMuni, muniCov, hazardType, nearestEmgDist, nearestDesDist, topCandidateMuniCode, lang }) {
+  const L = normalizeLang(lang);
+  let reason = null;
+  if (muniCov && !muniCov.has_any_emergency_sites) {
+    reason = 'municipality_no_emergency_sites';
+  } else if (muniCov && hazardType !== 'all' && !muniCov.has_hazard_sites) {
+    reason = 'municipality_no_hazard_registration';
+  } else if (nearestEmgDist === null || nearestEmgDist > FAR_EMERGENCY_NOTICE_THRESHOLD_M) {
+    reason = 'nearest_candidate_far';
+  }
+  if (!reason) return undefined;
+
+  const muniCode = nearestMuni?.municipality_code || '';
+  const muniLabel = nearestMuni?.municipality || muniCode;
+  const hLabelJa = HAZARD_LABELS[hazardType]?.ja || hazardType;
+  const hLabelEn = HAZARD_LABELS[hazardType]?.en || hazardType;
+  const hLabelZh = HAZARD_LABELS[hazardType]?.zh || hazardType;
+  const emgWalkMin = nearestEmgDist !== null ? estimateWalkMinutes(nearestEmgDist) : null;
+
+  let message = '';
+  if (reason === 'municipality_no_emergency_sites') {
+    if (L === 'en') {
+      message = `No designated emergency evacuation sites are registered in the offline dataset for this municipality (JIS code ${muniCode}); nearby candidates from neighboring municipalities are shown instead. Check official municipal information (such as wide-area evacuation sites) for actual evacuation destinations.`;
+    } else if (L === 'zh') {
+      message = `${muniLabel}在离线收录数据中未登记指定紧急避难场所，因此显示邻近自治体的候选地点。实际避难去处（广域避难场所等）请确认当地政府官方信息。`;
+    } else {
+      message = `${muniLabel}には収録データ上に指定緊急避難場所の登録がないため、近隣自治体の候補を表示しています。実際の避難先（広域避難場所等）は自治体公式情報をご確認ください。`;
+    }
+  } else if (reason === 'municipality_no_hazard_registration') {
+    if (L === 'en') {
+      message = `No designated emergency evacuation sites flagged for ${hLabelEn} are registered in the offline dataset for this municipality (JIS code ${muniCode}); nearby candidates from neighboring municipalities are shown instead. Check official municipal information (such as wide-area evacuation sites) for actual evacuation destinations.`;
+    } else if (L === 'zh') {
+      message = `${muniLabel}在离线收录数据中未登记适用于${hLabelZh}的指定紧急避难场所，因此显示邻近自治体的候选地点。实际避难去处（广域避难场所等）请确认当地政府官方信息。`;
+    } else {
+      message = `${muniLabel}には収録データ上に${hLabelJa}対応の指定緊急避難場所の登録がないため、近隣自治体の候補を表示しています。実際の避難先（広域避難場所等）は自治体公式情報をご確認ください。`;
+    }
+  } else if (nearestEmgDist === null) {
+    if (L === 'en') {
+      message = 'No matching designated emergency evacuation sites were found in the offline dataset within the search radius. Check official municipal information and on-site signs as well.';
+    } else if (L === 'zh') {
+      message = '搜索半径内的离线收录数据中未找到符合条件的指定紧急避难场所。请同时确认当地政府官方信息及现场指示。';
+    } else {
+      message = '検索範囲内の収録データに該当する指定緊急避難場所が見つかりませんでした。自治体公式情報や現場の案内もご確認ください。';
+    }
+  } else {
+    if (L === 'en') {
+      message = `The nearest listed designated emergency evacuation site is approx. ${nearestEmgDist} m away (~${emgWalkMin} min walk). Nearby sites may not appear depending on municipal registration coverage; check official municipal information and on-site signs as well.`;
+    } else if (L === 'zh') {
+      message = `最近的指定紧急避难场所候选相距直线约${nearestEmgDist}米（步行约${emgWalkMin}分钟）。受自治体登记范围影响，附近设施可能未收录，请同时确认当地政府官方信息及现场指示。`;
+    } else {
+      message = `最寄りの指定緊急避難場所候補が直線約${nearestEmgDist}m（徒歩約${emgWalkMin}分）離れています。収録データの未掲載や自治体ごとの登録方針により近くに表示されない場合があるため、自治体公式情報や現場の案内もご確認ください。`;
+    }
+  }
+
+  let designatedDistanceNote = null;
+  if (nearestDesDist !== null && (nearestEmgDist === null || nearestDesDist < nearestEmgDist)) {
+    const desWalkMin = estimateWalkMinutes(nearestDesDist);
+    if (L === 'en') {
+      designatedDistanceNote = `Note: A Designated Shelter (for temporary stay after a disaster) is listed approx. ${nearestDesDist} m away (~${desWalkMin} min walk); note that its legal role differs from a Designated Emergency Evacuation Site.`;
+    } else if (L === 'zh') {
+      designatedDistanceNote = `※ 另一方面，灾后一定期间暂住用的“指定避难所”在直线约${nearestDesDist}米（步行约${desWalkMin}分钟）处有候选（与紧急避险用的指定紧急避难场所法定区分不同）。`;
+    } else {
+      designatedDistanceNote = `※ 一方で、一定期間滞在用の「指定避難所」は直線約${nearestDesDist}m（徒歩約${desWalkMin}分）に候補があります（緊急退避用の指定緊急避難場所とは法的区分が異なります）。`;
+    }
+  }
+
+  return {
+    reason,
+    municipality_code: muniCode || null,
+    municipality: muniLabel || null,
+    municipality_total_emergency_sites: muniCov ? muniCov.total_sites : null,
+    municipality_hazard_sites: muniCov ? muniCov.hazard_sites : null,
+    hazard_type: hazardType,
+    nearest_emergency_distance_m: nearestEmgDist,
+    nearest_designated_distance_m: nearestDesDist,
+    showing_neighboring_municipalities: Boolean(muniCode && topCandidateMuniCode && topCandidateMuniCode !== muniCode),
+    message,
+    ...(designatedDistanceNote ? { designated_distance_note: designatedDistanceNote } : {}),
+  };
+}
+
 function buildDisplayText(payload, lang) {
   const L = normalizeLang(lang);
   const lines = [];
@@ -223,6 +319,9 @@ function buildDisplayText(payload, lang) {
     add('注意: オフライン収録の国土地理院市町村登録データです。最新の指定状況・開設状況は必ず当該市町村の公式情報でご確認ください。');
     add(payload.legal_distinction);
   }
+  if (payload.nearest_municipality?.confidence === 'low' && payload.nearest_municipality?.note) {
+    add(`ℹ️ ${payload.nearest_municipality.note}`);
+  }
   lines.push('');
 
   // 指定緊急避難場所セクション
@@ -232,6 +331,13 @@ function buildDisplayText(payload, lang) {
     if (L === 'en') add(`🏠 Designated Emergency Evacuation Sites (immediate life safety / hazard: ${hLabel})`);
     else if (L === 'zh') add(`🏠 指定紧急避难场所（紧急避险保命・灾害类型：${hLabel}）`);
     else add(`🏠 指定緊急避難場所（命を守る緊急退避・災害種別: ${hLabel}）`);
+
+    if (emg.coverage_notice?.message) {
+      add(`ℹ️ ${emg.coverage_notice.message}`);
+      if (emg.coverage_notice.designated_distance_note) {
+        add(emg.coverage_notice.designated_distance_note);
+      }
+    }
 
     if (emg.expanded_radius_m) {
       if (L === 'en') add(`(No matches within ${emg.requested_radius_m} m; expanded search radius to ${emg.expanded_radius_m} m.)`);
@@ -427,37 +533,42 @@ export async function findNearbyShelters(args = {}, ctx = {}) {
     return jsonResponse(noDataPayload, { displayText: outLines.join('\n') });
   }
 
-  const nearestMuni = findNearestMunicipalityFromSnapshot(refLat, refLon, MAX_RADIUS_M);
+  // 自治体解決: 駅・港辞書の既知自治体コードを優先し、未登録地点・座標入力では2表比較の最近傍推定を使う
+  const dictMuniCode = queryLocationLabel ? getGsiMunicipalityCode(queryLocationLabel) : null;
+  let nearestMuni = null;
+  if (dictMuniCode && /^\d{5}$/.test(dictMuniCode)) {
+    nearestMuni = {
+      municipality_code: dictMuniCode,
+      prefecture_code: dictMuniCode.slice(0, 2),
+      municipality: GSI_MUNICIPALITY_LABELS[dictMuniCode] || getMunicipalityLabelFromSnapshot(dictMuniCode) || dictMuniCode,
+      estimated: false,
+      confidence: 'exact',
+      distance_m: 0,
+      basis: 'station_dictionary',
+    };
+  } else {
+    const snapMuni = findNearestMunicipalityFromSnapshot(refLat, refLon, MAX_RADIUS_M);
+    if (snapMuni) {
+      nearestMuni = {
+        municipality_code: snapMuni.municipality_code,
+        prefecture_code: snapMuni.prefecture_code,
+        municipality: snapMuni.municipality,
+        estimated: true,
+        confidence: snapMuni.confidence,
+        distance_m: snapMuni.distance_m,
+        basis: snapMuni.source,
+        ...(snapMuni.confidence === 'low' ? { note: buildLowConfidenceMuniNote(snapMuni.distance_m, L) } : {}),
+      };
+    }
+  }
+
+  // 推定確度が低い場合は誤った市区町村ポータルを避け、都道府県・気象庁・国レベルに留める
   const officialLinks = buildOfficialLinks({
-    municipalityCode: nearestMuni?.municipality_code || null,
+    municipalityCode: (nearestMuni && nearestMuni.confidence !== 'low') ? nearestMuni.municipality_code : null,
     prefectureCode: nearestMuni?.prefecture_code || null,
     hazardType: effectiveHazardForLinks,
     userLang: L,
   });
-
-  // 指定緊急避難場所の検索（該当する場合）
-  let emergencySection = undefined;
-  if (shelterType === 'emergency' || shelterType === 'both') {
-    let rawRes = null;
-    let usedRadius = requestedRadiusM;
-    for (const r of radiusSteps) {
-      usedRadius = r;
-      rawRes = searchOfflineEmergencySites(refLat, refLon, { hazardType, limit, maxRadiusM: r });
-      if (rawRes.candidates.length > 0) break;
-    }
-    const candidates = (rawRes?.candidates || []).map((c, i) => enrichCandidate(c, i, {
-      refLat, refLon, accuracyM, lang: L,
-    }));
-    emergencySection = {
-      hazard_type: hazardType,
-      hazard_label: HAZARD_LABELS[hazardType]?.[L] || hazardType,
-      requested_radius_m: requestedRadiusM,
-      effective_radius_m: usedRadius,
-      ...(usedRadius > requestedRadiusM && candidates.length > 0 ? { expanded_radius_m: usedRadius } : {}),
-      candidates,
-      map_features: buildShelterMapFeatures(candidates, { hazardType: effectiveHazardForLinks, mock: false }),
-    };
-  }
 
   // 指定避難所の検索（該当する場合）
   let designatedSection = undefined;
@@ -487,6 +598,53 @@ export async function findNearbyShelters(args = {}, ctx = {}) {
     };
   }
 
+  // 指定緊急避難場所の検索（該当する場合）
+  let emergencySection = undefined;
+  if (shelterType === 'emergency' || shelterType === 'both') {
+    let rawRes = null;
+    let usedRadius = requestedRadiusM;
+    for (const r of radiusSteps) {
+      usedRadius = r;
+      rawRes = searchOfflineEmergencySites(refLat, refLon, { hazardType, limit, maxRadiusM: r });
+      if (rawRes.candidates.length > 0) break;
+    }
+    const candidates = (rawRes?.candidates || []).map((c, i) => enrichCandidate(c, i, {
+      refLat, refLon, accuracyM, lang: L,
+    }));
+
+    const muniCov = (nearestMuni && nearestMuni.confidence !== 'low')
+      ? getMunicipalityEmergencyCoverage(nearestMuni.municipality_code, hazardType)
+      : null;
+    const nearestEmgDist = candidates.length > 0 && Number.isFinite(Number(candidates[0].distance_m))
+      ? Number(candidates[0].distance_m)
+      : null;
+    let nearestDesDist = designatedSection?.candidates?.[0]?.distance_m ?? null;
+    if (nearestDesDist === null && shelterType === 'emergency') {
+      const auxDes = searchOfflineDesignatedShelters(refLat, refLon, { limit: 1, maxRadiusM: 3000 });
+      nearestDesDist = auxDes.candidates[0]?.distance_m ?? null;
+    }
+    const coverageNotice = buildEmergencyCoverageNotice({
+      nearestMuni,
+      muniCov,
+      hazardType,
+      nearestEmgDist,
+      nearestDesDist,
+      topCandidateMuniCode: candidates[0]?.municipality_code || null,
+      lang: L,
+    });
+
+    emergencySection = {
+      hazard_type: hazardType,
+      hazard_label: HAZARD_LABELS[hazardType]?.[L] || hazardType,
+      requested_radius_m: requestedRadiusM,
+      effective_radius_m: usedRadius,
+      ...(usedRadius > requestedRadiusM && candidates.length > 0 ? { expanded_radius_m: usedRadius } : {}),
+      ...(coverageNotice ? { coverage_notice: coverageNotice } : {}),
+      candidates,
+      map_features: buildShelterMapFeatures(candidates, { hazardType: effectiveHazardForLinks, mock: false }),
+    };
+  }
+
   const payload = {
     status: 'SUCCESS',
     detected_language: L,
@@ -494,6 +652,11 @@ export async function findNearbyShelters(args = {}, ctx = {}) {
     nearest_municipality: nearestMuni ? {
       municipality_code: nearestMuni.municipality_code,
       municipality: nearestMuni.municipality,
+      estimated: nearestMuni.estimated,
+      confidence: nearestMuni.confidence,
+      distance_m: nearestMuni.distance_m,
+      basis: nearestMuni.basis,
+      ...(nearestMuni.note ? { note: nearestMuni.note } : {}),
     } : null,
     shelter_type: shelterType,
     hazard_type: hazardType,
