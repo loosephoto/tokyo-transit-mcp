@@ -2,7 +2,7 @@
  * 災害・地震時安全レスポンス・国土地理院指定緊急避難場所（Issue #155 対応）
  * 依存: config / data/misc / data/official-links / data/railway-lines / lib/geo / lib/common / lib/lang
  */
-import { cache, DEFAULT_HTTP_HEADERS } from '../config.mjs';
+import { cache, DEFAULT_HTTP_HEADERS, gsiTileBreaker } from '../config.mjs';
 import { GSI_MUNICIPALITY_CODES, GSI_MUNICIPALITY_LABELS, GSI_SHELTER_HAZARD_FIELDS,
          MULTILINGUAL_ADVICE, EMERGENCY_EVACUATION_SEARCH_URL } from '../data/misc.mjs';
 import { buildOfficialLinks } from '../data/official-links.mjs';
@@ -52,6 +52,223 @@ if (!SHELTER_COORD_LOOKUP['横浜・大さん橋'] && SHELTER_COORD_LOOKUP['横�
 // 徒歩圏目安（m）と全候補が遠い場合の警告閾値（m）
 export const SHELTER_WALK_RADII_M = [500, 1000];
 export const SHELTER_FAR_THRESHOLD_M = 1500;
+
+// 地理院タイル（指定緊急避難場所 skhb01..08）レイヤ定義（CDN 高速配信・境界越え対応）
+export const GSI_TILE_HAZARD_LAYERS = {
+  flood: 'skhb01',
+  landslide: 'skhb02',
+  storm_surge: 'skhb03',
+  earthquake: 'skhb04',
+  tsunami: 'skhb05',
+  fire: 'skhb06',
+  inland_flood: 'skhb07',
+  volcanic: 'skhb08',
+};
+
+const GSI_TILE_DISASTER_KEYS = {
+  flood: 'disaster1',
+  landslide: 'disaster2',
+  storm_surge: 'disaster3',
+  earthquake: 'disaster4',
+  tsunami: 'disaster5',
+  fire: 'disaster6',
+  inland_flood: 'disaster7',
+  volcanic: 'disaster8',
+};
+
+const GSI_TILE_ZOOM = 10;
+const GSI_TILE_EDGE_MARGIN = 0.15; // タイル端から約 4.8km 以内なら隣接タイルも並列取得
+const GSI_HTTP_TIMEOUT_MS = 5000;
+
+/**
+ * 緯度経度から地理院タイル（z/x/y）座標群を算出する。
+ * タイル端に近い場合は隣接タイルも含め、自治体・タイル境界付近の候補漏れを防ぐ。
+ */
+export function latLonToGsiTileCoords(lat, lon, z = GSI_TILE_ZOOM) {
+  const n = 2 ** z;
+  const xFloat = ((lon + 180) / 360) * n;
+  const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
+  const latRad = (clampedLat * Math.PI) / 180;
+  const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  const x = Math.floor(xFloat);
+  const y = Math.floor(yFloat);
+  const fx = xFloat - x;
+  const fy = yFloat - y;
+
+  const xs = [x];
+  if (fx < GSI_TILE_EDGE_MARGIN) xs.push((x - 1 + n) % n);
+  else if (fx > 1 - GSI_TILE_EDGE_MARGIN) xs.push((x + 1) % n);
+
+  const ys = [y];
+  if (fy < GSI_TILE_EDGE_MARGIN && y > 0) ys.push(y - 1);
+  else if (fy > 1 - GSI_TILE_EDGE_MARGIN && y < n - 1) ys.push(y + 1);
+
+  const coords = [];
+  for (const tx of xs) {
+    for (const ty of ys) {
+      coords.push({ z, x: tx, y: ty, primary: tx === x && ty === y });
+    }
+  }
+  return coords;
+}
+
+/**
+ * 地理院タイル CDN（cyberjapandata.gsi.go.jp/xyz/skhb01..08）から
+ * 指定座標周辺の指定緊急避難場所 GeoJSON を取得する（タイル単位キャッシュ・404 空タイル許容・サーキットブレイカー付き）。
+ */
+export async function fetchGsiTileEmergencyShelters(lat, lon, hazardType) {
+  const layer = GSI_TILE_HAZARD_LAYERS[hazardType];
+  if (!layer || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
+    return { available: false, source_url: null, features: [], error: 'Unsupported hazard type or invalid coordinates' };
+  }
+
+  const tileCoords = latLonToGsiTileCoords(Number(lat), Number(lon), GSI_TILE_ZOOM);
+  const entries = tileCoords.map((tc) => {
+    const key = `${cache.gsiTileShelters.key}:${layer}:${tc.z}:${tc.x}:${tc.y}`;
+    const url = `https://cyberjapandata.gsi.go.jp/xyz/${layer}/${tc.z}/${tc.x}/${tc.y}.geojson`;
+    return { ...tc, key, url, cached: cache.get(key) };
+  });
+
+  const primary = entries.find(e => e.primary) || entries[0];
+  const uncached = entries.filter(e => !e.cached);
+
+  // 全対象タイルがキャッシュ命中なら再通信しない
+  if (uncached.length === 0) {
+    const features = entries.flatMap(e => (Array.isArray(e.cached.features) ? e.cached.features : []));
+    const fetchedAt = primary.cached.fetched_at || entries[0].cached.fetched_at;
+    return {
+      available: true,
+      source_url: primary.url,
+      features,
+      fetched_at: fetchedAt,
+      from_cache: true,
+    };
+  }
+
+  // サーキットブレイカー OPEN 中は通信せず、stale があれば返す
+  if (!gsiTileBreaker.canExecute()) {
+    const stale = cache.getStale(primary.key);
+    if (stale?.data) {
+      const cachedAt = new Date(stale.fetchedAt).toISOString();
+      return { ...stale.data, source_url: stale.data.source_url || primary.url, stale: true, cached_at: cachedAt, fetched_at: cachedAt, from_cache: true };
+    }
+    return { available: false, source_url: primary.url, features: [], error: 'Circuit breaker OPEN' };
+  }
+
+  const fetchResults = await Promise.all(uncached.map(async (entry) => {
+    try {
+      const res = await axios.get(entry.url, { timeout: GSI_HTTP_TIMEOUT_MS, headers: DEFAULT_HTTP_HEADERS });
+      const parsed = parseJsonResponse(res.data);
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.features)) {
+        return { entry, ok: false, error: 'Invalid GeoJSON response' };
+      }
+      const fetchedAt = new Date().toISOString();
+      const data = { available: true, source_url: entry.url, features: parsed.features, fetched_at: fetchedAt };
+      cache.set(entry.key, data, cache.gsiTileShelters.ttl);
+      return { entry, ok: true, data };
+    } catch (error) {
+      // 地理院タイルは施設 0 件のタイル（海上等）で 404 を返すため、正常な空タイルとして扱う
+      if (error?.response?.status === 404) {
+        const fetchedAt = new Date().toISOString();
+        const data = { available: true, source_url: entry.url, features: [], fetched_at: fetchedAt };
+        cache.set(entry.key, data, cache.gsiTileShelters.ttl);
+        return { entry, ok: true, data };
+      }
+      return { entry, ok: false, error: error?.message || 'Unknown error' };
+    }
+  }));
+
+  const byKey = new Map();
+  for (const e of entries) {
+    if (e.cached) byKey.set(e.key, e.cached);
+  }
+  const failures = [];
+  for (const r of fetchResults) {
+    if (r.ok) byKey.set(r.entry.key, r.data);
+    else failures.push(r);
+  }
+
+  const primaryFailed = failures.some(f => f.entry.primary);
+  if (primaryFailed || byKey.size === 0) {
+    gsiTileBreaker.onFailure();
+    const stale = cache.getStale(primary.key);
+    if (stale?.data) {
+      const cachedAt = new Date(stale.fetchedAt).toISOString();
+      return { ...stale.data, source_url: stale.data.source_url || primary.url, stale: true, cached_at: cachedAt, fetched_at: cachedAt, from_cache: true };
+    }
+    const errMsg = failures[0]?.error || 'Upstream tile fetch failed';
+    return { available: false, source_url: primary.url, features: [], error: errMsg };
+  }
+
+  gsiTileBreaker.onSuccess();
+  const mergedFeatures = [];
+  for (const e of entries) {
+    const d = byKey.get(e.key);
+    if (d && Array.isArray(d.features)) mergedFeatures.push(...d.features);
+  }
+  const primaryData = byKey.get(primary.key) || [...byKey.values()][0];
+  return {
+    available: true,
+    source_url: primary.url,
+    features: mergedFeatures,
+    fetched_at: primaryData?.fetched_at || new Date().toISOString(),
+    from_cache: false,
+  };
+}
+
+/**
+ * 旧 hinanmap GeoJSON 形式と地理院タイル skhb GeoJSON 形式の両方から
+ * 対象災害対応の避難場所候補を重複排除＋距離昇順（最大5件）で抽出する。
+ */
+export function extractShelterCandidatesFromFeatures(features, hazardField, hazardType, loc) {
+  const disasterKey = GSI_TILE_DISASTER_KEYS[hazardType];
+  const seen = new Set();
+  const list = [];
+
+  for (const f of (features || [])) {
+    const coords = f?.geometry?.coordinates;
+    if (!Array.isArray(coords)) continue;
+    const lon = Number(coords[0]);
+    const lat = Number(coords[1]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+
+    const p = f?.properties || {};
+    const isLegacyFormat = Object.prototype.hasOwnProperty.call(p, '施設・場所名')
+      || (hazardField && Object.prototype.hasOwnProperty.call(p, hazardField));
+
+    if (isLegacyFormat) {
+      if (String(p[hazardField]) !== '1') continue;
+    } else if (disasterKey && Object.prototype.hasOwnProperty.call(p, disasterKey)) {
+      const flag = p[disasterKey];
+      if (flag === 0 || flag === '0' || flag === false) continue;
+    }
+
+    const name = p['施設・場所名'] ?? p.name ?? '';
+    const address = p['住所'] ?? p.address ?? '';
+    const commonId = p['共通ID'] ?? p.common_id ?? undefined;
+    const remarks = p['備考'] || p.remarks || undefined;
+    if (!name) continue;
+
+    const dedupeKey = commonId ? String(commonId) : `${name}@${lat.toFixed(5)},${lon.toFixed(5)}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    list.push({
+      name,
+      address,
+      common_id: commonId,
+      distance_m: haversineDistance(loc.lat, loc.lon, lat, lon),
+      hazard_compatible: true,
+      latitude: lat,
+      longitude: lon,
+      remarks,
+    });
+  }
+
+  return list
+    .sort((a, b) => a.distance_m - b.distance_m)
+    .slice(0, 5);
+}
 
 const PHASE_ORDER = { immediate: 1, next: 2, verify: 3 };
 
@@ -502,7 +719,7 @@ export async function fetchGsiEmergencyShelters(municipalityCode) {
   if (cached) return { ...cached, from_cache: true };
   const url = `https://hinanmap.gsi.go.jp/hinanjocp/defaultFtpData/geoJSON/${municipalityCode}_2.geojson`;
   try {
-    const res = await axios.get(url, { timeout: 15000, headers: DEFAULT_HTTP_HEADERS });
+    const res = await axios.get(url, { timeout: GSI_HTTP_TIMEOUT_MS, headers: DEFAULT_HTTP_HEADERS });
     const parsed = parseJsonResponse(res.data);
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.features)) {
       const stale = cache.getStale(key);
@@ -847,7 +1064,7 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
     };
   }
 
-  const data = await fetchGsiEmergencyShelters(municipalityCode);
+  const data = await fetchGsiTileEmergencyShelters(loc.lat, loc.lon, hazardType);
   if (!data.available) {
     // 上流 GSI 通信失敗時: 運行圏内ならオフラインスナップショット（自治体境界越え対応）へフォールバックする
     if (!disableOfflineFallback && isWithinEvacuationCoverage(loc.lat, loc.lon)) {
@@ -906,24 +1123,7 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
     };
   }
 
-  const sortedRaw = data.features
-    .filter(f => String(f?.properties?.[hazardField]) === '1' && Array.isArray(f?.geometry?.coordinates) && Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])))
-    .map(f => {
-      const lon = Number(f.geometry.coordinates[0]);
-      const lat = Number(f.geometry.coordinates[1]);
-      return {
-        name: f.properties['施設・場所名'],
-        address: f.properties['住所'],
-        common_id: f.properties['共通ID'],
-        distance_m: haversineDistance(loc.lat, loc.lon, lat, lon),
-        hazard_compatible: true,
-        latitude: lat,
-        longitude: lon,
-        remarks: f.properties['備考'] || undefined,
-      };
-    })
-    .sort((a, b) => a.distance_m - b.distance_m)
-    .slice(0, 5);
+  const sortedRaw = extractShelterCandidatesFromFeatures(data.features, hazardField, hazardType, loc);
 
   const candidates = sortedRaw.map((c, i) => enrichShelterCandidate(c, i, {
     userLang: L,

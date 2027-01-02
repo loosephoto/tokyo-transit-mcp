@@ -153,6 +153,7 @@ class CircuitBreaker {
 
 const odptBreaker = new CircuitBreaker('ODPT_API_BREAKER', 3, 180000);
 const jmaBreaker = new CircuitBreaker('JMA_API_BREAKER', 2, 120000);
+const gsiTileBreaker = new CircuitBreaker('GSI_TILE_BREAKER', 3, 60000);
 
 // ==========================================
 // 🐢 ODPT API 並列制御とレート制限（429）対策
@@ -337,6 +338,7 @@ class SyncedCacheMap extends Map {
   clear() {
     _sqliteKv.clear();
     _l1StaleStore.clear();
+    gsiTileBreaker.onSuccess();
     super.clear();
   }
 }
@@ -423,8 +425,10 @@ const cache = {
   jmaWeather: { key: 'jma_weather', ttl: 600000 },
   // 津波警報は即時性を優先。5分間だけキャッシュし、フェリー検索の安全判定に用いる。
   jmaTsunami: { key: 'jma_tsunami', ttl: 300000 },
-  // 国土地理院の自治体別指定緊急避難場所データ。更新頻度を考慮して6時間キャッシュ。
+  // 国土地理院の自治体別指定緊急避難場所データ（後方互換）。更新頻度を考慮して6時間キャッシュ。
   gsiEmergencyShelters: { key: 'gsi_emergency_shelters', ttl: 21600000 },
+  // 地理院タイル（cyberjapandata.gsi.go.jp/xyz/skhb01..08）のタイル単位キャッシュ（6時間）。
+  gsiTileShelters: { key: 'gsi_tile_shelters', ttl: 21600000 },
   railwayFare: { key: 'railway_fare', ttl: 86400000 },
   stationRomanToJa: { key: 'station_roman_to_ja', ttl: 86400000 },
   trainTimetable: { key: 'train_timetable', ttl: 3600000 },
@@ -462,5 +466,6 @@ export {
   CircuitBreaker,
   odptBreaker,
   jmaBreaker,
+  gsiTileBreaker,
   cache,
 };

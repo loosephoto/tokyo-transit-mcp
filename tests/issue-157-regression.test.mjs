@@ -171,10 +171,13 @@ try {
 
     const rFlood = await getGroundEmergencyShelters('渋谷', 'flood', 'ja');
     assert.equal(rFlood.data_available, true);
-    assert.equal(rFlood.data_freshness, 'cached');
+    assert.equal(rFlood.data_freshness, 'live', '地理院タイルは災害レイヤ別キャッシュ（fire: skhb06 / flood: skhb01）のため初回は live');
     assert.equal(rFlood.hazard_field, '洪水');
     assert.equal(rFlood.candidates.length, 1);
     assert.equal(rFlood.candidates[0].name, '高台洪水避難学校');
+
+    const rFloodCached = await getGroundEmergencyShelters('渋谷', 'flood', 'ja');
+    assert.equal(rFloodCached.data_freshness, 'cached', '同一レイヤの 2 回目は cached');
   });
 } finally {
   axios.get = origGet;
