@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { server } from '../src/index.mjs';
 
-// 期待する全14ツール（#103 で列挙、#121 で find_nearby_stops を追加）
+// 期待する全15ツール（#103 で列挙、#121 で find_nearby_stops、2027-01 で find_nearby_shelters を追加）
 const EXPECTED_TOOLS = [
   'search_route',
   'get_station_info',
@@ -22,6 +22,7 @@ const EXPECTED_TOOLS = [
   'search_bus',
   'get_running_status',
   'find_nearby_stops',
+  'find_nearby_shelters',
 ];
 
 const ANNOTATION_KEYS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'];
@@ -92,7 +93,7 @@ async function main() {
   // 3) 読み取り専用ツールの期待値: readOnlyHint=true / destructiveHint=false / idempotentHint=true
   //    openWorldHint は外部 API を参照するツールで true、端末内の静的データのみのツールで false
   //    （v2.58.42: list_transit_operators / list_community_buses は静的一覧なので false）。
-  const STATIC_ONLY_TOOLS = new Set(['list_transit_operators', 'list_community_buses']);
+  const STATIC_ONLY_TOOLS = new Set(['list_transit_operators', 'list_community_buses', 'find_nearby_shelters']);
   let readonlyOk = 0;
   for (const tool of tools) {
     const a = tool.annotations || {};
@@ -185,6 +186,17 @@ async function main() {
     && JSON.stringify(fns.properties.type.enum) === JSON.stringify(['station', 'busstop', 'bike', 'ferry', 'all']);
   if (fnsTypeEnum) ok('find_nearby_stops.type が enum（station/busstop/bike/ferry/all）');
   else fail(`find_nearby_stops.type の enum が不正: ${JSON.stringify(fns.properties && fns.properties.type)}`);
+
+  // find_nearby_shelters: lat/lon 範囲制約・hazard_type / shelter_type enum
+  const fnsh = byName['find_nearby_shelters'];
+  const fnshLatOk = fnsh.properties?.lat?.minimum === -90 && fnsh.properties?.lon?.maximum === 180;
+  const fnshHazardOk = Array.isArray(fnsh.properties?.hazard_type?.enum)
+    && fnsh.properties.hazard_type.enum.includes('earthquake')
+    && fnsh.properties.hazard_type.enum.includes('volcanic')
+    && fnsh.properties.hazard_type.enum.includes('all');
+  const fnshShelterTypeOk = JSON.stringify(fnsh.properties?.shelter_type?.enum) === JSON.stringify(['emergency', 'designated', 'both']);
+  if (fnshLatOk && fnshHazardOk && fnshShelterTypeOk) ok('find_nearby_shelters の inputSchema（lat/lon・hazard_type・shelter_type）が正常');
+  else fail(`find_nearby_shelters の inputSchema が不正: ${JSON.stringify(fnsh.properties)}`);
 
   // 5) 版表記の同期: package.json / package-lock.json / src/index.mjs の serverInfo
   //    版上げのたびに lock だけ取り残される事故を止める。

@@ -177,7 +177,14 @@ export const GSI_MUNICIPALITY_LABELS = {
 };
 
 export const GSI_SHELTER_HAZARD_FIELDS = {
-  earthquake: '地震', tsunami: '津波', flood: '洪水', storm_surge: '高潮', fire: '大規模な火事', inland_flood: '内水氾濫'
+  earthquake: '地震',
+  tsunami: '津波',
+  flood: '洪水',
+  storm_surge: '高潮',
+  fire: '大規模な火事',
+  inland_flood: '内水氾濫',
+  landslide: '崖崩れ、土石流及び地滑り',
+  volcanic: '火山現象',
 };
 
 export const WEATHER_TERM_MAP = {

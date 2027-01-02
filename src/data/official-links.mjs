@@ -5,7 +5,7 @@
  * 依存: なし（純データ・純関数）
  */
 
-export const OFFICIAL_LINKS_LAST_VERIFIED = '2027-01-01';
+export const OFFICIAL_LINKS_LAST_VERIFIED = '2027-01-02';
 
 // 気象庁 公式防災リンク
 export const JMA_OFFICIAL_LINKS = {
@@ -22,6 +22,56 @@ export const NATIONAL_SHELTER_LINK = 'https://disaportal.gsi.go.jp/';
 
 // 都道府県別 公式防災ポータル（JIS 都道府県コード先頭 2 桁）
 export const PREFECTURE_OFFICIAL_LINKS = {
+  '08': [
+    {
+      url: 'https://www.pref.ibaraki.jp/',
+      label: {
+        ja: '茨城県公式ホームページ（防災・危機管理情報）',
+        en: 'Ibaraki Prefecture Official Portal (Disaster Info)',
+        zh: '茨城县官方网站（防灾信息）',
+      },
+    },
+  ],
+  '09': [
+    {
+      url: 'https://www.bousai.pref.tochigi.lg.jp/',
+      label: {
+        ja: '防災とちぎ（栃木県防災ポータル）',
+        en: 'Tochigi Prefecture Disaster Portal',
+        zh: '栃木县防灾门户',
+      },
+    },
+  ],
+  '10': [
+    {
+      url: 'https://pref-gunma-bousai.my.salesforce-sites.com/',
+      label: {
+        ja: '群馬県防災ポータルサイト',
+        en: 'Gunma Prefecture Disaster Portal',
+        zh: '群马县防灾门户',
+      },
+    },
+  ],
+  '11': [
+    {
+      url: 'https://www.pref.saitama.lg.jp/theme/anzen/index.html',
+      label: {
+        ja: '埼玉県 防災・安全情報',
+        en: 'Saitama Prefecture Disaster & Safety Info',
+        zh: '埼玉县防灾・安全信息',
+      },
+    },
+  ],
+  '12': [
+    {
+      url: 'https://www.bousai.pref.chiba.lg.jp/',
+      label: {
+        ja: '千葉県防災ポータルサイト',
+        en: 'Chiba Prefecture Disaster Portal',
+        zh: '千叶县防灾门户',
+      },
+    },
+  ],
   '13': [
     {
       url: 'https://map.bosai.metro.tokyo.lg.jp/',
@@ -47,6 +97,26 @@ export const PREFECTURE_OFFICIAL_LINKS = {
         ja: '神奈川県災害情報ポータル',
         en: 'Kanagawa Prefecture Disaster Information Portal',
         zh: '神奈川县灾害信息门户',
+      },
+    },
+  ],
+  '19': [
+    {
+      url: 'https://www.pref.yamanashi.jp/bousai/index.html',
+      label: {
+        ja: '山梨県 防災情報',
+        en: 'Yamanashi Prefecture Disaster Info',
+        zh: '山梨县防灾信息',
+      },
+    },
+  ],
+  '22': [
+    {
+      url: 'https://www.pref.shizuoka.jp/bosaikinkyu/index.html',
+      label: {
+        ja: '静岡県 防災・緊急情報',
+        en: 'Shizuoka Prefecture Disaster & Emergency Info',
+        zh: '静冈县防灾・紧急信息',
       },
     },
   ],
@@ -244,10 +314,10 @@ function jmaKeysForHazard(hazardType) {
 }
 
 /**
- * 自治体コード・災害種別・言語から公式情報誘導リンク配列を組み立てる。
- * 自治体コードが未解決の場合は都道府県を推測せず、国ポータル＋気象庁リンクを返す。
+ * 自治体コード・都道府県コード・災害種別・言語から公式情報誘導リンク配列を組み立てる。
+ * 自治体コード・都道府県コードがいずれも未解決の場合は都道府県を推測せず、国ポータル＋気象庁リンクを返す。
  */
-export function buildOfficialLinks({ municipalityCode = null, hazardType = 'earthquake', userLang = 'ja' } = {}) {
+export function buildOfficialLinks({ municipalityCode = null, prefectureCode = null, hazardType = 'earthquake', userLang = 'ja' } = {}) {
   const L = (userLang === 'en' || userLang === 'zh') ? userLang : 'ja';
   const links = [];
   const seenUrls = new Set();
@@ -258,15 +328,23 @@ export function buildOfficialLinks({ municipalityCode = null, hazardType = 'eart
   };
 
   const code = municipalityCode ? String(municipalityCode).trim() : '';
-  if (code && MUNICIPALITY_OFFICIAL_LINKS[code]) {
+  const explicitPref = prefectureCode ? String(prefectureCode).trim() : '';
+  const hasMuniLink = Boolean(code && MUNICIPALITY_OFFICIAL_LINKS[code]);
+  const derivedPref = /^\d{5}$/.test(code) ? code.slice(0, 2) : (/^\d{2}$/.test(explicitPref) ? explicitPref : '');
+  const prefLinks = derivedPref ? (PREFECTURE_OFFICIAL_LINKS[derivedPref] || []) : [];
+
+  if (hasMuniLink) {
     const muni = MUNICIPALITY_OFFICIAL_LINKS[code];
     pushLink('municipality', pickLang(muni.label, L), muni.url, pickLang(PORTAL_NOTES.municipality, L));
-    const prefCode = code.slice(0, 2);
-    for (const pref of (PREFECTURE_OFFICIAL_LINKS[prefCode] || [])) {
+    for (const pref of prefLinks) {
+      pushLink('prefecture', pickLang(pref.label, L), pref.url, pickLang(PORTAL_NOTES.prefecture, L));
+    }
+  } else if (prefLinks.length > 0) {
+    for (const pref of prefLinks) {
       pushLink('prefecture', pickLang(pref.label, L), pref.url, pickLang(PORTAL_NOTES.prefecture, L));
     }
   } else {
-    // 自治体コード未解決時は都道府県を誤推定せず、国のポータルを返す
+    // 自治体コード・都道府県コード未解決時は都道府県を誤推定せず、国のポータルを返す
     pushLink('national', pickLang(NATIONAL_LABELS, L), NATIONAL_SHELTER_LINK, pickLang(PORTAL_NOTES.national, L));
   }
 
@@ -276,8 +354,8 @@ export function buildOfficialLinks({ municipalityCode = null, hazardType = 'eart
     pushLink('jma', label, url, pickLang(PORTAL_NOTES.jma, L));
   }
 
-  // 自治体解決済みでも国のハザードマップを補助として末尾に追加
-  if (code && MUNICIPALITY_OFFICIAL_LINKS[code]) {
+  // 自治体または都道府県解決済みでも国のハザードマップを補助として末尾に追加
+  if (hasMuniLink || prefLinks.length > 0) {
     pushLink('national', pickLang(NATIONAL_LABELS, L), NATIONAL_SHELTER_LINK, pickLang(PORTAL_NOTES.national, L));
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "tokyo-transit-mcp",
-  "version": "2.69.2",
+  "version": "2.70.0",
   "description": "Tokyo public transportation API MCP server - ODPT, Tokyo Metro, Toei, JR East",
   "type": "module",
   "main": "src/index.mjs",
@@ -51,7 +51,8 @@
     "bus:en:search": "node scripts/fill-bus-en-search.mjs",
     "bus:en:odpt": "node scripts/fill-bus-en-odpt.mjs",
     "bus:en:todo": "node scripts/bus-en-todo.mjs export",
-    "bus:en:import": "node scripts/bus-en-todo.mjs import"
+    "bus:en:import": "node scripts/bus-en-todo.mjs import",
+    "evacuation:build": "node scripts/build-evacuation-data.mjs"
   },
   "keywords": [
     "mcp",
@@ -71,5 +72,9 @@
     "axios": "^1.23.0",
     "dotenv": "^17.4.2",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "hyparquet": "^1.35.4",
+    "hyparquet-compressors": "^1.1.6"
   }
 }

@@ -82,8 +82,8 @@ console.log('-- CI 定義 --');
 console.log('-- outputSchema (M-1) --');
 {
   const tools = await requestToolsList();
-  // 🔴 v2.58.30 (#121): find_nearby_stops 追加で 13 → 14
-  eq(tools.length, 14, 'ツール数は 14');
+  // 🔴 v2.58.30 (#121): find_nearby_stops 追加で 13 → 14、find_nearby_shelters 追加で 14 → 15
+  eq(tools.length, 15, 'ツール数は 15');
   const missing = tools.filter((t) => !t.outputSchema).map((t) => t.name);
   eq(missing.length, 0, `outputSchema が全ツールにある（欠落 ${missing.join(',') || 'なし'}）`);
   const bad = tools.filter((t) => {
@@ -95,8 +95,8 @@ console.log('-- outputSchema (M-1) --');
   // 出力する。zod v3 の true と意味的に等価なので両方を受け入れる。
   const allowsExtra = (ap) => ap === true || (ap !== null && typeof ap === 'object' && Object.keys(ap).length === 0);
   const perm = tools.filter((t) => allowsExtra(t.outputSchema?.additionalProperties)).length;
-  // 🔴 v2.58.30 (#121): find_nearby_stops 追加で 13 → 14
-  eq(perm, 14, 'outputSchema は追加キーを許容する（additionalProperties: true / {}）');
+  // 🔴 v2.58.30 (#121): find_nearby_stops 追加で 13 → 14、find_nearby_shelters 追加で 14 → 15
+  eq(perm, 15, 'outputSchema は追加キーを許容する（additionalProperties: true / {}）');
 }
 
 console.log('');

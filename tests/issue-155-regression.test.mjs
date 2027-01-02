@@ -323,7 +323,14 @@ try {
     assert.ok(rSim.fallback_guidance.length >= 2);
     assert.ok(rSim.fallback_guidance.every(f => !HAS_JP_CHAR.test(f.text)));
 
-    const rUp = await getGroundEmergencyShelters('渋谷', 'earthquake', 'ja');
+    const rUpSnap = await getGroundEmergencyShelters('渋谷', 'earthquake', 'ja');
+    assert.equal(rUpSnap.data_available, true);
+    assert.equal(rUpSnap.data_freshness, 'snapshot');
+    assert.equal(rUpSnap.snapshot_fallback, true);
+    assert.equal(rUpSnap.as_of, '2026-11-14');
+    assert.ok(rUpSnap.candidates.length > 0);
+
+    const rUp = await getGroundEmergencyShelters('渋谷', 'earthquake', 'ja', { disableOfflineFallback: true });
     assert.equal(rUp.data_available, false);
     assert.equal(rUp.reason, 'upstream_fetch_failed');
     assert.ok(rUp.fallback_guidance.length >= 2);

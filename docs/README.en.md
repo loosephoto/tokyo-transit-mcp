@@ -38,7 +38,7 @@ Beyond simple route search, this server integrates weather data and public trans
 
 ### 📝 Update History
 
-Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.69.2](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.69.2)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
+Release notes are published in **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** (latest: [v2.70.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.70.0)). This README does not duplicate the history (an LLM-facing summary lives in `SKILL.md`, and the detailed changelog is in `CHANGELOG.md`).
 
 ### 📌 Notes for the LLM (`ai_transit_advice`)
 
@@ -103,7 +103,7 @@ Adding `-test <disruption_type>` to `search_route` simulates 20+ types of transp
 ## 🧭 How to read this README
 
 - **New here**: What it can / cannot do → Setup → Asking in conversation.
-- **Choosing a tool**: the 14-tool quick reference and the details below it.
+- **Choosing a tool**: the 15-tool quick reference and the details below it.
 - **Something is broken or results look odd**: Reading the output → Troubleshooting → Error handling.
 - **Adjusting settings**: Required environment variables. API keys go only in `.env` at the repository root.
 - **Development / data work**: Developer verification → CLAUDE.md and `.claude/rules/`.
@@ -170,7 +170,7 @@ Do not share or commit `.env`; it contains secrets.
 
 ## 🛠 Available Tools
 
-This MCP server provides **14 tools**. See the quick-reference table for an overview and the sections below for details.
+This MCP server provides **15 tools**. See the quick-reference table for an overview and the sections below for details.
 
 | # | Tool | Function | Main params |
 |:--|:--|:--|:--|
@@ -188,6 +188,7 @@ This MCP server provides **14 tools**. See the quick-reference table for an over
 | 12 | `list_community_buses` | Tokyo community buses (41 municipalities) | `language` |
 | 13 | `get_running_status` | Real-time service status by operator | `operator`, `language` |
 | 14 | `find_nearby_stops` | Nearest stations / bus / bike share / water bus by coordinates | `lat`, `lon` |
+| 15 | `find_nearby_shelters` | Offline search for Designated Emergency Evacuation Sites (8 hazards) & Designated Shelters (general/welfare), legally separated (9 prefectures, `2026-11-14` snapshot) | `location` / `lat`, `lon` |
 
 ### 1. `search_route` — Route Search (Main Feature)
 
@@ -429,6 +430,21 @@ find_nearby_stops(lat: 35.731, lon: 139.8148, type: "station", language: "en")
 
 Bus stops cover Toei, Seibu, and Yokohama City Bus; bike share covers docomo bike share and HELLO CYCLING (rentable ports only); water bus / ferry covers Tokyo Cruise (Asakusa, Hamarikyu, Hinode Pier, Odaiba, Toyosu, Takeshiba) and Tokai Kisen piers. Uncovered kinds are noted as such.
 
+### 15. `find_nearby_shelters` — Nearby Evacuation Sites & Designated Shelters
+
+Given a station/landmark name or coordinates, searches the offline GSI snapshot covering 9 prefectures (Ibaraki, Tochigi, Gunma, Saitama, Chiba, Tokyo, Kanagawa, Yamanashi, Shizuoka; retrieved `2026-11-14`) and returns **Designated Emergency Evacuation Sites** (Basic Act on Disaster Management Art. 49-4; immediate life-saving evacuation, 8 hazard flags) and **Designated Shelters** (Art. 49-7; temporary stay, general/welfare) in legally distinct sections, ordered by straight-line distance. Runs completely offline and never exposes input coordinates in outputs or map links.
+
+> **Source Attribution & GSI Official Notices (1–4)**
+>
+> Source: Geospatial Information Authority of Japan (GSI) "Designated Emergency Evacuation Sites and Designated Shelters Data" (municipal registrations, retrieved `2026-11-14`), processed via [Japan Open Data Lab](https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi).
+>
+> 1. Registered by municipal mayors under Articles 49-4 and 49-7 of the Basic Act on Disaster Management. Records may be outdated or incomplete; always confirm the latest official status with the relevant municipality.
+> 2. Understand the distinction between Designated Emergency Evacuation Sites (immediate life-saving evacuation, designated per hazard type) and Designated Shelters (facilities for temporary stay after a disaster).
+> 3. Upstream GSI data is updated continuously (this offline snapshot reflects `2026-11-14`).
+> 4. When sharing derived information with third parties, ensure notices 1–3 above are accurately conveyed.
+>
+> Rebuild offline data: `npm run evacuation:build` (SHA-256 verified using `devDependencies`: `hyparquet` / `hyparquet-compressors`; zero added runtime dependencies).
+
 
 
 ---
@@ -653,6 +669,7 @@ Architecture overview showing context requests from MCP clients routed to open A
 │  list_transit_operators  list_ferry_ports │
 │  search_ferry   list_community_buses   │
 │  get_running_status   find_nearby_stops │
+│  find_nearby_shelters                  │
 │────────────────────────────────────────┤
 │  🛡 Circuit Breaker  📦 Cache Layer   │
 │  🌐 Multilingual       🚲 GBFS Client │
@@ -785,7 +802,7 @@ Please report bugs and feature requests through the [GitHub Issues tracker](http
 
 ### 🔍 Quality and Audit Status
 
-- MCP tool `annotations` (`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`) are now provided on all 14 tools ([Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103) resolved).
+- MCP tool `annotations` (`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`) are now provided on all 15 tools ([Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103) resolved; `list_transit_operators`, `list_community_buses`, and `find_nearby_shelters` set `openWorldHint: false`).
 - The MIT `LICENSE` and automated offline tests under `tests/` are complete ([Issue #109](https://github.com/loosephoto/tokyo-transit-mcp/issues/109)).
 - Current dependencies are SDK `1.32.3`, Axios `1.23.0` and Zod `4.6.7`. `npm audit` reports zero vulnerabilities (as of 2026-12-23); an OSV rescan remains required.
 
@@ -801,3 +818,4 @@ MIT License
 - [Japan Meteorological Agency (JMA) API](https://www.jma.go.jp/jma/index.html)
 - [Docomo Bike Share GBFS](https://docomo-cycle.jp/)
 - [HELLOCYCLING (OpenStreet) GBFS](https://www.hellocycling.jp/)
+- [GSI Designated Emergency Evacuation Sites & Shelters](https://hinanmap.gsi.go.jp/hinanjocp/hinanbasho/koukaidate.html) (packaged dataset: [japan-opendata/japan-evacuation-shelters-gsi](https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi), retrieved `2026-11-14`, CC BY 4.0 / GSI Terms compatible)

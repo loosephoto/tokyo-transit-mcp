@@ -31,7 +31,7 @@ category: transportation
 - NAVITIME乗換検索API
 - Google Transit API
 
-## ツール一覧（14種）
+## ツール一覧（15種）
 
 | ツール | 説明 |
 |-------|------|
@@ -49,6 +49,7 @@ category: transportation
 | `list_community_buses` | 東京都コミュニティバス一覧（41自治体） |
 | `get_running_status` | 交通事業者別のリアルタイム運行状況 |
 | `find_nearby_stops` | 緯度経度から最寄りの駅・バス停・シェアサイクル・水上バス/フェリー港を距離順（徒歩換算・Maps リンクつき）で検索。0件時は 1km→2km→5km に自動拡大 |
+| `find_nearby_shelters` | 駅名・ランドマーク名または緯度経度から、国土地理院オフライン収録データ（9都県・2026-11-14基準）の指定緊急避難場所（8災害種別）と指定避難所（一般／福祉）を法的に分離して距離順検索（完全オフライン・入力座標非露出・GSI利用注意4項目付き） |
 
 ## 使い方
 
@@ -215,7 +216,7 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 品質監査・Issue追跡
 
-- ✅ 全14ツールの `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`）を `src/index.mjs` で注入済み（#103/#109 対応完了）。静的データのみを返す 2 ツール（`list_transit_operators`・`list_community_buses`）は `openWorldHint: false`、その他 12 ツールは `true`。
+- ✅ 全15ツールの `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`）を `src/index.mjs` で注入済み（#103/#109 対応完了）。静的・オフライン収録データのみを返す 3 ツール（`list_transit_operators`・`list_community_buses`・`find_nearby_shelters`）は `openWorldHint: false`、その他 12 ツールは `true`。
 - ✅ MIT `LICENSE` 追加・依存関係のOSV再監査・`tests/` 配下のMCPツール自動テスト（`tests/tools-list.test.mjs`・`tests/handlers-basic.test.mjs`）は #109 で対応完了。`npm test` に統合済み。
 - 現行の依存関係は `package.json` を正とする（`@modelcontextprotocol/sdk` ^1.32.3、`axios` ^1.23.0、`adm-zip` ^0.6.3、`dotenv` ^17.4.2、`zod` ^4.6.7）。`npm audit` の結果だけでOSV判定を代替せず、package.json / package-lock.json の実バージョンを対象に再監査する。
 - ✅ `capabilities` に `logging: {}` を宣言し、ツール呼び出しの開始・完了・失敗を `sendLoggingMessage` で通知（#104 対応完了）。未接続・未対応クライアントでは無視される。`tests/tools-list.test.mjs` で `server.server.getCapabilities().logging` を検証。
@@ -228,4 +229,4 @@ odpt:Railway:TokyoMetro.{路線名}
 
 ## 更新履歴
 
-過去の変更履歴は [CHANGELOG.md](./CHANGELOG.md) および [GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases) を参照してください（最新: v2.69.2）。
+過去の変更履歴は [CHANGELOG.md](./CHANGELOG.md) および [GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases) を参照してください（最新: v2.70.0）。

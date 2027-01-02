@@ -170,7 +170,14 @@ try {
     assert.equal(rCov.reason, 'location_not_covered');
     assert.ok(rCov.note.includes('対象外'));
     cache._store.clear();
-    const rUp = await getGroundEmergencyShelters('上野', 'earthquake', 'ja');
+    const rUpFallback = await getGroundEmergencyShelters('上野', 'earthquake', 'ja');
+    assert.equal(rUpFallback.data_available, true);
+    assert.equal(rUpFallback.data_freshness, 'snapshot');
+    assert.equal(rUpFallback.snapshot_fallback, true);
+    assert.equal(rUpFallback.as_of, '2026-11-14');
+    assert.ok(rUpFallback.candidates.length > 0);
+    cache._store.clear();
+    const rUp = await getGroundEmergencyShelters('上野', 'earthquake', 'ja', { disableOfflineFallback: true });
     assert.equal(rUp.data_available, false);
     assert.equal(rUp.reason, 'upstream_fetch_failed');
     assert.ok(rUp.note.includes('国土地理院データから避難場所候補を取得できませんでした'));

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tokyo Transit MCP Server v2.69.2 (Production Ready)
+ * Tokyo Transit MCP Server v2.70.0 (Production Ready)
  * 公共交通オープンデータセンター（ODPT） API および 気象庁 JMA API を利用した東京乗り換えMCP
  *
  * モジュール構成（v2.39.0 モノリス分割・依存方向: handlers → advice/data/lib → config）:
@@ -33,6 +33,7 @@ import { searchRoute, computeRoutes, findShortestPath, resolveStation, STATION_T
 import { searchFerry, listFerryPorts } from './handlers/ferry.mjs';
 import { searchBus } from './handlers/bus.mjs';
 import { findNearbyStops } from './handlers/nearby.mjs';
+import { findNearbyShelters, VALID_HAZARD_TYPES, VALID_SHELTER_TYPES } from './handlers/shelters.mjs';
 import { searchFlight, calculateFlightDelayMinutes, normalizeAirportIata } from './handlers/flight.mjs';
 import { getStationInfo, listCommunityBuses, listTransitOperators, getOperatorRoutes } from './handlers/station-info.mjs';
 import { getRunningStatus } from './handlers/running-status.mjs';
@@ -43,7 +44,7 @@ import { getTimetable } from './handlers/timetable.mjs';
 // 各ツールは registerTool で登録し、ListTools / CallTool の手動ハンドラと switch を廃止した。
 // SDK が zod スキーマから tools/list の JSON Schema を自動生成する（additionalProperties:false 等も自動付与）。
 const server = new McpServer(
-  { name: 'tokyo-transit-mcp', version: '2.69.2' },
+  { name: 'tokyo-transit-mcp', version: '2.70.0' },
   { capabilities: { tools: {}, logging: {} } }
 );
 
@@ -92,7 +93,7 @@ function resolveErrLang(args) {
   const naturalCandidates = [
     args?.from, args?.to, args?.area_name, args?.from_port, args?.to_port,
     args?.station_name, args?.busstop_name, args?.destination, args?.railway,
-    args?.operator_name, args?.port, args?.landmark, args?.municipality,
+    args?.operator_name, args?.port, args?.landmark, args?.municipality, args?.location,
     (args?.airport && !/^[A-Za-z]{3}$/.test(String(args.airport).trim()) ? args.airport : null)
   ];
   let sawAny = false;
@@ -436,7 +437,27 @@ server.registerTool('find_nearby_stops', {
   outputSchema: TOOL_OUTPUT_SCHEMA
 }, (args, extra) => runTool('find_nearby_stops', args, findNearbyStops, extra));
 
-export { server, searchRoute, searchFare, getWeather, getTimetable, searchBus, getStationInfo, listTransitOperators, listCommunityBuses, getOperatorRoutes, listFerryPorts, searchFerry, detectLanguage, resolveLang, parseTestMode, computeRoutes, findShortestPath, resolveStation, searchFlight, translateTrainInfoDetail, translateWeather, detectFailureType, buildTestAdvice, STATION_TO_LINES, WALK_TRANSFERS, AMBIGUOUS_STATION_NAMES, calculateFlightDelayMinutes, parseCsvLine, validateFlightDate, normalizeAirportIata, gtfsFetchDates, getRunningStatus, findNearbyStops };
+// find_nearby_shelters（国土地理院オフライン収録データによる指定緊急避難場所・指定避難所検索）
+server.registerTool('find_nearby_shelters', {
+  title: 'Find Nearby Shelters',
+  description: '🏠🏫 周辺の指定緊急避難場所・指定避難所検索（完全オフライン・9都県収録）- 駅名・ランドマーク名または緯度経度から、災害対策基本法第49条の4「指定緊急避難場所」（命を守る緊急退避・8災害種別）と同第49条の7「指定避難所」（一定期間滞在・一般／福祉区分）を法的に分離して距離順で返す。収録範囲は茨城・栃木・群馬・埼玉・千葉・東京・神奈川・山梨・静岡（2026-11-14 取得スナップショット）。各候補に直線距離・徒歩概算・8方位・開設状況不明（unknown）・単点ピン地図リンクを付与し、自治体／都道府県／気象庁／国土地理院の公式リンクと「ご利用上の注意」4項目を添える。入力緯度経度は出力に露出しない。最新・詳細の状況は必ず当該市町村の公式情報で確認すること。',
+  inputSchema: z.object({
+    location: z.string().optional().describe('基準とする駅名・ランドマーク名（例: 渋谷, 東向島, スカイツリー）。lat/lon 未指定時に必須'),
+    lat: z.number().min(-90).max(90).optional().describe('基準点の緯度（-90〜90）。lon と組み合わせて指定'),
+    lon: z.number().min(-180).max(180).optional().describe('基準点の経度（-180〜180）。lat と組み合わせて指定'),
+    hazard_type: z.enum(VALID_HAZARD_TYPES).optional().describe('指定緊急避難場所の対象災害種別（既定: earthquake）'),
+    shelter_type: z.enum(VALID_SHELTER_TYPES).optional().describe('検索種別: emergency=指定緊急避難場所のみ, designated=指定避難所のみ, both=両方別枠（既定: both）'),
+    welfare_only: z.boolean().optional().describe('true の場合、指定避難所を福祉避難所に絞り込む（既定: false）'),
+    radius_m: z.number().min(100).max(20000).optional().describe('検索半径（メートル・既定: 3000。0件時は 5km→10km→20km に自動拡大）'),
+    limit: z.number().min(1).max(20).optional().describe('種別ごとの最大返却件数（既定: 5）'),
+    accuracy_m: z.number().min(0).optional().describe('位置情報の測位精度（メートル・任意。誤差内は方位を省略）'),
+    language: z.enum(['ja', 'en', 'zh']).optional().describe('応答言語の強制指定（省略時は入力から自動判定）')
+  }).strict(),
+  annotations: STATIC_TOOL_ANNOTATIONS,
+  outputSchema: TOOL_OUTPUT_SCHEMA
+}, (args, extra) => runTool('find_nearby_shelters', args, findNearbyShelters, extra));
+
+export { server, searchRoute, searchFare, getWeather, getTimetable, searchBus, getStationInfo, listTransitOperators, listCommunityBuses, getOperatorRoutes, listFerryPorts, searchFerry, detectLanguage, resolveLang, parseTestMode, computeRoutes, findShortestPath, resolveStation, searchFlight, translateTrainInfoDetail, translateWeather, detectFailureType, buildTestAdvice, STATION_TO_LINES, WALK_TRANSFERS, AMBIGUOUS_STATION_NAMES, calculateFlightDelayMinutes, parseCsvLine, validateFlightDate, normalizeAirportIata, gtfsFetchDates, getRunningStatus, findNearbyStops, findNearbyShelters };
 
 async function main() {
   const transport = new StdioServerTransport();

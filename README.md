@@ -38,7 +38,7 @@
 
 ### 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.69.2](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.69.2)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)** に記載しています（最新: [v2.70.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.70.0)）。README では履歴を二重管理しません（LLM 向けの要約は `SKILL.md`、詳細な変更履歴は `CHANGELOG.md` にあります）。
 
 ### 📌 留意メモ（LLM 向け）
 
@@ -65,7 +65,7 @@
 >
 > 地震時は通常の経路・航路を「利用可能」として提示せず、安全確保を優先します。鉄道・トラム・バス・AGT・モノレールでは運転見合わせを前提に、落下物・架線・ホーム端から離れ、係員・自治体の指示を待つよう案内します。フェリー・水上バスでは乗船・水路移動を中止し、乗船前は岸辺・桟橋・水面から離れて指定避難場所または高台へ避難するよう案内します。乗船中は自己判断で下船・入水せず、船長・乗組員の指示に従うよう案内します。
 >
-> 地上交通で地震が発生した場合の `ground_emergency_shelters` は、国土地理院の自治体別GeoJSONから抽出した**地震対応の指定緊急避難場所候補**（出発駅からの直線距離順で最大5件、施設名・住所・共通ID・座標・距離）を返す設計です。避難場所候補や地図リンクは、最寄りの避難先・開設状況・安全な避難経路を確定するものではないため、必ず自治体・気象庁等の公式避難情報と現場の指示を確認してください。候補を取得できない場合（対象外地点・上流データ取得失敗）は `data_available: false` と `reason`・`note`（失敗理由）を返します。`-test 地震` のシミュレーションでは外部取得を行わず、**模擬（モック）の候補**を `mock: true`・`reason: "simulation_mock"`・`mock_data: ["ground_emergency_shelters"]` と明示付きで返し、本文にも模擬候補の見出しと注意を表示します。降雪・通常の運行障害では避難場所検索を表示せず、凍結時の転倒リスクを考慮してシェアサイクル代替も表示しません。
+> 地上交通で地震・津波・火災・浸水が発生した場合の `ground_emergency_shelters` は、国土地理院の自治体別GeoJSON（ライブ取得優先）から抽出した**対象災害対応の指定緊急避難場所候補**（直線距離順で最大5件、施設名・住所・共通ID・座標・距離）を返します。自治体辞書未登録の駅・フェリー港・任意座標（`user_location`）では座標から最寄り自治体コードを自動逆引きし、上流通信障害時には運行圏 9 都県（茨城・栃木・群馬・埼玉・千葉・東京・神奈川・山梨・静岡）のオフライン収録スナップショット（`2026-11-14` 取得）へ自動フォールバックします（`data_freshness: "snapshot"`）。避難場所候補や地図リンクは、最寄りの避難先・開設状況・安全な避難経路を確定するものではないため、必ず当該市町村・気象庁等の公式避難情報と現場の指示を確認してください。`-test 地震` 等のシミュレーションでは外部取得・実データ利用を行わず、**模擬（モック）の候補**を `mock: true`・`reason: "simulation_mock"`・`mock_data: ["ground_emergency_shelters"]` と明示付きで返します。降雪・通常の運行障害では避難場所検索を表示せず、凍結時の転倒リスクを考慮してシェアサイクル代替も表示しません。
 
 ### 💬 自然言語で簡単検索
 
@@ -139,7 +139,7 @@
 ## 🧭 この README の読み進め方
 
 - **初めて使う**：できること・できないこと → セットアップ → 会話での頼み方。
-- **ツールを選びたい**：使用可能ツール（14 種）の早見表と詳細。
+- **ツールを選びたい**：使用可能ツール（15 種）の早見表と詳細。
 - **動かない・結果が変**：出力の読み方 → つまずいたとき → エラーハンドリング。
 - **設定を調整したい**：必要な環境変数。API キーはリポジトリ直下の `.env` のみに置きます。
 - **開発・データを触る**：検証・開発者向け情報 → CLAUDE.md / `.claude/rules/`。
@@ -206,7 +206,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 
 ## 🛠 使用可能ツール
 
-本MCPサーバーは**14種類のツール**を提供します。概要は早見表、詳細は各セクションを参照してください。
+本MCPサーバーは**15種類のツール**を提供します。概要は早見表、詳細は各セクションを参照してください。
 
 | # | ツール | 機能 | 主な引数 |
 |:--|:--|:--|:--|
@@ -224,6 +224,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 | 12 | `list_community_buses` | 東京都コミュニティバス一覧（41自治体） | `language` |
 | 13 | `get_running_status` | 交通事業者別のリアルタイム運行状況 | `operator`, `language` |
 | 14 | `find_nearby_stops` | 位置情報（緯度経度）から最寄りの駅・バス停・シェアサイクル・水上バス/フェリー港を距離順で検索 | `lat`, `lon` |
+| 15 | `find_nearby_shelters` | 駅名・ランドマーク名または緯度経度から、指定緊急避難場所（8災害種別）と指定避難所（一般／福祉）を法的に分離してオフライン検索（9都県収録・2026-11-14基準） | `location` / `lat`, `lon` |
 
 ### 1. `search_route` — 乗換ルート検索（メイン機能）
 
@@ -457,6 +458,37 @@ find_nearby_stops(lat: 35.731, lon: 139.8148, type: "station", language: "en")
 
 バス停は都営・西武・横浜市営バスの3事業者、シェアサイクルは docomoバイクシェアと HELLO CYCLING（貸出可能なポートのみ表示）、水上バス/フェリーは東京クルーズ（浅草・浜離宮・日の出桟橋・お台場海浜公園・豊洲・竹芝）と東海汽船の乗り場が対象です。他社の運行エリアでは該当種別が「見つかりません」と注記します。
 
+### 15. `find_nearby_shelters` — 周辺の指定緊急避難場所・指定避難所検索
+
+駅名・ランドマーク名または緯度経度から、国土地理院「指定緊急避難場所・指定避難所データ」（運行圏 9 都県：茨城・栃木・群馬・埼玉・千葉・東京・神奈川・山梨・静岡、`2026-11-14` 取得オフラインスナップショット）を検索し、災害対策基本法第49条の4の**指定緊急避難場所**（命を守る緊急退避先・8災害種別）と同第49条の7の**指定避難所**（一定期間滞在・一般／福祉区分）を法的に分離して距離順で返します。外部通信なしで即応します（入力緯度経度は出力・地図リンクへ露出しません）。
+
+```text
+find_nearby_shelters(location: "東向島", hazard_type: "earthquake")
+find_nearby_shelters(location: "スカイツリー", hazard_type: "flood", shelter_type: "emergency")
+find_nearby_shelters(lat: 35.6896, lon: 139.7006, shelter_type: "designated", welfare_only: true)
+```
+
+- `location` (string, 任意) — 駅名・ランドマーク名（`lat`/`lon` 未指定時に必須）。
+- `lat` / `lon` (number, 任意) — 基準点の緯度 / 経度。
+- `hazard_type` (string, 任意) — `earthquake` / `tsunami` / `flood` / `storm_surge` / `fire` / `inland_flood` / `landslide` / `volcanic` / `all`（既定 `earthquake`）。
+- `shelter_type` (string, 任意) — `emergency` / `designated` / `both`（既定 `both`）。
+- `welfare_only` (boolean, 任意) — `true` で指定避難所を福祉避難所に絞り込み（既定 `false`）。
+- `radius_m` (number, 任意) — 検索半径（100〜20000m・既定 3000m。0件時は 5km→10km→20km に自動拡大）。
+- `limit` (number, 任意) — 種別ごとの最大件数（1〜20・既定 5）。
+- `accuracy_m` (number, 任意) — 測位精度（m）。誤差内は方位を省略。
+- `language` (string, 任意) — 応答言語 `ja` / `en` / `zh`。
+
+> **出典および国土地理院「ご利用上の注意」**
+>
+> 出典：国土地理院「指定緊急避難場所・指定避難所データ」（市町村登録・2026年11月14日取得）を加工して作成（[Japan Open Data Lab](https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi)）
+>
+> 1. 本データは災害対策基本法第49条の4・第49条の7に基づき市町村長が指定した指定緊急避難場所・指定避難所の情報を各市町村に登録いただいたものです。最新でない場合や未掲載の場合があるため、最新かつ詳細の状況などは必ず当該市町村にご確認ください。
+> 2. 「指定緊急避難場所」（災害の危険から命を守るために緊急的に避難する場所・災害種別ごとに指定）と「指定避難所」（災害が発生した場合に被災者が一定期間滞在するための施設）の違いを理解した上でご利用ください。
+> 3. 本データ（国土地理院原典）は随時更新されますのでご注意ください（本サーバー収録分は `2026-11-14` 時点のスナップショットです）。
+> 4. 本データを用いた情報を第三者に提供する場合は、上記 1〜3 の注意事項が正確に伝わるよう十分にご留意ください。
+>
+> データ再ビルド: `npm run evacuation:build`（SHA-256 検証付き、`devDependencies` の `hyparquet` / `hyparquet-compressors` を使用しランタイム依存は増えません）。
+
 
 
 ---
@@ -681,6 +713,7 @@ MCPクライアントからのコンテキストリクエストを受け取り�
 │  list_transit_operators  list_ferry_ports │
 │  search_ferry   list_community_buses   │
 │  get_running_status   find_nearby_stops │
+│  find_nearby_shelters                  │
 │────────────────────────────────────────┤
 │  🛡 Circuit Breaker  📦 Cache Layer   │
 │  🌐 Multilingual       🚲 GBFS Client │
@@ -813,7 +846,7 @@ node scripts/test-bus-routes-expansion.mjs      # バス路線拡張データ整
 
 ### 🔍 品質・監査状況
 
-- MCP ツールの `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）は全 14 ツールに付与済みです（[Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103) 対応済み）。
+- MCP ツールの `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）は全 15 ツールに付与済みです（[Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103) 対応済み、`list_transit_operators` / `list_community_buses` / `find_nearby_shelters` は `openWorldHint: false`）。
 - MIT `LICENSE` および `tests/` のオフライン自動テスト整備は完了済みです（[Issue #109](https://github.com/loosephoto/tokyo-transit-mcp/issues/109)）。
 - 現行依存関係は SDK `1.32.3`、Axios `1.23.0`、Zod `4.6.7`。`npm audit` は脆弱性0件（2026年12月23日時点）ですが、OSVによる再監査は別途必要です。
 
@@ -829,3 +862,4 @@ MIT License
 - [気象庁 API](https://www.jma.go.jp/jma/index.html)
 - [ドコモ・バイクシェア GBFS](https://docomo-cycle.jp/)
 - [ハローサイクリング（OpenStreet）GBFS](https://www.hellocycling.jp/)
+- [国土地理院 指定緊急避難場所・指定避難所データ](https://hinanmap.gsi.go.jp/hinanjocp/hinanbasho/koukaidate.html)（加工データセット: [japan-opendata/japan-evacuation-shelters-gsi](https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi)・2026-11-14 取得・CC BY 4.0 / 国土地理院コンテンツ利用規約互換）

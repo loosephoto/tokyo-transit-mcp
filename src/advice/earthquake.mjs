@@ -20,6 +20,13 @@ import {
 } from '../lib/geo.mjs';
 import { jsonResponse, parseJsonResponse } from '../lib/common.mjs';
 import { toJapaneseStationName } from '../lib/lang.mjs';
+import {
+  EVACUATION_DATASET_META,
+  getMunicipalityLabelFromSnapshot,
+  findNearestMunicipalityFromSnapshot,
+  isWithinEvacuationCoverage,
+  searchOfflineEmergencySites,
+} from '../data/evacuation-shelters.mjs';
 import axios from 'axios';
 
 // 避難場所検索の基準座標。STATION_COORDS（主要駅）に無い駅は STATION_COORDS_EXTRA
@@ -33,6 +40,13 @@ for (const [k, v] of Object.entries(STATION_COORDS_EXTRA)) {
 // 羽田空港（汎用キー）は第1・第2ターミナル座標を基準点として補完する
 if (!SHELTER_COORD_LOOKUP['羽田空港'] && SHELTER_COORD_LOOKUP['羽田空港第1・第2ターミナル']) {
   SHELTER_COORD_LOOKUP['羽田空港'] = SHELTER_COORD_LOOKUP['羽田空港第1・第2ターミナル'];
+}
+// フェリー正規化港名のエイリアス補完
+if (!SHELTER_COORD_LOOKUP['東京・竹芝'] && SHELTER_COORD_LOOKUP['竹芝']) {
+  SHELTER_COORD_LOOKUP['東京・竹芝'] = SHELTER_COORD_LOOKUP['竹芝'];
+}
+if (!SHELTER_COORD_LOOKUP['横浜・大さん橋'] && SHELTER_COORD_LOOKUP['横浜']) {
+  SHELTER_COORD_LOOKUP['横浜・大さん橋'] = SHELTER_COORD_LOOKUP['横浜'];
 }
 
 // 徒歩圏目安（m）と全候補が遠い場合の警告閾値（m）
@@ -655,7 +669,7 @@ function enrichShelterCandidate(raw, index, { userLang, refLoc, userLoc, isMock 
 export async function getGroundEmergencyShelters(location, hazardType, userLang = 'ja', options = {}) {
   const L = normalizeLang(userLang);
   const normLoc = normalizeShelterLocation(location);
-  const municipalityCode = getGsiMunicipalityCode(normLoc);
+  const disableOfflineFallback = Boolean(options?.disableOfflineFallback);
   const hazardField = GSI_SHELTER_HAZARD_FIELDS[hazardType];
   const stationLoc = SHELTER_COORD_LOOKUP[normLoc] || null;
   const userLoc = (options?.userLocation && Number.isFinite(Number(options.userLocation.lat)) && Number.isFinite(Number(options.userLocation.lon)))
@@ -664,7 +678,19 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
   // 実データ検索の距離計算基準は userLocation 優先、なければ駅座標
   const loc = userLoc || stationLoc;
 
-  const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', storm_surge: '风暴潮', inland_flood: '内涝', landslide: '山体滑坡', fire: '火灾' };
+  // 辞書登録の自治体コード優先。未登録地点では非シミュレーション時かつオフラインフォールバック有効時に
+  // 収録スナップショットから最寄り自治体コードを自動逆引きし、全駅・全港・任意座標へ対応する。
+  let municipalityCode = getGsiMunicipalityCode(normLoc);
+  let inferredMunicipalityName = null;
+  if (!municipalityCode && !disableOfflineFallback && !options.skipNetwork && loc) {
+    const inferred = findNearestMunicipalityFromSnapshot(loc.lat, loc.lon);
+    if (inferred?.municipality_code) {
+      municipalityCode = inferred.municipality_code;
+      inferredMunicipalityName = inferred.municipality || null;
+    }
+  }
+
+  const ZH_HAZARD_LABELS = { earthquake: '地震', tsunami: '海啸', flood: '洪水', storm_surge: '风暴潮', inland_flood: '内涝', landslide: '山体滑坡', fire: '火灾', volcanic: '火山现象' };
   const labelTable = {
     ja: { source: '国土地理院', hazard: hazardField, disclaimer: '国土地理院の公開データに基づく候補です。最新の指定状況、開設状況、避難経路は自治体の公式情報と現場の指示を必ず確認してください。' },
     en: { source: 'Geospatial Information Authority of Japan', hazard: hazardType, disclaimer: 'These are candidates from GSI public data. Always verify current designation, opening status, and evacuation routes through local-authority information and on-site instructions.' },
@@ -726,7 +752,9 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
   const base = {
     source: labels.source,
     source_url: null,
-    municipality: municipalityCode ? (GSI_MUNICIPALITY_LABELS[municipalityCode] || municipalityCode) : (normLoc || null),
+    municipality: municipalityCode
+      ? (GSI_MUNICIPALITY_LABELS[municipalityCode] || inferredMunicipalityName || getMunicipalityLabelFromSnapshot(municipalityCode) || municipalityCode)
+      : (normLoc || null),
     municipality_code: municipalityCode,
     hazard_type: labels.hazard,
     hazard_field: hazardField || null,
@@ -821,6 +849,47 @@ export async function getGroundEmergencyShelters(location, hazardType, userLang 
 
   const data = await fetchGsiEmergencyShelters(municipalityCode);
   if (!data.available) {
+    // 上流 GSI 通信失敗時: 運行圏内ならオフラインスナップショット（自治体境界越え対応）へフォールバックする
+    if (!disableOfflineFallback && isWithinEvacuationCoverage(loc.lat, loc.lon)) {
+      const snap = searchOfflineEmergencySites(loc.lat, loc.lon, { hazardType, limit: 5 });
+      if (snap.available) {
+        const snapCandidates = snap.candidates.map((c, i) => enrichShelterCandidate(c, i, {
+          userLang: L,
+          refLoc: loc,
+          userLoc,
+          isMock: false,
+        }));
+        const zeroSnap = snapCandidates.length === 0;
+        const snapDisclaimer = L === 'en'
+          ? `Offline snapshot fallback (${snap.retrieved_date}) of GSI municipal-registered Designated Emergency Evacuation Sites. Designated Emergency Evacuation Sites differ from Designated Shelters (temporary stay). Records may be outdated or incomplete; always confirm the latest status and opening status with the relevant municipality.`
+          : L === 'zh'
+            ? `由于上游通信故障，已回退至离线快照（${snap.retrieved_date}）中的国土地理院市町村登记“指定紧急避难场所”数据。请注意“指定紧急避难场所”与“指定避难所”（一定期间暂住）的区别。数据可能并非最新，请务必向当地市町村确认最新及开放状态。`
+            : `上流取得失敗のため、国土地理院市町村登録データのオフライン収録スナップショット（${snap.retrieved_date} 取得）から抽出しています。「指定緊急避難場所」（命を守る緊急退避先・災害種別ごと）と「指定避難所」（一定期間滞在）は法的区分が異なります。最新・詳細の状況や開設状況は必ず当該市町村の公式情報で確認してください。`;
+        return {
+          ...base,
+          source: EVACUATION_DATASET_META.attribution[L],
+          source_url: snap.source_url,
+          candidates: snapCandidates,
+          data_available: true,
+          snapshot_fallback: true,
+          upstream_error: data.error || 'unknown',
+          gsi_notices: EVACUATION_DATASET_META.gsi_notices[L],
+          disclaimer: snapDisclaimer,
+          ...(zeroSnap ? {
+            reason: 'no_matching_shelters',
+            note: failureNote('no_match'),
+            fallback_guidance: buildFallbackGuidance('no_matching_shelters', hazardType, L),
+          } : {}),
+          ...buildMeta({
+            asOf: snap.retrieved_date,
+            freshness: 'snapshot',
+            isStale: false,
+            isMock: false,
+            candidates: snapCandidates,
+          }),
+        };
+      }
+    }
     return {
       ...base,
       source_url: data.source_url,
@@ -898,6 +967,11 @@ const PHASE_HEADINGS = {
 
 function formatFreshnessLine(gs, lang) {
   if (!gs?.as_of || gs.mock) return '';
+  if (gs.data_freshness === 'snapshot') {
+    if (lang === 'en') return `Data snapshot date: ${gs.as_of} (offline GSI municipal registration data; always confirm latest status with the local municipality)`;
+    if (lang === 'zh') return `数据基准日：${gs.as_of}（离线收录的国土地理院市町村登记数据・请务必向当地市町村确认最新及详细情况）`;
+    return `情報基準日: ${gs.as_of}（オフライン収録の国土地理院市町村登録データ・最新かつ詳細の状況は必ず当該市町村にご確認ください）`;
+  }
   if (gs.stale) {
     if (lang === 'en') return `Data freshness: cached copy from ${gs.as_of} (upstream temporarily unavailable)`;
     if (lang === 'zh') return `信息时间：来自 ${gs.as_of} 的缓存数据（上游临时不可用）`;
@@ -942,11 +1016,18 @@ export function appendShelterSectionLines(lines, gs, lang = 'ja') {
         ? (L === 'en' ? ` [${c.bearing}]` : L === 'zh' ? `・${c.bearing}` : `・${c.bearing}`)
         : '';
       const openTag = L === 'en' ? ' (opening status: unknown)' : L === 'zh' ? '（开放状态：不明）' : '（開設状況: 不明）';
+      const coTag = c.same_address_as_shelter
+        ? (L === 'en' ? ' [also designated shelter]' : L === 'zh' ? '［兼指定避难所］' : '［指定避難所と同一所在地］')
+        : '';
       // 模擬候補は実在施設との誤認防止のため地図リンクを出さない
       const mapTag = (!gs.mock && !c.mock && c.map_url)
         ? (L === 'en' ? ` [Map](${c.map_url})` : L === 'zh' ? ` [地图](${c.map_url})` : ` [地図](${c.map_url})`)
         : '';
-      add(`・${c.name || ''}${d}${w}${b}${openTag}${mapTag}`);
+      add(`・${c.name || ''}${d}${w}${b}${coTag}${openTag}${mapTag}`);
+      if (!gs.mock && !c.mock && c.remarks && gs.data_freshness === 'snapshot') {
+        const remLabel = L === 'en' ? '  Note: ' : L === 'zh' ? '  备注：' : '  備考: ';
+        add(`${remLabel}${c.remarks}`);
+      }
     }
     if (gs.walk_estimate_note) add(gs.walk_estimate_note);
     if (gs.all_candidates_far && gs.far_warning) add(`⚠️ ${gs.far_warning}`);
@@ -969,6 +1050,7 @@ export function appendShelterSectionLines(lines, gs, lang = 'ja') {
     }
   }
   if (gs.disclaimer) add(gs.disclaimer);
+  if (gs.data_freshness === 'snapshot' && gs.source) add(gs.source);
   lines.push('');
 }
 

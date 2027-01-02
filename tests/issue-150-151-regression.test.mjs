@@ -138,8 +138,14 @@ try {
     assert.ok(!txt.includes('139.8193077'), '本文に生の経度が含まれない');
   });
 
-  await test('#150: 実データ取得（非シミュレーション）は location_not_covered を維持する', async () => {
-    const rHigashi = await getGroundEmergencyShelters('東向島', 'earthquake', 'ja');
+  await test('#150: 実データ取得（非シミュレーション）はスナップショットフォールバック対応・無効化時は location_not_covered を維持', async () => {
+    const rHigashiSnap = await getGroundEmergencyShelters('東向島', 'earthquake', 'ja');
+    assert.equal(rHigashiSnap.data_available, true);
+    assert.equal(rHigashiSnap.data_freshness, 'snapshot');
+    assert.equal(rHigashiSnap.as_of, '2026-11-14');
+    assert.ok(rHigashiSnap.candidates.length > 0);
+
+    const rHigashi = await getGroundEmergencyShelters('東向島', 'earthquake', 'ja', { disableOfflineFallback: true });
     assert.equal(rHigashi.data_available, false);
     assert.equal(rHigashi.reason, 'location_not_covered');
     assert.ok(rHigashi.note.includes('対象外'));

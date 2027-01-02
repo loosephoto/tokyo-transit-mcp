@@ -38,7 +38,7 @@
 
 ### 📝 更新历史
 
-各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.69.2](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.69.2)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
+各版本的变更内容发布在 **[GitHub Releases](https://github.com/loosephoto/tokyo-transit-mcp/releases)**（最新：[v2.70.0](https://github.com/loosephoto/tokyo-transit-mcp/releases/tag/v2.70.0)）。README 不再重复维护更新历史（面向 LLM 的摘要见 `SKILL.md`，详细更新记录见 `CHANGELOG.md`）。
 
 ### 📌 给 LLM 的留意提示（`ai_transit_advice`）
 
@@ -103,7 +103,7 @@ Shibuya to Odaiba route
 ## 🧭 本 README 的阅读顺序
 
 - **初次使用**：能做什么・不能做什么 → 安装与设置 → 在对话中提问。
-- **想选择工具**：可用工具（14 种）速查表及详细说明。
+- **想选择工具**：可用工具（15 种）速查表及详细说明。
 - **无法正常工作或结果异常**：输出解读 → 常见问题 → 错误处理。
 - **想调整设置**：必需的环境变量。API 密钥只放在仓库根目录的 `.env` 中。
 - **开发与数据维护**：验证与开发者信息 → CLAUDE.md / `.claude/rules/`。
@@ -170,7 +170,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 
 ## 🛠 可用工具
 
-本 MCP 服务器共提供 **14 个工具**。概览请参考速查表，详细说明请参考各小节。
+本 MCP 服务器共提供 **15 个工具**。概览请参考速查表，详细说明请参考各小节。
 
 | # | 工具 | 功能 | 主要参数 |
 |:--|:--|:--|:--|
@@ -188,6 +188,7 @@ FLIGHT_API_KEY=your_flight_api_key_here
 | 12 | `list_community_buses` | 东京都社区公交一览（41 个自治体） | `language` |
 | 13 | `get_running_status` | 按运营商查询实时运行状况 | `operator`, `language` |
 | 14 | `find_nearby_stops` | 按坐标查询最近的车站/公交站/共享单车/水上巴士 | `lat`, `lon` |
+| 15 | `find_nearby_shelters` | 按车站/地标或坐标离线查询指定紧急避难场所（8 类灾害）与指定避难所（一般/福利），法定区分（9 都县・2026-11-14 快照） | `location` / `lat`, `lon` |
 
 ### 1. `search_route` — 换乘路线搜索（核心功能）
 
@@ -428,6 +429,21 @@ find_nearby_stops(lat: 35.731, lon: 139.8148, type: "station", language: "zh")
 
 公交站覆盖都营、西武、横滨市营公交三家运营商；共享单车覆盖 docomo共享单车与 HELLO CYCLING（仅显示可租借的停靠点）；水上巴士/轮渡覆盖东京游览船（浅草、滨离宫、日出码头、台场、丰洲、竹芝）与东海汽船的乘船处。未覆盖的种类会明确注明。
 
+### 15. `find_nearby_shelters` — 周边指定紧急避难场所与指定避难所查询
+
+根据车站名/地标名或经纬度坐标，检索离线收录的国土地理院 9 都县（茨城・栃木・群马・埼玉・千叶・东京・神奈川・山梨・静冈，`2026-11-14` 获取）数据，按法定区分分别返回**指定紧急避难场所**（《灾害对策基本法》第49条之4，紧急避险保命・8 类灾害标志）和**指定避难所**（第49条之7，灾后一定期间暂住・一般/福利区分）。完全离线运行，不在输出或地图链接中暴露输入坐标。
+
+> **数据来源及国土地理院使用注意事项（1–4）**
+>
+> 来源：日本国土地理院“指定紧急避难场所・指定避难所数据”（市町村登记・2026年11月14日获取），经 [Japan Open Data Lab](https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi) 加工整理。
+>
+> 1. 本数据依据《灾害对策基本法》第49条之4及第49条之7由各市町村长指定并登记。数据可能并非最新或存在未收录情况，请务必向当地市町村核实最新及详细状况。
+> 2. 请理解“指定紧急避难场所”（紧急避险保命，按灾害类型分别指定）与“指定避难所”（受灾者一定期间暂住的设施）的区别。
+> 3. 国土地理院原始数据会不定期更新（本离线快照为 `2026-11-14` 获取时的数据）。
+> 4. 向第三方提供基于本数据的信息时，请确保准确传达上述 1 至 3 项注意事项。
+>
+> 数据重建：`npm run evacuation:build`（SHA-256 校验，仅使用 `devDependencies` 中的 `hyparquet` / `hyparquet-compressors`，不增加运行时依赖）。
+
 
 
 ---
@@ -652,6 +668,7 @@ MCP 客户端的请求通过 stdio 传递给服务器，服务器安全高效地
 │  list_transit_operators  list_ferry_ports │
 │  search_ferry   list_community_buses   │
 │  get_running_status   find_nearby_stops │
+│  find_nearby_shelters                  │
 │────────────────────────────────────────┤
 │  🛡 Circuit Breaker  📦 Cache Layer   │
 │  🌐 Multilingual       🚲 GBFS Client │
@@ -784,7 +801,7 @@ node scripts/test-bus-routes-expansion.mjs      # 公交线路扩展数据一致
 
 ### 🔍 质量与审计状态
 
-- 全部 14 个 MCP 工具已提供 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）（[Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103) 已解决）。
+- 全部 15 个 MCP 工具已提供 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）（[Issue #103](https://github.com/loosephoto/tokyo-transit-mcp/issues/103) 已解决；`list_transit_operators` / `list_community_buses` / `find_nearby_shelters` 为 `openWorldHint: false`）。
 - MIT `LICENSE` 与 `tests/` 下的离线自动化测试已完成（[Issue #109](https://github.com/loosephoto/tokyo-transit-mcp/issues/109)）。
 - 当前依赖版本为 SDK `1.32.3`、Axios `1.23.0`、Zod `4.6.7`。`npm audit` 报告0项漏洞（截至 2026-12-23），但仍需单独进行 OSV 复审。
 
@@ -800,3 +817,4 @@ MIT License
 - [日本气象厅 API](https://www.jma.go.jp/jma/index.html)
 - [Docomo Bike Share GBFS](https://docomo-cycle.jp/)
 - [HELLOCYCLING（OpenStreet）GBFS](https://www.hellocycling.jp/)
+- [国土地理院 指定紧急避难场所・指定避难所数据](https://hinanmap.gsi.go.jp/hinanjocp/hinanbasho/koukaidate.html)（加工数据集：[japan-opendata/japan-evacuation-shelters-gsi](https://huggingface.co/datasets/japan-opendata/japan-evacuation-shelters-gsi)，2026-11-14 获取，CC BY 4.0 / 兼容国土地理院内容使用条款）
